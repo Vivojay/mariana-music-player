@@ -1,5 +1,7 @@
 # Sound design
 
+The [artist pilot](ARTIST_CATALOG_PILOT.md#five-open-workstreams) tracks the proposed real-time effects listening benchmark and its desktop, mobile and browser qualification.
+
 Use `fx presets` to list factory racks and your saved racks, then try `fx preset choir` while a track plays. In the native TUI enter commands with **:**. In the portable player or FLOW select **Sound design → Effect preset** or use its command box. Effects begin dry each launch.
 
 | Command | Result |

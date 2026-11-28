@@ -1,5 +1,7 @@
 # Karaoke, sharing and account connections
 
+The [first artist release and catalog pilot](ARTIST_CATALOG_PILOT.md) brings these proposals together around one rights-cleared duet. It records the artist intake checklist, first engineering task and acceptance checks for catalog delivery, multi-singer karaoke, effects, artist rooms and external sharing.
+
 Research reviewed 24 November 2026 (India). This extends the [original product and subscription comparison](MARIANA_COMPETITOR_RESEARCH.md). “Available” below describes Mariana source workflows. A store-approved integration or a licensed catalog has its own acceptance gate.
 
 | Product | Capability used for comparison | Mariana implementation and remaining gap |
