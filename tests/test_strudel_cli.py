@@ -125,7 +125,11 @@ def test_standalone_project_file_roundtrip_is_revision_bound(projects, tmp_path)
     main.play_vas_media.assert_not_called()
 
 
-@pytest.mark.parametrize('content', [b'x' * (65536 + 1), b'\xff', b'foo\x00bar'])
+@pytest.mark.parametrize('content', [
+    pytest.param(b'x' * (65536 + 1), id='oversized'),
+    pytest.param(b'\xff', id='invalid-utf8'),
+    pytest.param(b'foo\x00bar', id='embedded-nul'),
+])
 def test_invalid_source_preserves_stored_revision(projects, tmp_path, content):
     project = projects.create('A')
     source = tmp_path / 'input.txt'

@@ -32,6 +32,7 @@ const picture = localPicture && window.MarianaVideo?.mount(el, saved.pictureFilt
 const queue = Array.isArray(saved.queue) ? saved.queue : [];
 const library = window.MarianaWorkspace.makeLibrary(saved, queue);
 let current = null;
+const recordingCanvas = window.MarianaRecordingCanvas?.mount(el, storedFile, () => !audio.paused && !audio.ended);
 const effectStudio = window.MarianaEffects.mount(el, localAudio, () => current);
 const micStudio = globalThis.MarianaMic?.mount(el);
 const showTranscript = window.MarianaTranscripts.mount(el, seek, () => current);
@@ -123,13 +124,16 @@ el('native-navigation').onclick = () => {
   workspace.open('settings');
   el('native-link-title').parentElement.open = true;
 };
+function advisoryTitle(item) {
+  return item && window.MarianaFeedLabels.labeledTitle(item);
+}
 function drawQueue() {
   el('queue').replaceChildren();
   el('empty').hidden = queue.length > 0;
-  el('dock-title').textContent = current?.title || 'Nothing playing';
+  el('dock-title').textContent = advisoryTitle(current) || 'Nothing playing';
   for (const [i, item] of queue.entries()) {
     const li = document.createElement('li');
-    const pick = button((i + 1) + '. ' + item.title, () => select(item, true));
+    const pick = button((i + 1) + '. ' + advisoryTitle(item), () => select(item, true));
     pick.className = 'item'; pick.title = item.title; pick.setAttribute('aria-current', String(current === item));
     li.append(pick, button('Remove', () => remove(item), 'Remove ' + item.title)); el('queue').append(li);
   }
@@ -153,6 +157,9 @@ const djStudio = globalThis.MarianaDJ?.mount(el, () => {
 }, () => { audio.pause(); clipStudio.stopPreview(); strudelStudio?.stopPreview(); }, {
   listLocal: () => library.rows.slice(),
   getLocal: key => memoryFiles.get(key) || storedFile('get', key),
+  focusStudio: () => {
+    if (document.body.dataset.mode === 'flow' && document.body.dataset.commandOpen === 'true') showCommands(false);
+  },
 });
 const strudelStudio = globalThis.MarianaStrudel.mount(el, async file => {
   const key = id();
@@ -160,7 +167,13 @@ const strudelStudio = globalThis.MarianaStrudel.mount(el, async file => {
   if (!stored) memoryFiles.set(key, file);
   await append([{id:key,title:file.name,by:'Strudel pattern'}]);
   return stored ? 'Pattern added to the queue.' : 'Pattern added for this session. Device storage is unavailable.';
-}, () => { audio.pause(); clipStudio.stopPreview(); djStudio?.pause(); });
+}, () => { audio.pause(); clipStudio.stopPreview(); djStudio?.pause(); }, frame => {
+  const {mode, workspace, commandOpen} = document.body.dataset;
+  if (mode !== 'flow' || workspace !== 'studio' || !frame?.isConnected) return;
+  if (commandOpen === 'true') showCommands(false);
+  frame.scrollIntoView({block:'center'});
+  frame.focus({preventScroll:true});
+});
 function updateTime() {
   clipStudio.sync();
   const d = audio.duration;
@@ -186,6 +199,7 @@ async function select(item, autoplay, pictureMode='auto') {
   audio.removeAttribute('src'); audio.load();
   if (objectURL) URL.revokeObjectURL(objectURL);
   objectURL = ''; lastSavedSecond = -1; current = item; showTranscript(item);
+  void recordingCanvas?.select(item);
   audio = item && !item.url ? localAudio : dryAudio;
   picture?.show(false);
   void karaoke.change(item);
@@ -193,7 +207,7 @@ async function select(item, autoplay, pictureMode='auto') {
   el('voice').value = item?.voiceMode || 'off';
   el('voice-note').textContent = item?.url ? 'Online streams use the original audio.' : 'Available for local files.';
   saved.selected = item?.id || ''; persist();
-  el('title').textContent = item?.title || 'Choose something to play'; el('kind').textContent = item?.by || 'Music, podcasts & audiobooks';
+  el('title').textContent = advisoryTitle(item) || 'Choose something to play'; el('kind').textContent = item?.by || 'Music, podcasts & audiobooks';
   el('play').disabled = !item; el('play').textContent = 'Play'; updateTime(); drawQueue(); drawMarks();
   if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') navigator.mediaSession.metadata = item ? new MediaMetadata({title:item.title, artist:item.by}) : null;
   if (!item) return;
@@ -234,8 +248,12 @@ async function remove(item) {
     memoryFiles.delete(item.id);
     if (!item.url) await storedFile('delete', item.id);
     await karaoke.forget(item.id);
+    await recordingCanvas?.forget(item.id);
   }
   persist(); drawQueue();
+}
+for (const event of ['playing', 'waiting', 'pause', 'ended', 'error']) {
+  mediaEvent(event, () => { if (event === 'waiting' || event === 'error') recordingCanvas?.suspend(); else recordingCanvas?.sync(); });
 }
 mediaEvent('loadedmetadata', () => {
   if (audio === localPicture && audio.videoWidth === 0) {
@@ -278,6 +296,10 @@ async function append(items) {
         existing.transcripts = item.transcripts;
         if (existing === current) showTranscript(existing);
       }
+      if (existing && item.publisherAdvisory !== undefined) {
+        existing.publisherAdvisory = item.publisherAdvisory;
+        if (existing === current) el('title').textContent = advisoryTitle(existing);
+      }
       continue;
     }
     if (item.url) urls.add(item.url);
@@ -310,7 +332,8 @@ async function addLink(url, feed) {
       try {
         const href = checkURL(new URL(en.getAttribute('url') || en.getAttribute('href'), r.url || url).href);
         items.push({url:href,title:node.querySelector('title')?.textContent || linkTitle(href),by,
-          spoken:true, transcripts:window.MarianaTranscripts.fromEpisode(node, r.url || url)});
+          spoken:true, publisherAdvisory:window.MarianaFeedLabels.fromEpisode(node),
+          transcripts:window.MarianaTranscripts.fromEpisode(node, r.url || url)});
       } catch {}
       if (items.length >= 100) break;
     }
@@ -338,6 +361,32 @@ async function useLibraryItem(item, playNow) {
   else status('In your queue: ' + item.title);
 }
 
+const forwarding = globalThis.MarianaForwarding.create({
+  key:window.MarianaProfiles?.key('mariana.forwarding.v1') ?? 'mariana.forwarding.v1',
+  storage:()=>localStorage, locks:navigator.locks, library:()=>library.rows, announce:transcript,
+  async play(target) {
+    if (target.startsWith('library:')) {
+      const item = library.rows.find(row => row.id === target.slice(8));
+      if (!item) throw Error('The forwarding destination is missing from this library.');
+      await useLibraryItem(item, true);
+      return;
+    }
+    const item = {url:target, title:linkTitle(target), by:new URL(target).hostname};
+    await append([item]);
+    await select(queue.find(row => row.url === target), true);
+  },
+});
+async function drawForwardGraph() {
+  const start = el('forward-start').value.trim();
+  try { el('forward-graph').textContent = await forwarding.command(start ? ['viewgraph', start] : ['viewgraph']); }
+  catch (error) { el('forward-graph').textContent = error.message; }
+}
+el('forward-view').onsubmit = event => { event.preventDefault(); void drawForwardGraph(); };
+el('forward-panel').ontoggle = () => { if (el('forward-panel').open) void drawForwardGraph(); };
+window.addEventListener('storage', event => {
+  if (el('forward-panel').open && (event.key === null || event.key === forwarding.key)) void drawForwardGraph();
+});
+
 async function forgetLibraryItem(item) {
   const index = library.rows.indexOf(item);
   if (index < 0) return;
@@ -345,6 +394,7 @@ async function forgetLibraryItem(item) {
   if (!queue.some(entry => entry.id === item.id)) {
     memoryFiles.delete(item.id);
     await storedFile('delete', item.id);
+    await recordingCanvas?.forget(item.id);
   }
   persist(); workspace.render(); djStudio?.refreshLibrary?.(); status('Removed from library: ' + item.title);
 }
@@ -453,7 +503,7 @@ async function command(text) {
     case 'strudel': return strudelStudio.command(args);
     case 'karaoke': return karaoke.command(arg);
     case 'lyrics': if (args[0]?.toLowerCase() === 'voices') return karaoke.voices(); return 'Use lyrics voices for singer-labelled lyrics.';
-    case 'help': return 'karaoke help · podbean help · librivox help · add URL · feed URL · native · files · library · queue · play [#] · pause · stop · next · previous · seek SECONDS · speed RATE · bookmark · fx help · dj help · speech help · clip help · sources [query] · accounts · voice · jam help · wall · strudel help · tone help · theme [NAME] · flow · console';
+    case 'help': return 'karaoke help · podbean help · librivox help · add URL · feed URL · native · files · library · forward help · queue · play [#|@name] · pause · stop · next · previous · seek SECONDS · speed RATE · bookmark · fx help · dj help · speech help · clip help · sources [query] · accounts · voice · jam help · wall · strudel help · tone help · theme [NAME] · flow · console';
     case 'librivox': case 'lv': case 'libri': return window.MarianaLibrivox.command(args);
     case 'podbean': return window.MarianaPodbean.command(args);
     case 'jam': return window.MarianaJams.command(args);
@@ -536,8 +586,14 @@ async function command(text) {
       return 'Use library, library list, library search TEXT, library play NUMBER, or library queue NUMBER.';
     }
     case 'add': case 'feed': return addLink(arg, cmd.toLowerCase()==='feed');
+    case 'forward': {
+      const result = await forwarding.command(args);
+      if (el('forward-panel').open) await drawForwardGraph();
+      return result;
+    }
     case 'queue': return queue.map((x,i)=>(i+1)+'. '+x.title).join('\n') || 'Queue empty.';
     case 'play': {
+      if (args.length === 1 && args[0].startsWith('@')) return forwarding.command(['play', args[0]]);
       const flags = args.filter(token => /^--(?:video|audio|auto)$/.test(token));
       const requested = args.filter(token => !flags.includes(token));
       if (flags.length > 1 || requested.length > 1) throw Error('Use play [queue number|current] [--audio|--video|--auto].');
@@ -569,7 +625,7 @@ async function command(text) {
 const commandInput = globalThis.MarianaCommandInput.mount({
   input:el('cmd'), list:el('cmd-suggestions'), status:el('cmd-announcement'), historyButton:el('cmd-history'),
   suggest:({line,cursor,correctionsOnly}) => globalThis.MarianaCommandMatch.suggest(line,cursor,globalThis.MarianaPortableGrammar,{
-    correctionsOnly, dynamic:(tokens,prefix) => globalThis.MarianaPortableValues.suggest(tokens,prefix,{queue,current,el,themes:window.MARIANA_THEMES,library:library.rows})
+    correctionsOnly, dynamic:(tokens,prefix) => globalThis.MarianaPortableValues.suggest(tokens,prefix,{queue,current,el,themes:window.MARIANA_THEMES,library:library.rows,routeNames:forwarding.names})
   })
 });
 function showCommands(open) {
@@ -588,9 +644,12 @@ el('command').onsubmit = async event => {
   event.preventDefault();
   const input=el('cmd'), original=input.value, text=original.trim();
   if (!text || await commandInput.review() || input.value!==original) return;
-  try { globalThis.MarianaCommandMatch.parse(text); }
+  let tokens;
+  try { tokens = globalThis.MarianaCommandMatch.parse(text); }
   catch (error) { transcript(error.message); input.focus(); return; }
-  commandInput.remember(text); input.value=''; transcript('› '+text);
+  const remembered = globalThis.MarianaForwarding.history(tokens, text);
+  if (remembered) commandInput.remember(remembered);
+  input.value=''; transcript('› '+(remembered || 'forward bind'));
   try { const result=await command(text); if (result) transcript(result); } catch(error) { transcript(error.message); }
 };
 applyTheme(window.MARIANA_THEMES[saved.theme] ? saved.theme : Object.keys(window.MARIANA_THEMES)[0]);

@@ -30,3 +30,10 @@ test('Console supports the indexed palette and discards invalid color parameters
   assert.deepEqual(chunks[0].style,{backgroundColor:'rgb(255,0,0)'});
   assert.deepEqual(chunks[1].style,{});
 });
+
+test('the paired UI renders only declared positive advisories', () => {
+  const label = sandbox.MarianaPairedConsole.advisoryLabel;
+  assert.equal(label({advisories:{explicit:'unknown', nsfw:'unknown', minimum_age:null}}), '');
+  assert.equal(label({advisories:{explicit:'explicit', nsfw:'flagged', minimum_age:18}}),
+    'Explicit · NSFW · Ages 18+');
+});

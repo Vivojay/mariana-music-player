@@ -1,3 +1,6 @@
 plugins {
     id 'com.android.application' version '8.13.2' apply false
 }
+
+// Both phone and watch builds consume the canonical version at configuration time.
+ext.marianaRelease = new groovy.json.JsonSlurper().parse(rootProject.file('../../version.json'))

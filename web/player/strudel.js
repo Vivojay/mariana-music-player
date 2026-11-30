@@ -102,7 +102,7 @@
     });
   }
 
-  function mount(get, enqueue, pausePlayer) {
+  function mount(get, enqueue, pausePlayer, showLiveEditor) {
     const engine = globalThis.MarianaStrudelPattern;
     const source = get('strudel-source'), seconds = get('strudel-seconds'), status = get('strudel-status');
     const player = get('strudel-audio'), result = get('strudel-result'), download = get('strudel-wav');
@@ -213,12 +213,14 @@
           host.hidden = false;
           host.appendChild(element);
           pausePlayer();
+          showLiveEditor?.(element);
           return 'Online Strudel opened below. Press Play there.';
         }
         note('Opening the Strudel editor…');
         await fullEngine('live', request);
         if (request.signal.aborted) return 'Strudel stopped.';
         pausePlayer();
+        showLiveEditor?.(liveFrame);
         return 'Strudel is ready. Press Play in the editor below.';
       } catch (error) {
         if (running === request) stopEngine();

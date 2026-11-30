@@ -58,7 +58,47 @@ dj close
 | `dj crossfade 50`, `dj crossfade 100 4` | Sets the equal-power crossfader immediately or ramps to its new position over the specified seconds. Full left is A, full right is B. Reduce deck gain if the sum clips. |
 | `dj record start [FILE.wav]`, `dj record stop` | Records the two-deck master after gains and crossfading, including audible silence, to 48 kHz 16-bit stereo PCM. Choose a new filename or use the suggested destination in Mariana's data directory. Stop before the WAV approaches 4 GiB, about six hours. |
 | `dj status` | Shows source, play state, position, duration, gain, rate, loop, cues, crossfade, master peak in dBFS, clipped sample frames, recording and output timing warnings. |
-| `dj mixxx` | Opens a locally installed Mixxx with loaded files in A/B order, pauses the Mariana decks and releases their output. Finish a Mariana recording before switching. Mixxx uses its own transport, cues, library and recording settings. |
+| `dj mixxx` | Opens Mixxx with the loaded files in A/B order. When Mixxx is missing, the host offers to install it and continues the same command after setup. Mariana pauses its decks and releases their output once Mixxx launches. Finish an active DJ recording before switching. |
+
+### First use of Mixxx
+
+Enter `dj mixxx` at the Mariana prompt. If Mixxx is already installed, Mariana opens it with the loaded deck files. If setup is needed, the host shows the installer and offers the following choices.
+
+- Enter **y** to use the default locations.
+- Paste a full path directly, with or without quotation marks. If both locations are supported, choose **download**, **install**, or **both** to say how to use it. Review the locations and answer **y** before installation starts.
+- Enter **folders** to choose where to keep the downloaded package and where to install the application. At either supported prompt, enter an absolute path, enter **browse** to open the host folder picker when available, or press Enter to keep the default for that folder. Review the selections and answer **y** to install.
+- Press Enter at the initial confirmation to cancel. Mariana keeps the current decks and pairing.
+
+For example, on Windows x64 you can keep the verified installer in `D:\C DOWNLOADS\Mariana Packages` and install Mixxx in `D:\Music Apps\Mixxx`. The wizard can reuse a matching installer on a later setup. Custom folders apply to the current installation. Mariana waits for completion, locates the executable and opens Mixxx in the same session. For a command issued from a paired browser, the host terminal owns the folder choices and approval.
+
+| Host | Package download | Installed application |
+| --- | --- | --- |
+| Windows x64 with verified Mixxx MSI support | With defaults, WinGet handles downloads when available. A chosen download folder keeps the publisher's checksum-verified MSI. | Select the Mixxx installation directory or keep the installer default. Windows may ask for administrator approval. |
+| macOS with Homebrew | Choose a Homebrew download cache or use the configured cache. Homebrew controls its contents and retention. | Choose the directory that receives `Mixxx.app` or keep the Homebrew default. |
+| macOS using a publisher disk image | Use the verified Mixxx DMG for Intel or Apple Silicon. You can choose a folder for the download. | The default destination is `~/Applications`. You can select another writable application folder. |
+| Ubuntu or Debian with APT | APT uses its configured repositories and package cache. | APT installs Mixxx at its system location. |
+| Fedora with DNF or Arch with pacman | The native manager uses repositories already enabled on the host. Fedora typically needs RPM Fusion Free and Arch needs Extra. | The manager owns the installation path. The terminal displays the authorization method before installation. |
+| Linux with Flatpak | Mariana can use an existing Mixxx Flatpak. First-time user installation requires a configured, verified Flathub remote. Mixxx lists this distribution as unmaintained. | Flatpak controls its own locations. Local deck files are passed to the app through the desktop document portal. |
+| Browser, iPhone, iPad or Android phone | The standalone Console opens the bundled Mariana DJ mixer when you enter `dj mixxx`. Flow also offers **Studio → DJ studio → Open mixer**. | Audio runs on the device through Web Audio. The mixer and desktop Mixxx have independent decks. |
+| Apple Watch and Wear OS | Load a compatible HTTPS audio stream to listen to a published mix, or open the bundled practice audio. | The watch preview provides playback. A watch DJ deck and remote Mixxx launch remain open. |
+
+A browser paired on the same desktop sends the command to Mariana on that computer. Installation approval and folder selection stay in the host terminal. A standalone phone runs the portable mixer locally. The separate LAN room companion supports read-only playback status. [LAN room capabilities](PAIRED_DESKTOPS.md)
+
+#### If the Mac has no Homebrew or the cask download fails
+
+The native wizard can install the publisher’s Mixxx 2.5.6 disk image. It selects the architecture, checks the package digest and can accept a locally downloaded image when the online source is unavailable. Keep the wizard open to finish the handoff in the original session.
+
+#### Linux package sources
+
+A native install needs a configured source that supplies Mixxx and permission to install the package. Mariana shows the manager it will run. Use the distribution’s software tools to enable additional repositories when needed. The package manager controls download and application locations. [Mixxx distribution packages](https://mixxx.org/download/)
+
+#### If the Windows installer download is unavailable
+
+When the direct MSI request returns HTTP 403, Mariana asks an available WinGet client to download the same Mixxx 2.5.6 x64 package. WinGet can reach the same publisher server, so a server-side refusal can affect both downloads. Mariana checks the pinned SHA-256 before running Windows Installer and keeps the folders you approved.
+
+If the automatic download still fails, leave the Mariana prompt open. On a supported x64 host, the default WinGet install can also offer a verified local MSI when it returns an HTTP download error such as 403. Visit the official Mixxx download page in your browser and save `mixxx-2.5.6-win64.msi`. If you saved it in the package folder you selected, press Enter at the recovery prompt. If you saved it elsewhere, paste the full path to the MSI on the host. Mariana verifies the file and resumes the original `dj mixxx` command. Enter `cancel` to return to Mariana. [Mixxx downloads](https://mixxx.org/download/) · [WinGet download command](https://learn.microsoft.com/en-us/windows/package-manager/winget/download)
+
+[Mixxx downloads](https://mixxx.org/download/) · [Windows package manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/m/Mixxx/Mixxx/2.5.6/Mixxx.Mixxx.installer.yaml) · [Homebrew cask](https://formulae.brew.sh/cask/mixxx)
 
 ## Delivery and outstanding work
 
@@ -71,6 +111,10 @@ dj close
 | Extended DJ controls | Four decks, controller mappings, beatgrid analysis/sync, key lock, headphone pre-fader listening, scratch and effects are available in an independently installed Mixxx. In-process implementations, saved cue libraries and transfer of Mariana's performance state to/from Mixxx are open. |
 | Capture and broadcast | This WAV captures the native DJ stereo master. Microphone input, main-player audio, jam-room voices and speech-to-text are separate signal paths. Combining them with the live DJ master, multitrack stems and network broadcast remain open. |
 | Device and overload limits | The native mixer uses the OS default stereo output and fixed 48 kHz sampling. An unavailable or busy device is reported when playback starts. If disk writes cannot keep pace or the WAV size limit is exceeded, the recorder reports the interruption and retains the partial capture for recovery. Hardware device selection and high-load profiling are open. |
+
+### Desktop first-install verification
+
+The **Mixxx first-install acceptance** GitHub Actions workflow can be run manually after the workflow is available on the default branch. Select the revision containing the installer changes. Its macOS and Ubuntu jobs start with a clean runner, load two generated WAV files into Mariana, approve the indicated package manager, and check the launched Mixxx process, deck file order and original Mariana session. Each job uploads its log. A passing run verifies that runner configuration. Record live listening and controller checks separately. [Workflow](../.github/workflows/mixxx-first-install.yml)
 
 ## Reference workflows
 

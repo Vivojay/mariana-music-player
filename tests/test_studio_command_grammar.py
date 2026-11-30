@@ -30,7 +30,14 @@ def test_all_portable_dispatch_roots_have_completion_and_no_foreign_roots():
     begin = code.index("switch (cmd.toLowerCase())", code.index("async function command(text)"))
     dispatch = code[begin:].split("\n}", 1)[0]
     expected = set(re.findall(r"case '([^']+)':", dispatch))
-    assert {name.split()[0] for name in routes("portable")} == expected
+    published = {
+        path.split()[0]
+        for grammar in (ROOT / "mariana").glob("command_grammar_*.json")
+        for row in json.loads(grammar.read_bytes())["commands"]
+        if row.get("surface") in {"both", "portable"}
+        for path in [row["path"], *row.get("aliases", [])]
+    }
+    assert published == expected
 
 
 def test_theme_and_effect_choices_follow_the_runtime_registries():
@@ -79,7 +86,8 @@ def test_speed_choices_and_surface_specific_commands():
         assert name in portable and name not in native
     for routes_by_name in (native, portable):
         assert "--yes" in routes_by_name["strudel delete"]["flags"]
-    for name in ("dj mixxx", "web session", "tui", "artist follow", "fanroom vote"):
+    assert "dj mixxx" in native and "dj mixxx" in portable
+    for name in ("web session", "tui", "artist follow", "fanroom vote"):
         assert name in native and name not in portable
     assert "dj play all" in native and "dj play all" not in portable
     assert native["dj cue <deck> set <slot>"]["values"]["slot"] == list("12345678")

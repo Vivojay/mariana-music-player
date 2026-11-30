@@ -409,8 +409,9 @@ def test_extractor_page_resolution_is_transient_and_does_not_forward_youtube_aut
     [
         ("private track, please login", FailureCode.AUTH_REQUIRED, False),
         ("not available in your country", FailureCode.GEO_BLOCKED, False),
-        ("HTTP Error 429: Too Many Requests", FailureCode.RATE_LIMITED, True),
-        ("request timed out", FailureCode.TIMEOUT, True),
+        ("HTTP Error 429: Too Many Requests", FailureCode.RATE_LIMITED, False),
+        ("HTTP Error 403: Forbidden", FailureCode.AUTH_REQUIRED, False),
+        ("request timed out", FailureCode.TIMEOUT, False),
         ("extractor returned no formats", FailureCode.UNAVAILABLE, False),
     ],
 )
@@ -500,3 +501,93 @@ def test_delegating_local_detection_and_empty_radio_failover(tmp_path):
     radio = MediaRef(MediaSource.RADIO, "https://radio.test/live")
     resolved = registry.resolve(radio)
     assert resolved.playback_uri == radio.original_uri and resolved.endpoints == [radio.original_uri]
+
+
+@pytest.mark.parametrize(
+    ("source", "page", "profile"),
+    [
+        (MediaSource.YOUTUBE, "https://www.youtube.com/watch?v=abcdefghijk", "firefox"),
+        (MediaSource.URL, "https://vimeo.com/123456", None),
+    ],
+)
+def test_normal_extractor_playback_refreshes_a_known_stale_transport(monkeypatch, source, page, profile):
+    from beta import youtube_media
+
+    now = int(time.time())
+    calls = []
+    def lookup(uri, **opts):
+        calls.append((uri, opts["browser_profile"]))
+        if len(calls) == 1:
+            return {"url": f"https://r1.googlevideo.com/videoplayback?expire={now + 5}&sig=temporary"}
+        return {"url": "https://cdn.test/fresh", "expires": str(now + 900)}
+    monkeypatch.setattr(youtube_media, "_extract", lookup)
+    monkeypatch.setattr("mariana.sources.is_extractor_page_url", lambda _uri: True)
+    monkeypatch.setattr(youtube_media.extractor_fallback, "external_info", lambda *_: pytest.fail("unexpected alternate"))
+    media = MediaRef(source, page)
+    resolved = ResolverRegistry(browser_profile="firefox").resolve(media)
+    assert calls == [(page, profile), (page, profile)]
+    assert resolved.playback_uri == "https://cdn.test/fresh" and resolved.expires_at == now + 900
+    assert media.original_uri == page and "sig=temporary" not in str(media.to_dict())
+
+
+def test_transient_then_stale_uses_shared_attempt_budget(monkeypatch):
+    from beta import youtube_media
+
+    calls = []
+    def lookup(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            raise youtube_media.YouTubeError("connection reset")
+        return {"requested_formats": [{"url": "https://cdn.test/audio?sig=private", "expires": 1}]}
+    monkeypatch.setattr(youtube_media, "_extract", lookup)
+    monkeypatch.setattr(youtube_media.extractor_fallback, "external_info", lambda *_: None)
+    with pytest.raises(youtube_media.YouTubeError, match="expired media link") as error:
+        youtube_media.resolve_stream("https://vimeo.com/123456")
+    assert len(calls) == 2 and "private" not in str(error.value)
+
+
+@pytest.mark.parametrize("restriction", [
+    {"availability": "private"}, {"age_limit": 18}, {"geo_restricted": True}, {"has_drm": True}, {"is_live": True},
+    {"requested_formats": [{"has_drm": True}]},
+])
+def test_stale_restricted_result_never_triggers_refresh(monkeypatch, restriction):
+    from beta import youtube_media
+
+    calls = []
+    def lookup(*args, **kwargs):
+        calls.append(1)
+        return {"url": "https://cdn.test/expired", "expires": 1, **restriction}
+    monkeypatch.setattr(youtube_media, "_extract", lookup)
+    monkeypatch.setattr(youtube_media.extractor_fallback, "external_info", lambda *_: pytest.fail("unexpected alternate"))
+    with pytest.raises(youtube_media.YouTubeError, match="expired media link"):
+        youtube_media.resolve_stream("https://vimeo.com/123456")
+    assert calls == [1]
+
+
+def test_arbitrary_query_values_do_not_trigger_expiry_on_other_hosts(monkeypatch):
+    from beta import youtube_media
+
+    calls = []
+    def lookup(*args, **kwargs):
+        calls.append(1)
+        return {"url": "https://media.test/show?expire=1", "expires": "unknown"}
+    monkeypatch.setattr(youtube_media, "_extract", lookup)
+    result = youtube_media.resolve_stream("https://vimeo.com/123456")
+    assert calls == [1] and result["expires_at"] is None
+
+
+def test_stale_configured_alternate_does_not_add_a_third_attempt(monkeypatch):
+    from beta import youtube_media
+
+    calls = []
+    def primary(*args, **kwargs):
+        calls.append("python")
+        raise youtube_media.YouTubeError("temporary failure")
+    def alternate(*args):
+        calls.append("alternate")
+        return {"url": "https://r2.googlevideo.com/stream?expire=1"}
+    monkeypatch.setattr(youtube_media, "_extract", primary)
+    monkeypatch.setattr(youtube_media.extractor_fallback, "external_info", alternate)
+    with pytest.raises(youtube_media.YouTubeError, match="expired media link"):
+        youtube_media.resolve_stream("https://www.youtube.com/watch?v=abcdefghijk")
+    assert calls == ["python", "alternate"]

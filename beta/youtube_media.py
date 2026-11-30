@@ -13,6 +13,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 
 from beta import extractor_fallback
 from mariana.chapters import normalize_chapters
@@ -170,22 +171,76 @@ def _timed_playback_lookup(url: str, options: dict) -> Mapping[str, Any]:
     return result
 
 
+def _transport_expiry(info: Mapping[str, Any], selected: list[Mapping[str, Any]] | None = None) -> float | None:
+    """Earliest known expiry of the selected transport, expressed as Unix seconds."""
+    values = []
+    rows = selected if selected is not None else info.get("requested_formats")
+    for row in [info, *(rows if isinstance(rows, (list, tuple)) else ())]:
+        if not isinstance(row, Mapping):
+            continue
+        values.extend((row.get("url_expiry"), row.get("expires")))
+        uri = row.get("url")
+        if not isinstance(uri, str):
+            continue
+        try:
+            parsed = urlsplit(uri)
+            if parsed.scheme == "https" and (parsed.hostname or "").endswith(".googlevideo.com"):
+                # This CDN embeds the transport expiry in its URL.
+                values.extend(parse_qs(parsed.query, max_num_fields=256).get("expire", []))
+        except ValueError:
+            continue
+    timestamps = []
+    for value in values:
+        if type(value) in {int, float} or (isinstance(value, str) and value.isascii() and value.isdigit()):
+            try:
+                timestamp = float(value)
+            except (ValueError, OverflowError):
+                continue
+            if math.isfinite(timestamp):
+                timestamps.append(timestamp)
+    return min(timestamps, default=None)
+
+
+def _stale_transport(info: Mapping[str, Any]) -> bool:
+    expiry = _transport_expiry(info)
+    return expiry is not None and expiry <= time.time() + 15
+
+
 def _playback_extract(url: str, *, format: str, browser_profile: str | None) -> Mapping[str, Any]:
     options = {"format": format, "browser_profile": browser_profile, "socket_timeout": 8,
-                   "retries": 0, "extractor_retries": 0, "geo_bypass": False}
+               "retries": 0, "extractor_retries": 0, "geo_bypass": False}
+    stale_message = "The provider returned an expired media link. Select the recording again later."
     try:
-        return _timed_playback_lookup(url, options)
+        result = _timed_playback_lookup(url, options)
     except (YouTubeError, OSError, ModuleNotFoundError) as error:
         if not extractor_fallback.retryable(error):
             raise
         alternate = extractor_fallback.external_info(url, format, browser_profile)
         if alternate is not None:
+            if _stale_transport(alternate):
+                raise YouTubeError(stale_message) from None
             return alternate
         if isinstance(error, ModuleNotFoundError):
             raise YouTubeError("Install yt-dlp in Mariana or configure MARIANA_YTDLP_BINARY. Anonymous public videos may also use MARIANA_YOUTUBE_DL_BINARY.") from error
-    # Retry a transient failure once with a new extractor instance. Access and
-    # rate limits are handled by the normal account/error flow on the first try.
-    return _timed_playback_lookup(url, options)
+    else:
+        if not _stale_transport(result):
+            return result
+        # A positive expiry signal permits one refresh of the original public
+        # recording with the same extractor and profile. Never retry a denial.
+        age = result.get("age_limit")
+        selected = result.get("requested_formats")
+        selected_drm = isinstance(selected, (list, tuple)) and any(
+            isinstance(row, Mapping) and row.get("has_drm") for row in selected
+        )
+        if (selected_drm or result.get("availability") not in (None, "public", "unlisted")
+                or result.get("is_private") or result.get("has_drm") or result.get("geo_restricted")
+                or result.get("is_live") or result.get("live_status") in {"is_live", "is_upcoming"}
+                or (age is not None and (type(age) not in (int, float) or age >= 18))):
+            raise YouTubeError(stale_message)
+    result = _timed_playback_lookup(url, options)
+    if _stale_transport(result):
+        raise YouTubeError(stale_message)
+    return result
 
 
 _picture_hints: OrderedDict[tuple[str, str | None], tuple[float, VideoTracks]] = OrderedDict()
@@ -293,6 +348,9 @@ def provider_metadata(info: Mapping[str, Any]) -> dict[str, str | int]:
             "reposts": info.get("repost_count"),
             "followers": info.get("channel_follower_count"),
             "concurrent_viewers": info.get("concurrent_view_count"),
+            "content_advisory": info.get("is_explicit"),
+            "nsfw_advisory": info.get("is_nsfw"),
+            "minimum_age": info.get("age_limit"),
         }
     )
 
@@ -446,12 +504,6 @@ def resolve_stream(
         )
     if not direct_url:
         raise YouTubeError("yt-dlp could not resolve a playable stream URL")
-    expires_at = None
-    expiry = info.get("url_expiry") or info.get("expires")
-    if isinstance(expiry, (int, float)) or (isinstance(expiry, str) and expiry.isdigit()):
-        expires_at = float(expiry)
-    if expires_at and expires_at < 10_000_000_000:
-        expires_at = datetime.fromtimestamp(expires_at, tz=UTC).timestamp()
     return {
         "url": str(direct_url),
         "http_headers": {
@@ -459,7 +511,7 @@ def resolve_stream(
             for key, value in (info.get("http_headers") or {}).items()
             if value is not None
         },
-        "expires_at": expires_at,
+        "expires_at": _transport_expiry(info),
         "is_live": bool(info.get("is_live") or info.get("live_status") == "is_live"),
         "title": info.get("title"),
         "artist": info.get("artist") or info.get("uploader"),
@@ -519,11 +571,10 @@ def _selected_video_tracks(info, selected, *, native: bool) -> VideoTracks:
         )
 
     duration = info.get("duration")
-    expiry = info.get("url_expiry") or info.get("expires")
     return VideoTracks(
         track(picture), track(audio) if audio is not None else None,
         float(duration) if isinstance(duration, (int, float)) else None,
-        float(expiry) if isinstance(expiry, (int, float)) else None,
+        _transport_expiry(info, rows),
         provider_caption_tracks(info),
     )
 

@@ -15,6 +15,23 @@ Play the supplied six-second original duet with `karaoke demo` in the native pla
 | `karaoke clear` | Forgets the imported score for this recording and suppresses automatic sidecar loading until another import. |
 | `karaoke vocals off`, `karaoke vocals on` | On the native transport, listens to prepared instrumental stems or restores the original mix. `stems prepare` uses Mariana's existing optional local separator. Preparation status and failures appear in `stems status`. |
 
+## Review singer credits on a draft
+
+In the native CLI, TUI or integrated Electron terminal, load the local recording and enter `lyrics detect draft.json`. Then use the following commands while listening.
+
+| Command | Result |
+| --- | --- |
+| `lyrics credits import draft.json` | Selects the timed lines for this recording and remembers the edition after restart. Older drafts without a recording fingerprint require `--bind` after you verify the recording. |
+| `lyrics credits list`, `lyrics credits list 2` | Lists 20 numbered lines per page with times, text and the source or reviewed credit. |
+| `lyrics credits current` | Lists every line active at the current playback position, including simultaneous lines. |
+| `lyrics credits set 4 "Lead Vocal" "Backing Vocal"` | Credits two singers singing the same line. Edit distinct overlapping lines by their own line numbers. |
+| `lyrics credits unknown 4`, `lyrics credits reset 4` | Marks a singer as unknown or restores the original source suggestion. |
+| `lyrics credits export reviewed.json` | Writes a separate shareable attribution sheet. Load the same recording and import this sheet on another native player. |
+
+The file fingerprint and duration identify the recording. A digest of the normalized source cues, backend, timing and source credits identifies the edition. Reopening an earlier draft restores its edits. Import merges reviewed lines for that edition and gives existing local corrections precedence on conflicts. The attribution sheet retains line timings and text, separate source suggestions and reviewed singer lists. Keep the original transcript for its word-level detail, confidence and language fields.
+
+Anonymous provider labels are suggestions. A listener can leave a voice unknown or correct it by ear. Editing a credit never raises timing confidence or qualifies a recording for the scored karaoke stage.
+
 ## Invite someone to practice a part
 
 1. Load an eligible recording and seek to the line where the other singer should start.

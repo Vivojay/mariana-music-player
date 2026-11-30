@@ -165,7 +165,10 @@ def test_runtime_reconfiguration_rebinds_artwork_and_applies_independent_setting
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_REMOVERS", [])
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_GENERATION", None)
     monkeypatch.setattr(main, "_artwork_active_media_changed", lambda media, _resolved: deliveries.append(("artwork", media)))
-    monkeypatch.setattr(main, "VIDEO", SimpleNamespace(activate=lambda media, _resolved: deliveries.append(("video", media))))
+    monkeypatch.setattr(main, "VIDEO", SimpleNamespace(
+        activate=lambda media, _resolved: deliveries.append(("video", media)),
+        auto_open_local=lambda _media: False,
+    ))
     monkeypatch.setattr(main, "PLAYBACK_RESUME", SimpleNamespace(activate=lambda media, _resolved: deliveries.append(("resume", media))))
     monkeypatch.setattr(main, "EQUALIZER", SimpleNamespace(restore_processor=lambda: replacement.equalizer.submit(object())))
     monkeypatch.setattr(main.vas, "controller", main.vas.controller)

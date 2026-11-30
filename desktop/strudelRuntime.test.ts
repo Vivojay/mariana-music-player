@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 afterEach(() => {
   vi.resetModules()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   document.body.replaceChildren()
 })
 
@@ -34,13 +35,11 @@ async function setupRuntime() {
   Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true })
   Object.defineProperty(URL, 'revokeObjectURL', { value: vi.fn(), configurable: true })
   vi.doMock('@strudel/repl', () => ({}))
-  vi.doMock('@strudel/webaudio', () => ({
-    renderPatternAudio: vi.fn(async () => {
-      const bytes = new Uint8Array(44)
-      new TextEncoder().encodeInto('RIFF', bytes.subarray(0, 4))
-      new TextEncoder().encodeInto('WAVE', bytes.subarray(8, 12))
-      URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
-    }),
+  vi.stubGlobal('renderPatternAudio', vi.fn(async () => {
+    const bytes = new Uint8Array(44)
+    new TextEncoder().encodeInto('RIFF', bytes.subarray(0, 4))
+    new TextEncoder().encodeInto('WAVE', bytes.subarray(8, 12))
+    URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
   }))
   await import('./strudelRuntime')
   return { receive: () => receive, complete, fail, evaluate, clear }

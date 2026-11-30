@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import requests
 
@@ -102,12 +103,13 @@ class ToolchainManager:
             raise ToolchainError("Managed tool downloads must come from Mariana GitHub Releases")
         return artifact
 
-    def install(self, key: str | None = None) -> Path:
+    def install(self, key: str | None = None, *, download_dir: Path | None = None) -> Path:
         manifest = self.manifest()
         key = key or platform_key()
         artifact = self.artifact(key)
         version = str(manifest["toolchain"])
         target = self.paths.tools / version / key
+        cached = self._retain_download(artifact, download_dir) if download_dir is not None else None
         if self._validate_install(target, artifact):
             self._activate(target, artifact)
             return target
@@ -115,7 +117,10 @@ class ToolchainManager:
         with tempfile.TemporaryDirectory(prefix="mariana-tools-", dir=self.paths.tools) as workspace_name:
             workspace = Path(workspace_name)
             archive = workspace / f"archive.{artifact.archive}"
-            self._download(artifact, archive)
+            if cached is not None:
+                self._stage_archive(cached, archive, artifact.sha256)
+            else:
+                self._download(artifact, archive)
             extracted = workspace / "extracted"
             extracted.mkdir()
             self._extract(archive, extracted, artifact.archive)
@@ -183,54 +188,117 @@ class ToolchainManager:
             return self.install(key)
         return self.install_bootstrap(key, progress=progress)
 
-    def install_missing(self, names: set[str], *, progress=None) -> dict[str, str]:
-        """Return verified component paths without replacing the active full bundle."""
+    def install_missing(
+        self, names: set[str], *, progress: Callable[[str], None] | None = None,
+        download_dir: Path | None = None, install_dir: Path | None = None,
+    ) -> dict[str, str]:
+        """Install verified components, optionally retaining archives and choosing a destination."""
         if not names:
             return {}
+        for folder in (install_dir, download_dir):
+            if folder is not None and not folder.is_absolute():
+                raise ToolchainError("Choose an absolute package folder.")
         key = platform_key()
-        platforms = self.bootstrap_manifest()["platforms"]
-        if key not in platforms:
-            # Release-only platforms distribute one archive.
-            root = self.install(key)
-            files = self.artifact(key).executables
-            if not names <= files.keys():
+        release_files: dict[str, str] = {}
+        if key in self.bootstrap_manifest()["platforms"]:
+            sources = [s for s in self.bootstrap_artifacts(key) if names.intersection(s.executables)]
+        else:
+            artifact = self.artifact(key)
+            release_files = artifact.executables
+            if not names <= release_files.keys():
                 raise ToolchainError("Published tool bundle does not cover all missing tools")
-            return {name: str(root / files[name]) for name in names}
+            if install_dir is None:
+                root = self.install(key) if download_dir is None else self.install(key, download_dir=download_dir)
+                return {name: str(root / release_files[name]) for name in names}
+            sources = [BootstrapArtifact("Mariana media tools", artifact.url, artifact.sha256,
+                                         artifact.archive, tuple(release_files))]
 
-        sources = [source for source in self.bootstrap_artifacts(key) if names.intersection(source.executables)]
         if names.difference(name for source in sources for name in source.executables):
             raise ToolchainError("No verified download is configured for one or more missing tools")
-        base = self.paths.tools / "components" / key
+        base = install_dir or self.paths.tools / "components" / key
         base.mkdir(parents=True, exist_ok=True)
         paths = {}
         for source in sources:
-            target = base / source.sha256
-            if not target.is_dir():
+            target = base / (f"mariana-tools-{source.sha256}" if install_dir else source.sha256)
+            pinned = ToolArtifact(source.url, source.sha256, source.archive, release_files)
+            cached = None
+            if download_dir is not None:
+                cached = self._retain_download(pinned, download_dir, progress=progress, label=source.name)
+            if install_dir is not None or not target.is_dir():
                 with tempfile.TemporaryDirectory(dir=base) as tmp:
                     archive = Path(tmp) / "archive"
-                    payload = Path(tmp) / "payload"
+                    if cached is not None:
+                        self._stage_archive(cached, archive, source.sha256)
+                    else:
+                        if progress:
+                            progress(f"Downloading {source.name}...")
+                        self._download(pinned, archive, progress=progress, label=source.name)
+                    payload = Path(tmp).resolve() / "payload"
                     payload.mkdir()
-                    if progress:
-                        progress(f"Downloading {source.name}...")
-                    self._download(ToolArtifact(source.url, source.sha256, source.archive, {}),
-                                   archive, progress=progress, label=source.name)
                     self._extract(archive, payload, source.archive)
-                    files = self._locate_executables(payload, source.executables)
+                    files = release_files or self._locate_executables(payload, source.executables)
                     if set(files) != set(source.executables):
                         raise ToolchainError(f"Missing executables in {source.name}")
                     for relative in files.values():
+                        executable = (payload / relative).resolve()
+                        if not executable.is_relative_to(payload) or not executable.is_file():
+                            raise ToolchainError(f"Missing executable in {source.name}")
                         if os.name != "nt":
-                            (payload / relative).chmod(0o755)
-                    try:
-                        payload.rename(target)
-                    except OSError:
-                        if not target.is_dir():
-                            raise
-            files = self._locate_executables(target, source.executables)
+                            executable.chmod(0o755)
+                    if not os.path.lexists(target):
+                        try:
+                            payload.rename(target)
+                        except OSError:
+                            if not target.is_dir():
+                                raise
+                    if install_dir is not None and payload.exists() and not self._same_component(payload, target):
+                        raise ToolchainError(f"Another installation occupies {target}. Choose a different folder.")
+            files = release_files or self._locate_executables(target, source.executables)
             if set(files) != set(source.executables):
                 raise ToolchainError(f"Incomplete cached component at {target}")
             paths.update({name: str(target / relative) for name, relative in files.items()})
+        if release_files:
+            return {name: paths[name] for name in names}
         return paths
+
+    def _retain_download(self, asset: ToolArtifact, directory: Path, *, progress=None, label="managed tools") -> Path:
+        from .package_folders import retain_package
+
+        filename = Path(urlsplit(asset.url).path).name
+        return retain_package(directory, filename, asset.sha256,
+                              lambda path: self._download(asset, path, progress=progress, label=label))
+
+    @staticmethod
+    def _stage_archive(cached: Path, destination: Path, expected_sha256: str) -> None:
+        """Extract a verified private snapshot even if the retained archive is being edited."""
+        digest = hashlib.sha256()
+        with cached.open("rb") as source, destination.open("xb") as output:
+            while block := source.read(1024 * 1024):
+                digest.update(block)
+                output.write(block)
+        if digest.hexdigest() != expected_sha256:
+            raise ToolchainError("The saved archive changed before extraction. Check its SHA-256 and retry.")
+
+    @classmethod
+    def _same_component(cls, expected: Path, installed: Path) -> bool:
+        """Reuse a user's existing directory only if its files match the complete verified payload."""
+        if installed.is_symlink() or installed.is_junction() or not installed.is_dir():
+            return False
+        children = list(expected.iterdir())
+        if {p.name for p in children} != {p.name for p in installed.iterdir()}:
+            return False
+        for original in children:
+            existing = installed / original.name
+            if original.is_dir():
+                if not cls._same_component(original, existing):
+                    return False
+            else:
+                if existing.is_symlink() or not existing.is_file() or original.stat().st_size != existing.stat().st_size:
+                    return False
+                with original.open("rb") as left, existing.open("rb") as right:
+                    if hashlib.file_digest(left, "sha256").digest() != hashlib.file_digest(right, "sha256").digest():
+                        return False
+        return True
 
     def install_bootstrap(
         self,

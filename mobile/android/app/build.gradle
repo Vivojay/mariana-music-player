@@ -6,8 +6,8 @@ android {
         applicationId 'org.marianaplayer.app'
         minSdk 26
         targetSdk 36
-        versionCode 1
-        versionName '0.1.0-preview'
+        versionCode rootProject.ext.marianaRelease.mobile_build
+        versionName rootProject.ext.marianaRelease.version
         manifestPlaceholders = [marianaMetaAppId: providers.gradleProperty("marianaMetaAppId").orElse("").get()]
     }
     sourceSets.main.assets.srcDir '../../../build/web-player'

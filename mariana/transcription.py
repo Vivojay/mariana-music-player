@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -306,6 +307,11 @@ def _vtt(draft):
     return "\n".join(lines) + "\n"
 
 
+def _revision(path):
+    stat = path.stat()
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+
+
 def transcribe(source, request, *, ffmpeg, temporary, cancelled=lambda: False):
     source = Path(source).resolve()
     if not source.is_file():
@@ -324,12 +330,21 @@ def transcribe(source, request, *, ffmpeg, temporary, cancelled=lambda: False):
         target = bind_output_target(request.destination)
         if target.existed:
             raise ValueError("The destination already exists. Choose a new filename.")
+        original = _revision(source)
+        fingerprint = None
+        if target.path.suffix.lower() == ".json":
+            with source.open("rb") as stream:
+                fingerprint = hashlib.file_digest(stream, "sha256").hexdigest()
         temporary.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="transcript-", dir=temporary) as work:
             audio = Path(work) / "source.wav"
             duration = _extract(source, audio, ffmpeg, cancelled)
             recognize = _whisper if request.backend == "whisper" else _deepgram
             draft = recognize(audio, config, request.language, duration, cancelled)
+            if _revision(source) != original:
+                raise ValueError("The source recording changed. Generate a draft from the current file.")
+            if fingerprint is not None:
+                draft["media_sha256"] = fingerprint
         with tempfile.TemporaryDirectory(prefix="transcript-", dir=target.path.parent) as work:
             staged = Path(work) / target.path.name
             text = _vtt(draft) if target.path.suffix.lower() == ".vtt" else json.dumps(

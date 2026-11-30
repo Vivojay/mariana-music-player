@@ -199,6 +199,8 @@ def test_session_approval_local_commands_and_browser_controls():
     def dispatch(line):
         assert threading.get_ident() == owner
         dispatched.append(line)
+        if line == "test failure":
+            raise ValueError("private token=sample and local path /private/fixture")
         print(f"output {line}")
 
     def until(port, token, predicate):
@@ -229,11 +231,19 @@ def test_session_approval_local_commands_and_browser_controls():
             first = run("help lyrics")
             assert first["session"]["mode"] == "session" and first["session"]["shareOutput"]
             assert first["job"]["output"] == "output help lyrics"
+            failed = run("test failure")["job"]
+            assert failed["ok"] is False and "mariana.web_session.invoke" in failed["details"]
+            assert "sample" not in str(failed) and "/private/" not in str(failed)
             assert run("queue list")["job"]["output"] == "output queue list"
+            terminal.put("test failure")
+            failure = until(port, token, lambda state: state["terminalError"] is not None)["terminalError"]
+            assert failure["summary"] and failure["details"] and "sample" not in str(failure)
+
 
             terminal.put("queue tree")
             terminal.put("web view flow")
             state = until(port, token, lambda s: bool(s["browserAction"]))
+            assert state["terminalRevision"] == 2 and state["terminalError"] is None
             event = state["browserAction"]
             assert (event["action"], event["value"]) == ("view", "flow")
             assert until(port,token, lambda s: True)["browserAction"] == event
@@ -259,7 +269,7 @@ def test_session_approval_local_commands_and_browser_controls():
                   write=receipts.append)
     thread.join(4)
     assert running.is_set() and not errors, errors
-    assert dispatched == ["help lyrics", "queue list", "queue tree"]
+    assert dispatched == ["help lyrics", "test failure", "queue list", "test failure", "queue tree"]
     assert len(reviews) == 2
     assert any("acknowledged" in receipt for receipt in receipts)
 
@@ -286,3 +296,97 @@ def test_trust_is_per_session_and_browser_actions_expire():
     assert session.browser_policy("queue list") == (True, False)
     now[0] = SESSION_LIMIT
     assert session.request("state", token, {}, [])[0] == 410
+
+
+def test_paired_terminal_tab_completes_with_the_native_reader(monkeypatch):
+    from prompt_toolkit.input import create_pipe_input
+    from prompt_toolkit.output import DummyOutput
+
+    from mariana import terminal_prompt
+
+    sent = []
+    reader = terminal_prompt.TerminalCommandReader
+    with create_pipe_input() as pipe:
+        monkeypatch.setattr(terminal_prompt, "TerminalCommandReader",
+                            lambda **kwargs: reader(input=pipe, output=DummyOutput(), **kwargs))
+        pipe.send_text("hotspots st\t\r")
+        def dispatch(line):
+            sent.append(line)
+            return False
+        result = serve_session(assets=ASSETS, catalog=[], project=SimpleNamespace, dispatch=dispatch,
+                               available=lambda: True, open_browser=lambda _: None, write=lambda _: None)
+    assert result is False and sent == ["hotspots status"]
+
+
+def test_paired_tui_edits_tab_completion_and_keeps_review_separate(monkeypatch):
+    from prompt_toolkit.document import Document
+
+    from mariana import terminal_io
+    from mariana.terminal_history import SessionHistory
+    from mariana.terminal_prompt import CommandCompleter
+    from mariana.web_session import _read_while
+
+    chosen = []
+    def view(container, *, focus, bindings, refresh_interval):
+        assert focus.completer is (completer if not chosen else None)
+        if not chosen:
+            focus.buffer.document = Document("hotspots st")
+            binding, = bindings.get_bindings_for_keys(("c-i",))
+            binding.handler(SimpleNamespace(current_buffer=focus.buffer))
+        focus.buffer.validate_and_handle()
+        return chosen[-1]
+    host = SimpleNamespace(close_view=chosen.append, run_view=view)
+    monkeypatch.setattr(terminal_io, "current_session", lambda: host)
+    completer = CommandCompleter()
+    submitted, line = _read_while("Paired", lambda: True, command_editor=(completer, SessionHistory()))
+    assert submitted and line.strip() == "hotspots status"
+    assert _read_while("Approve?", lambda: True, draft="s") == (True, "s")
+
+
+def test_command_diagnostics_share_only_allowed_frames_and_revoke():
+    from mariana.command_diagnostics import capture_command_failure, record_rejection
+
+    session = NativeSession()
+    _, paired = session.request("pair", session.invite, {}, [])
+    token = paired["token"]
+    def state():
+        return session.request("state", token, {}, [])[1]
+    with capture_command_failure() as caught:
+        # A real failing application call gives the traceback an application frame.
+        session.library_page({"offset": "/private/path?token=secret", "query": ""})
+    assert caught.summary and "mariana.web_session.library_page" in caught.details
+    assert "private" not in caught.details and "token" not in caught.details
+    session.terminal_result(caught)
+    assert state()["terminalRevision"] == 1 and not state()["terminalError"]["details"]
+    session.approve(share_output=True)
+    session.terminal_result(caught)
+    assert state()["terminalError"]["details"] == caught.details
+    session.review()
+    assert state()["terminalError"]["details"] == ""
+    with capture_command_failure() as rejected:
+        record_rejection()
+    assert "rejected" in rejected.summary
+    with pytest.raises(EOFError), capture_command_failure():
+        raise EOFError
+    session.terminal_result(None)
+    assert state()["terminalRevision"] == 3 and state()["terminalError"] is None
+
+
+def test_paired_terminal_reports_handled_and_unhandled_failures_once():
+    from mariana.command_diagnostics import record_rejection
+
+    messages = []
+    lines = iter(("invalid deck", "unexpected failure", "web close"))
+
+    def dispatch(line):
+        if line == "invalid deck":
+            record_rejection()
+            messages.append("Choose deck A or B.")
+        else:
+            raise RuntimeError("private implementation detail")
+
+    serve_session(assets=ASSETS, catalog=[], project=dict, dispatch=dispatch, available=lambda: True,
+                  open_browser=lambda _: None, terminal_read=lambda *_: (True, next(lines)), write=messages.append)
+    assert messages.count("Choose deck A or B.") == 1
+    assert messages.count("The command failed in the native player.") == 1
+    assert not any("Mariana rejected the command" in line or "private implementation detail" in line for line in messages)

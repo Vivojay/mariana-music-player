@@ -3,6 +3,8 @@
 
 # Mariana project state
 
+The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) records the subsequent PR #88 source, accepted Windows playback scenarios, new source changes and pending release qualifications. The dated release record below refers to the published Windows preview.
+
 ## Document purpose
 
 This document records the published dev.6 release state and the post-release

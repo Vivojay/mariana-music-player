@@ -8,9 +8,11 @@ import re
 from calendar import timegm
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 import feedparser
 
+from .content_advisories import declared_flag
 from .models import MediaCapabilities, MediaChapter, MediaRef, MediaSource, podcast_episode_identity
 
 MAX_PODCAST_BYTES = 8 * 1024 * 1024
@@ -77,6 +79,50 @@ def _artwork(value: object) -> str | None:
     return public_reference(value.get("href")) if isinstance(value, dict) else None
 
 
+_ITUNES_EXPLICIT = {
+    "{http://www.itunes.com/dtds/podcast-1.0.dtd}explicit",
+    "{https://www.itunes.com/dtds/podcast-1.0.dtd}explicit",
+}
+_ATOM = "{http://www.w3.org/2005/Atom}"
+
+
+class _FeedTree(ElementTree.TreeBuilder):
+    def doctype(self, name, pubid, system):
+        raise PodcastFeedError("Podcast feed contains unsupported XML declarations")
+
+
+def _episode_advisories(payload: bytes, entry_count: int) -> list[bool | None]:
+    """Preserve publisher true/false values which feedparser normalizes to None."""
+    try:
+        root = ElementTree.fromstring(payload, parser=ElementTree.XMLParser(target=_FeedTree()))
+    except PodcastFeedError:
+        raise
+    except (ElementTree.ParseError, LookupError, ValueError):
+        return []
+    if root.tag == "rss":
+        collection = root.find("channel")
+        entry_tag = "item"
+    elif root.tag == _ATOM + "feed":
+        collection = root
+        entry_tag = _ATOM + "entry"
+    else:
+        return []
+    if collection is None:
+        return []
+    entries = collection.findall(entry_tag)
+    if len(entries) != entry_count:
+        return []
+
+    def declaration(element, fallback=None):
+        tag = next((child for child in element if child.tag in _ITUNES_EXPLICIT), None)
+        if tag is None:
+            return fallback
+        return declared_flag(tag.text, positive="explicit", negative="clean")
+
+    default = declaration(collection)
+    return [declaration(entry, default) for entry in entries[:MAX_PODCAST_ENTRIES]]
+
+
 def parse_podcast_feed(payload: bytes, feed_uri: str) -> list[dict]:
     """Return bounded legacy-compatible records in publisher order.
 
@@ -94,7 +140,8 @@ def parse_podcast_feed(payload: bytes, feed_uri: str) -> list[dict]:
     records: list[dict] = []
     seen: set[str] = set()
     feed = parsed.feed
-    for entry in parsed.entries[:MAX_PODCAST_ENTRIES]:
+    advisories = _episode_advisories(payload, len(parsed.entries))
+    for index, entry in enumerate(parsed.entries[:MAX_PODCAST_ENTRIES]):
         enclosure = next((e for e in entry.get("enclosures", [])
                           if public_reference(e.get("href")) and (
                               str(e.get("type", "")).startswith(("audio/", "video/"))
@@ -121,7 +168,7 @@ def parse_podcast_feed(payload: bytes, feed_uri: str) -> list[dict]:
             continue
         seen.add(key)
         raw_explicit = entry.get("itunes_explicit", feed.get("itunes_explicit"))
-        explicit = None if raw_explicit is None else str(raw_explicit).casefold() in {"true", "yes", "explicit", "1"}
+        explicit = advisories[index] if advisories else declared_flag(raw_explicit, positive="explicit", negative="clean")
         chapters = []
         raw_chapters = entry.get("psc_chapters", {})
         if isinstance(raw_chapters, dict):

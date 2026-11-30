@@ -414,6 +414,10 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     player = PlaybackPlayer()
     monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: actions.append(kwargs["action"]))
     monkeypatch.setattr(main.vas, "player", player)
+    media = MediaRef(MediaSource.LOCAL, "track.mp3", title="Track")
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(
+        PlaybackState.PLAYING if main.isplaying else PlaybackState.PAUSED, media=media,
+    ))
     monkeypatch.setattr(main, "voltransition", lambda **kwargs: transitions.append(kwargs))
     monkeypatch.setattr(main, "purge_old_lyrics_if_exist", lambda: actions.append("purge"))
     monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
@@ -431,6 +435,26 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     assert main.currentsong is None
     assert actions[-2:] == ["stop", "purge"]
     assert transitions
+
+
+def test_failed_pause_and_reset_name_the_loaded_track(monkeypatch):
+    media = MediaRef(MediaSource.LOCAL, "fixture.wav", title="Loaded fixture")
+    snapshot = PlaybackSnapshot(PlaybackState.FAILED, media=media)
+    messages, actions = [], []
+    monkeypatch.setattr(main, "currentsong", ("Stale YouTube title", "https://example.test", "stale"))
+    monkeypatch.setattr(main, "isplaying", True)
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: snapshot)
+    monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: actions.append(kwargs))
+    monkeypatch.setattr(main, "reset_playback", lambda **_kwargs: False)
+    monkeypatch.setattr(main, "SAY", lambda **kwargs: messages.append(kwargs["display_message"]))
+
+    main.playpausetoggle()
+    main.process("reset")
+
+    assert not actions
+    assert not main.isplaying
+    assert len(messages) == 2
+    assert all("Loaded fixture" in message and "Stale YouTube title" not in message for message in messages)
 
 
 def test_random_commands_handle_first_item(monkeypatch):
@@ -837,7 +861,7 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
     monkeypatch.setattr(main.vas, "set_media", lambda **kwargs: events.append(("set-media", kwargs)))
     monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: events.append(("play", kwargs)))
     monkeypatch.setattr(main, "notify", lambda **kwargs: events.append(("notify", kwargs)))
-    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(profile_id="test-profile", resource=lambda *_parts: startup_sound))
+    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(profile_id="test-profile", workspace_id="a" * 32, resource=lambda *_parts: startup_sound))
     monkeypatch.setattr(main, "save_user_data", lambda: events.append("save"))
     monkeypatch.setattr(main, "showbanner", lambda: events.append("banner"))
     monkeypatch.setattr(main, "mainprompt", lambda: events.append("prompt"))
@@ -863,6 +887,7 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
         "ready",
         {
             "listener_profile_id": "test-profile",
+            "workspace_id": "a" * 32,
             "version": main.__version__,
             "theme": "aurora",
             "theme_colors": {},
@@ -960,6 +985,7 @@ def test_help_covers_user_topics_examples_and_legacy_topic_names(monkeypatch):
         "Artists",
         "Getting started",
         "Playback",
+        "Private catalog",
         "Seek and fade",
         "Video and captions",
         "Queue",

@@ -1,5 +1,7 @@
 # Mariana Studio Workbench
 
+See [studio and output milestones](STUDIO_AND_SYNCHRONIZED_OUTPUT.md) for beat-grid, composition, multi-singer and casting acceptance, and the [platform ledger](MEDIA_PLATFORM_PLAN.md) for implemented source changes.
+
 For the newer browser library, video defaults, on-demand plug-ins and scope by platform, see the [studio follow-up](STUDIO_NEXT.md).
 
 Start in a terminal with `python main.py tui`. Press **F2** to open Player, **Ctrl+K** to search commands, or **:** to enter a command. In a standalone browser run `python tools/build_web_player.py --serve --view flow --open` from the checkout. A local browser can also operate a running native player through `web session`.

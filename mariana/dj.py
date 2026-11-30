@@ -3,20 +3,21 @@
 from __future__ import annotations
 
 import math
-import os
 import queue
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import uuid
 import wave
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
+from .external_app_setup import MissingExternalApp, find_external_app
+from .mixxx_flatpak import FlatpakMixxx
 from .toolchain import find_tool_executable
 
 SAMPLE_RATE = 48000
@@ -30,7 +31,7 @@ dj crossfade 0..100 [SECONDS]    (0 = A, 100 = B)
 dj record start [FILE.wav]       dj record stop
 dj export [COPY.wav]             dj share
 dj status                        dj close
-dj mixxx                         (open an installed Mixxx)"""
+dj mixxx                         (open Mixxx, or install and open it)"""
 
 
 def number(value, minimum, maximum, label):
@@ -190,16 +191,23 @@ def wav_path(text):
     return path
 
 
-def launch_mixxx(sources):
-    candidates = [shutil.which("mixxx")]
-    if sys.platform == "darwin":
-        candidates.append("/Applications/Mixxx.app/Contents/MacOS/mixxx")
-    if os.name == "nt" and os.environ.get("PROGRAMFILES"):
-        candidates.append(str(Path(os.environ["PROGRAMFILES"], "Mixxx", "mixxx.exe")))
-    executable = next((path for path in candidates if path and Path(path).is_file()), None)
-    if not executable:
-        raise ValueError("Mixxx was not found. Install it from https://mixxx.org/download/ or add mixxx to PATH.")
-    subprocess.Popen([executable, *map(str, sources)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def launch_mixxx(sources, executable=None):
+    executable = executable or find_external_app("mixxx")
+    if executable is None:
+        raise MissingExternalApp("mixxx")
+    try:
+        command = (executable.command(sources) if isinstance(executable, FlatpakMixxx)
+                   else [str(executable), *map(str, sources)])
+        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if isinstance(executable, FlatpakMixxx):
+            # A missing portal or desktop session can make the launcher exit before Mixxx opens.
+            with suppress(subprocess.TimeoutExpired):
+                if code := process.wait(timeout=0.4):
+                    raise ValueError(f"Flatpak could not open Mixxx (exit {code}). "
+                                     "Check the desktop session and document portal.")
+    except OSError:
+        raise ValueError("Mixxx was found but could not be opened. Check that your account can launch it.") from None
     return f"Opened Mixxx with {len(sources)} local tracks. Use its mixer and recording controls."
 
 
@@ -391,11 +399,23 @@ class DJSession:
                         deck.close()
         return "DJ decks closed." + (f" Last recording: {self.last_file}" if self.last_file else "")
 
+    def open_mixxx(self, executable=None):
+        with self.operations:
+            if self.recording:
+                raise ValueError("Finish the current DJ recording with dj record stop before opening Mixxx.")
+            sources = [self.decks[name].source for name in ("A", "B") if name in self.decks]
+            result = launch_mixxx(sources, executable)
+            self._transport("pause", "ALL")
+            self._close_output()
+            return result
+
     def command(self, arguments):
         if not arguments:
             return self.status()
         action, *values = arguments
         action = action.lower()
+        if action == "mixxx" and not values:
+            return self.open_mixxx()
         with self.operations:
             if action in ("help", "?", "--help"):
                 return HELP
@@ -403,14 +423,6 @@ class DJSession:
                 return self.status()
             if action == "close" and not values:
                 return self.close()
-            if action == "mixxx" and not values:
-                if self.recording:
-                    raise ValueError("Finish the current DJ recording with dj record stop before opening Mixxx.")
-                sources = [self.decks[name].source for name in ("A", "B") if name in self.decks]
-                result = launch_mixxx(sources)
-                self._transport("pause", "ALL")
-                self._close_output()
-                return result
             if action == "load" and len(values) >= 2:
                 name = values[0].upper()
                 if name not in ("A", "B"):

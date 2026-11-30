@@ -1,5 +1,7 @@
 # Strudel on Mariana
 
+Windows source-checkout acceptance covered worker recovery, an Electron stereo render of 192,000 frames at 48 kHz with native handoff, browser editor Play/Stop, and listener-tested layered patterns. Phone controls and signing still require their own acceptance. [Platform evidence](verification/platform-expansion.md)
+
 | Surface | Available in this patch | Acceptance still needed |
 | --- | --- | --- |
 | Local website, PWA Console and Flow | Profile-scoped named projects with revisions, autosaved draft, UTF-8 exchange, offline WAV previews and queue. The optional locked Strudel engine adds live coding and full WAV rendering. The online editor is also available on explicit request. | Bundle build and real advanced output with upstream npm dependencies installed |

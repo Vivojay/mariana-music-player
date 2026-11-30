@@ -19,6 +19,7 @@ from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
 from .chapters import normalize_chapters
+from .content_advisories import declared_metadata
 from .database import MarianaDatabase
 from .identity import IdentificationError, IdentificationService, fingerprint_file
 from .loudness import (
@@ -35,7 +36,7 @@ from .playback import CREATE_NO_WINDOW, find_executable
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_LIBRARY_FILE = APP_DIR / "lib.lib"
-PROBE_VERSION = 2
+PROBE_VERSION = 3
 
 
 class LibraryError(RuntimeError):
@@ -503,6 +504,7 @@ class LibraryCatalog:
                         "library_id": row["library_id"],
                         "content_id": row["content_signature"],
                         "fingerprint": row["fingerprint"],
+                        "embedded_advisories": declared_metadata(metadata.get("content_advisory"), metadata.get("nsfw_advisory")),
                     },
                     provenance="library",
                     capabilities=MediaCapabilities(downloadable=False, metadata_available=bool(metadata)),
@@ -625,6 +627,7 @@ class LibraryCatalog:
             "source_channel": source_channel,
             "metadata_source": tags.get("mariana_metadata_source"),
             "metadata_confidence": tags.get("mariana_metadata_confidence"),
+            **declared_metadata(tags.get("explicit"), tags.get("nsfw")),
             "comment": tags.get("comment"),
             "disc": tags.get("disc") or tags.get("discnumber"),
             "release_mbid": tags.get("musicbrainz_albumid") or tags.get("musicbrainz_releaseid"),
@@ -810,21 +813,36 @@ class LibraryCatalog:
                 self._complete(job)
         return len(jobs)
 
-    def schedule_loudness(self, mode: str = "changed", library_id: str | None = None) -> int:
+    @staticmethod
+    def _loudness_candidates(mode: str, library_id: str | None) -> tuple[str, tuple[str, ...]]:
         if mode not in {"changed", "full"}:
             raise LibraryError("loudness scan mode must be changed or full")
-        parameters: list[Any] = []
+        parameters: list[str] = []
         where = "f.state='available'"
         if library_id:
             where += " AND f.library_id=?"
             parameters.append(library_id)
         if mode == "changed":
             where += " AND (l.stable_id IS NULL OR l.content_signature IS NOT f.content_signature OR l.error_text IS NOT NULL)"
-        rows = self.database.fetchall(
-            "SELECT f.library_id FROM library_files f LEFT JOIN loudness_profiles l ON l.stable_id=f.library_id "
-            f"WHERE {where}",
-            tuple(parameters),
-        )
+        return ("FROM library_files f LEFT JOIN loudness_profiles l ON l.stable_id=f.library_id "
+                f"WHERE {where}", tuple(parameters))
+
+    def loudness_scan_needs_analyzer(self, mode: str, library_id: str | None = None) -> bool:
+        """Use cached signatures to decide whether a foreground scan needs installation."""
+        selection, params = self._loudness_candidates(mode, library_id)
+        # A targeted rescan drops its own profile. A duplicate's profile is still reusable.
+        ignore = " AND c.stable_id<>?" if library_id else ""
+        if library_id:
+            params += (library_id,)
+        return self.database.fetchone(
+            f"SELECT 1 {selection} AND NOT EXISTS (SELECT 1 FROM loudness_profiles c "
+            "WHERE c.content_signature=f.content_signature AND f.content_signature<>'' AND c.error_text IS NULL"
+            f"{ignore}) LIMIT 1", params,
+        ) is not None
+
+    def schedule_loudness(self, mode: str = "changed", library_id: str | None = None) -> int:
+        selection, params = self._loudness_candidates(mode, library_id)
+        rows = self.database.fetchall(f"SELECT f.library_id {selection}", params)
         with self.database.transaction() as connection:
             for row in rows:
                 self._schedule(connection, row["library_id"], "loudness", priority=25)

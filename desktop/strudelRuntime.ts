@@ -1,5 +1,6 @@
+import '../web/strudel-runtime/worklets.js'
 import '@strudel/repl'
-import { renderPatternAudio } from '@strudel/webaudio'
+import type { renderPatternAudio } from '@strudel/webaudio'
 
 type Pattern = Parameters<typeof renderPatternAudio>[0]
 
@@ -53,16 +54,18 @@ async function render(request: { requestId: string; code: string; previewSeconds
   const originalClick = HTMLAnchorElement.prototype.click
   try {
     const editor = await waitForEditor(element)
+    const renderAudio = (globalThis as typeof globalThis & { renderPatternAudio?: typeof renderPatternAudio }).renderPatternAudio
+    if (typeof renderAudio !== 'function') throw new Error('Strudel audio rendering did not initialize')
     const pattern = await editor.repl.evaluate(request.code, false, true)
     if (!pattern) throw new Error('Pattern could not be evaluated')
     const cps = Number(editor.repl.scheduler.cps)
     if (!Number.isFinite(cps) || cps <= 0 || cps > 20) throw new Error('Pattern tempo is outside the supported range')
     URL.createObjectURL = (value: Blob | MediaSource) => {
-      if (value instanceof Blob) rendered = value
+      if (value instanceof Blob && value.type === 'audio/wav') rendered = value
       return originalCreateObjectUrl(value)
     }
     HTMLAnchorElement.prototype.click = function noDownload() {}
-    await renderPatternAudio(pattern, cps, 0, request.previewSeconds * cps, 48_000, 128, false, 'mariana-pattern')
+    await renderAudio(pattern, cps, 0, request.previewSeconds * cps, 48_000, 128, false, 'mariana-pattern')
     if (!rendered) throw new Error('Pattern renderer produced no audio')
     const bytes = await (rendered as Blob).arrayBuffer()
     if (bytes.byteLength < 44 || bytes.byteLength > 16 * 1024 * 1024) {

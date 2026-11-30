@@ -1,3 +1,4 @@
+import hashlib
 import json
 import shutil
 import subprocess
@@ -103,9 +104,10 @@ class TranscriptionTests(unittest.TestCase):
             with patch.object(speech, "_whisper_config", return_value=("whisper-cli", "model.bin")), \
                     patch.object(speech, "_run", side_effect=run_backend):
                 saved, draft = speech.transcribe(media, request, ffmpeg=None, temporary=spool)
-                self.assertEqual(saved, destination)
+                self.assertEqual(saved, destination.resolve())
                 self.assertEqual(draft, json.loads(saved.read_text(encoding="utf-8")))
                 self.assertEqual(draft["duration"], 3.0)
+                self.assertEqual(draft["media_sha256"], hashlib.sha256(media.read_bytes()).hexdigest())
                 self.assertFalse(list(spool.iterdir()))
                 with self.assertRaisesRegex(ValueError, "already exists"):
                     speech.transcribe(media, request, ffmpeg=None, temporary=spool)

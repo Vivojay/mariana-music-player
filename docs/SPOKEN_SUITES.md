@@ -31,6 +31,44 @@ librivox play 1 2
 
 Use `librivox search Frankenstein` for a title, `librivox genre Poetry` for a genre, or `librivox recent 7` for newly cataloged books. The portable player displays chapter lists ten at a time. `librivox chapters 1 2` shows its second page. `librivox queue 1 all` adds the book to the local queue. `librivox play 1 2` adds missing book chapters and plays the second chapter.
 
+## Catalogue coverage
+
+The native `pod` / `pods` registry contains 47 named shows with 47 distinct
+feed URLs. Of these, 44 come from the original registry and three from the
+entertainment catalogue (Live on KEXP, Circle Round and Kulturfragen). Those
+URLs span 24 hostnames, including publisher-operated feeds. Public RSS with a
+playable enclosure also works through `/rss`. Apple's directory powers podcast
+discovery, including the filtered Podbean search. Podbean also has a direct
+show/feed workflow. Each show is counted once even if more than one workflow
+can find it. Feed reachability and regional playback vary.
+
+The native command line has two independently searchable audiobook catalogues.
+LibriVox exposes book and volunteer-reader records. Internet Archive searches its
+public audio catalogue and filters by declared recording rights. Some recordings
+appear in both catalogues. A public audiobook file or chapter feed can also play
+through the usual media commands.
+
+## Browse an Internet Archive audiobook
+
+Enter these commands in the native CLI, TUI, Electron terminal or paired host Console.
+
+```text
+archivebook search Alice
+archivebook chapters alices_adventures_1003
+archivebook play alices_adventures_1003 1
+archivebook queue alices_adventures_1003 2
+```
+
+Search prints stable item identifiers. Use `--page 2` for another page of matches
+and `archivebook chapters ID 2` for the next 20 tracks of a long recording.
+Each `archivebook play` or `archivebook queue` request rechecks the public item and its declared recording licence.
+Supported declarations are CC0, Public Domain Mark and Creative Commons' legacy
+US public-domain dedication or certification. The chapter list links to the item
+and rights statement, where the uploader identifies any territorial limits.
+Private, login-required and lending records are excluded. Selection uses
+individual public MP3 files and the normal Mariana queue. The host connects to
+the catalogue for each command. [Internet Archive search](https://archive.org/advancedsearch.php) · [Item metadata](https://archive.org/developers/md-read.html) · [Example item](https://archive.org/details/alices_adventures_1003)
+
 ## Flow, podcasts and books
 
 In portable Flow, open **Podcasts & audiobooks**. Choose **Podbean by title**, **Podbean by slug or URL**, **Apple Podcasts**, or **LibriVox**. Select **Save** to follow a show or book, then **Episodes** or **Chapters** to inspect its feed. Select a title to queue it or press **Play** for immediate playback. Use **Next** and **Previous** under the feed for additional pages. The shelf, queue, bookmarks and playhead are shared by Console and Flow at the same address.
@@ -39,6 +77,7 @@ In portable Flow, open **Podcasts & audiobooks**. Choose **Podbean by title**, *
 | --- | --- | --- |
 | Existing podcast vendor and public RSS | `podbean vendors`, `pods`, `/rss FEED` and the discovery catalogs | Apple Podcasts and Podbean search, saved feeds, selective browsing, or `feed URL` to queue a feed |
 | LibriVox | Search by title, author or genre, read metadata, choose chapters, navigate the current book, queue sections and download audio. See the [LibriVox commands](LIBRIVOX.md). | Title, author, genre and recent searches with limit and offset, catalog ID lookups, book and RSS details, local shelf, paginated chapter lists, whole-book queueing and chapter playback. Use a native session for richer reader metadata, book-specific navigation and the download manager. |
+| Internet Archive | Browse declared public-domain audiobooks by title and item identifier, list public MP3 chapters and play or queue one track. | Connect to a native session to use these catalogue commands. |
 | Listening position | A selected, paused podcast resumes in place. Native long-form resume offers follow the existing playback policy for eligible finite and seekable media. | A queued item's position is saved locally on pause, periodically during playback and when leaving the page. Reselect that item to resume after opening the same origin. |
 | Spoken-word controls | Native de-essing, transport and playback settings run through the common audio controller. | Speed and bookmarks apply to the normal queue. Voice processing in the portable player is available for local files. Online-hosted tracks depend on their publisher's access rules. |
 | Account access | Public Podbean and LibriVox listening requires no provider sign-in. | Same public access. Saved shows belong to this browser profile. |

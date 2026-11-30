@@ -1,3 +1,4 @@
+import { listenerPathParts } from './listenerScope.js'
 import { projectAccounts } from './connectionProjection.js'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, shell, Tray } from 'electron'
 import electronUpdater from 'electron-updater'
@@ -114,10 +115,10 @@ let miniVideoMode = false
 let equalizerProjection: EqualizerState | null = null
 let sleepActive = false
 let backendReady = false
-let listenerId = 'default'
+let listenerParts: string[] = []
 function listenerDirectory(): string {
   const base = path.join(app.getPath('userData'), 'runtime')
-  return listenerId === 'default' ? base : path.join(base, 'listeners', listenerId)
+  return path.join(base, ...listenerParts)
 }
 let backendShutdownAcknowledged = false
 let backendExitClosesView = true
@@ -515,9 +516,9 @@ function handleBackendEvent(event: BackendEvent) {
   if (event.event === 'sleep') sleepActive = Boolean(event.payload.active)
   if (event.event === 'update-safe') backendSafeOverride = Boolean(event.payload.safe)
   if (event.event === 'ready') {
-    const id = event.payload.listener_profile_id ?? 'default'
-    if (typeof id !== 'string' || !(id === 'default' || /^[0-9a-f]{32}$/.test(id))) return
-    listenerId = id
+    const parts = listenerPathParts(event.payload.listener_profile_id, event.payload.workspace_id)
+    if (!parts) return
+    listenerParts = parts
     backendReady = true
     backendDiagnostic = null
     if (backendStartupTimer) clearTimeout(backendStartupTimer)
@@ -644,6 +645,10 @@ function startTerminal() {
   if (backendStartupTimer) clearTimeout(backendStartupTimer)
   send('backend:event', { event: 'starting', payload: {}, timestamp: Date.now() / 1000 } satisfies BackendEvent)
   finishPendingControlRequests()
+  listenerParts = []
+  homepageProjection = null
+  artworkStatus = null
+  strudelProjection = null
   playbackState = 'idle'
   playbackStatus = null
   playbackEventTimestamp = null
@@ -841,7 +846,7 @@ function currentStrudelProject(input: StrudelPreviewInput): StrudelPreviewInput 
 }
 
 async function startStrudelRender(input: StrudelPreviewInput): Promise<DesktopControlResult> {
-  if (quitting || !validStrudelPreviewInput(input) || !currentStrudelProject(input)) {
+  if (!backendReady || quitting || !validStrudelPreviewInput(input) || !currentStrudelProject(input)) {
     return { ok: false, error: 'Save the current project revision before rendering' }
   }
   const lease = strudelRenders.begin(randomBytes(16).toString('hex'), input)
@@ -924,11 +929,12 @@ async function finishStrudelRender(pending: StrudelRenderTask<BrowserWindow>, va
       return
     }
     if (!strudelRenders.beginCommit(pending)) return
-    const result = await requestBackendControl('strudel.preview', {
-      project_id: pending.input.project_id,
-      revision: pending.input.revision,
-      artifact_name: artifactName,
-    }, playbackControlMessages)
+    const result = await requestBackendControl(
+      'strudel.preview',
+      { project_id: pending.input.project_id, revision: pending.input.revision, artifact_name: artifactName },
+      { ...playbackControlMessages, timeout: 'Mariana did not confirm Strudel preview playback within 30 seconds' },
+      undefined, 30_000,
+    )
     strudelRenders.finish(pending, result)
   } catch {
     strudelRenders.finish(pending, { ok: false, error: 'Rendered pattern could not be prepared for playback' })
@@ -1089,7 +1095,7 @@ function readCachedImage(
 
 function readCurrentArtwork(cacheKey: unknown): ArtworkDataResult {
   if (
-    !validArtworkCacheKey(cacheKey)
+    !backendReady || !validArtworkCacheKey(cacheKey)
     || !artworkStatus?.available
     || artworkStatus.cache_key !== cacheKey
     || artworkStatus.media_id !== playbackStatus?.media_id
@@ -1103,7 +1109,7 @@ function readCurrentArtwork(cacheKey: unknown): ArtworkDataResult {
 }
 
 function readHomepageImage(cacheKey: unknown): ArtworkDataResult {
-  if (!validArtworkCacheKey(cacheKey)) return { ok: false, error: 'Homepage image is unavailable' }
+  if (!backendReady || !validArtworkCacheKey(cacheKey)) return { ok: false, error: 'Homepage image is unavailable' }
   const sections = homepageProjection?.sections
   if (!sections) return { ok: false, error: 'Homepage image is unavailable' }
   const item = sections

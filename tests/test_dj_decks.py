@@ -165,7 +165,7 @@ def test_mixxx_handoff_passes_audio_in_deck_order_and_releases_output(session, t
     executable = tmp_path / "mixxx"
     executable.touch()
     seen = []
-    monkeypatch.setattr("mariana.dj.shutil.which", lambda _: str(executable))
+    monkeypatch.setattr("mariana.dj.find_external_app", lambda _: executable)
     monkeypatch.setattr("mariana.dj.subprocess.Popen", lambda args, **kw: seen.extend(args))
     session.command(["play", "A"])
     stream = session.output

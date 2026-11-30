@@ -23,8 +23,11 @@ def environment_name(reference: str) -> str:
     normalized = re.sub(r"[^A-Z0-9]+", "_", reference.upper()).strip("_")
     if not normalized:
         raise CredentialError("Credential references must contain a letter or number")
-    profile = runtime_paths().profile_id
+    paths = runtime_paths()
+    profile = paths.profile_id
     prefix = "MARIANA" if profile == "default" else f"MARIANA_LISTENER_{profile.upper()}"
+    if paths.workspace_id:
+        prefix += f"_WORKSPACE_{paths.workspace_id.upper()}"
     return f"{prefix}_ICECAST_PASSWORD_{normalized}"
 
 

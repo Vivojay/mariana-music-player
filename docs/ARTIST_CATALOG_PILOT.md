@@ -6,6 +6,8 @@
 
 ## First handoff
 
+**Windows fixture evidence.** The private catalog pilot passed repeat ingest, a complete WAV read, seeking after restart and refusal of fresh playback after withdrawal on Windows. FFmpeg returned all 6,000 expected stereo frames after seeking and zero frames on the denied replay. Artist-supplied master acceptance remains open.
+
 | In order | Action | Evidence to retain |
 | --- | --- | --- |
 | 1. Collect one edition | Ask a willing artist or duo for a native-resolution lossless master, instrumental, separate lead and backing or duet vocals with a shared timeline, approved lyrics with singer credits, and a short excerpt where voices overlap. Ask for an accessible canvas or loop and one timestamped artist note for the event. | Artist contact held privately, edition and asset IDs, source provenance, channel layout, sample rate, lengths, offsets and digests. Record missing assets explicitly. Preserve original files. |
@@ -13,7 +15,7 @@
 | 3. Ingest and play privately | Start from the offline edition validator and exact-copy preflight delivered in the platform update. Ingest one approved master into private object storage, index its immutable rendition in the catalog database, then stream a seekable rendition to Flow and the CLI by edition ID. | Repeating ingest creates one logical edition. Verify source digest and a seek after restart. A denied or withdrawn grant prevents fresh delivery. Record an actual storage read and both playback results. |
 | 4. Open the pilot | Publish the approved loop, a short article and a scheduled room under the artist's claimed identity. Anchor the note to the edition timeline. Give listeners one phone-friendly link. | A listener can find the note, hear the instrumental, open the same edition on either surface and report a post. A moderator handles the report. The artist withdraws the release. |
 
-**First engineering task.** Using one authorized lossless asset, make private ingest, repeat ingest, playback by edition ID and withdrawal work end to end. A documented open recording can exercise this path while awaiting the duet. Open Goldberg is one candidate for the ingest check. Singer attribution needs the duet and its reference tracks. [Artist's recording](https://kimikoishizaka.bandcamp.com/album/j-s-bach-open-goldberg-variations-bwv-988-piano)
+**First engineering task.** The [private catalog pilot](PRIVATE_CATALOG.md) connects private local ingest, repeat ingest, playback by edition ID and withdrawal in source. A generated stereo fixture exercises this path. The next catalog acceptance uses an artist-authorized master and records listening results. Open Goldberg is one candidate for a separate ingest check. Singer attribution needs the duet and its reference tracks. [Artist's recording](https://kimikoishizaka.bandcamp.com/album/j-s-bach-open-goldberg-variations-bwv-988-piano)
 
 ## Five open workstreams
 
@@ -35,7 +37,7 @@ Start at the first open row. Add the evidence reference and tested revision here
 | --- | --- | --- |
 | Platform update qualified for release | Open | Commit, build, target and clean-install/upgrade record |
 | Artist and test edition selected | Open | Edition ID and private grant reference |
-| Master ingested, reopened, sought and withdrawn | Open | Ingest and playback report, including a repeated ingest |
+| Master ingested, reopened, sought and withdrawn | Local fixture verified, artist master pending | [Reproduce the private catalog check](PRIVATE_CATALOG.md). Add the artist's approved edition and listening result here. |
 | Duet references and separation baseline evaluated | Open | Versioned timing, listening and compute results |
 | Artist hosted first session | Open | Edition link, moderation and withdrawal checks |
 | Artist and listeners returned for session two | Open | Consented feedback or aggregate counts |

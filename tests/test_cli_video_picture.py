@@ -134,7 +134,20 @@ class PictureDecoderTests(unittest.TestCase):
             child.stdin.close()
 
     def test_clock_controls_local_frames(self):
+        # FFmpeg is joined by exercise(); Windows can still briefly deny deletion.
+        self.addCleanup(self._remove_local_video_fixture)
         self.exercise(str(self.video))
+
+    def _remove_local_video_fixture(self):
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                self.video.unlink(missing_ok=True)
+                return
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                    raise
+                time.sleep(.05)
 
     def test_clock_controls_loopback_picture(self):
         token = "b" * 32

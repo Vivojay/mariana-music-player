@@ -20,3 +20,26 @@ def test_build_rejects_invalid_meeting_origin(tmp_path, monkeypatch, origin):
     with pytest.raises(ValueError, match="MARIANA_JITSI_ORIGIN"):
         player.build(tmp_path)
     assert not (tmp_path / "index.html").exists()
+
+
+def test_web_and_apple_config_use_one_release(tmp_path, monkeypatch):
+    version, number = player.release_versions()
+    player.build(tmp_path / 'web')
+    assert json.loads((tmp_path / 'web/release-info.json').read_bytes()) == {'version': version, 'mobile_build': number}
+    assert "'./release-info.json'" in (tmp_path / 'web/sw.js').read_text(encoding='utf-8')
+
+    monkeypatch.setattr(player, 'ROOT', tmp_path)
+    monkeypatch.setattr(player, 'icon', lambda size: b'icon')
+    (tmp_path / 'version.json').write_text(json.dumps({'version': '2.4.0-rc.2', 'mobile_build': 18}), encoding='utf-8')
+    player.apple_icons()
+    assert (tmp_path / 'build/apple-icons/MarianaVersion.xcconfig').read_text(encoding='utf-8').splitlines() == [
+        'MARKETING_VERSION = 2.4.0', 'CURRENT_PROJECT_VERSION = 18', 'MARIANA_RELEASE_VERSION = 2.4.0-rc.2',
+    ]
+
+
+@pytest.mark.parametrize(('version', 'build'), [('v2.2', 5), ('2.2.1', -1), ('2.2.1', True), ('2.2.1', 2100000001)])
+def test_invalid_canonical_release_fails_build(tmp_path, monkeypatch, version, build):
+    monkeypatch.setattr(player, 'ROOT', tmp_path)
+    (tmp_path / 'version.json').write_text(json.dumps({'version': version, 'mobile_build': build}), encoding='utf-8')
+    with pytest.raises(ValueError, match='Invalid'):
+        player.release_versions()

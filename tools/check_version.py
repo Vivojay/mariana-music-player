@@ -34,6 +34,9 @@ def validate_discord_application(root: Path = ROOT) -> str:
 def main() -> None:
     package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))["version"]
     canonical = json.loads((ROOT / "version.json").read_text(encoding="utf-8"))["version"]
+    lock = json.loads((ROOT / "package-lock.json").read_bytes())
+    if lock["version"] != canonical or lock["packages"][""]["version"] != canonical:
+        raise SystemExit("Desktop dependency lock and canonical release version differ")
     if len({package, canonical, __version__}) != 1:
         raise SystemExit(f"Version mismatch: package={package}, version.json={canonical}, python={__version__}")
     validate_discord_application()

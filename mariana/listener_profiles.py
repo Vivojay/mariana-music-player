@@ -11,10 +11,10 @@ DEFAULT = "default"
 HELP = 'profile list | current | create NAME | use NAME | rename "OLD NAME" "NEW NAME"'
 
 
-def _name(value: str) -> str:
+def _name(value: str, kind: str = "profile") -> str:
     value = value.strip()
     if not re.fullmatch(r"[\w][\w .-]{0,39}", value) or not value[-1].isalnum():
-        raise ValueError("Use a profile name of 1–40 letters, numbers, spaces, dashes or underscores ending in a letter or number.")
+        raise ValueError(f"Use a {kind} name of 1–40 letters, numbers, spaces, dashes or underscores ending in a letter or number.")
     return value
 
 
@@ -83,3 +83,36 @@ class ListenerProfiles:
                     raise ValueError("Unknown listener profile.")
                 return f'Renamed {old} to {new}.'
         raise ValueError(HELP)
+
+
+class ListenerWorkspaces:
+    """Named, durable workspaces belonging to one listener's data directory."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.registry = root / "workspaces.sqlite3"
+
+    @contextmanager
+    def transaction(self):
+        self.root.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.registry, timeout=10)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("CREATE TABLE IF NOT EXISTS workspaces "
+                       "(id TEXT PRIMARY KEY, name TEXT NOT NULL, lookup TEXT NOT NULL UNIQUE)")
+            yield db
+
+    def open(self, requested: str) -> tuple[str, str]:
+        name = _name(requested, "workspace")
+        with self.transaction() as db:
+            db.execute("INSERT INTO workspaces(id,name,lookup) VALUES(?,?,?) ON CONFLICT(lookup) DO NOTHING",
+                       (uuid.uuid4().hex, name, name.casefold()))
+            identifier, label = db.execute("SELECT id,name FROM workspaces WHERE lookup=?", (name.casefold(),)).fetchone()
+            if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+                raise ValueError("Invalid stored workspace identifier.")
+            return identifier, label
+
+    def names(self) -> list[str]:
+        if not self.registry.is_file():
+            return []
+        with self.transaction() as db:
+            return [row[0] for row in db.execute("SELECT name FROM workspaces ORDER BY lookup")]

@@ -27,7 +27,7 @@
 <p class="eyebrow">Native player</p><p id="native-approval" role="status"></p><p id="native-session-time"></p>
 </div><div class="native-session-actions"><button id="native-revoke" type="button" hidden>Review commands again</button>
 <button id="disconnect">Disconnect</button></div></div><h1 id="native-title" tabindex="-1">Nothing playing</h1><p id="native-artist"></p>
-<p id="native-position"></p>
+<p id="native-position"></p><p id="native-playback-error" role="status" hidden></p>
 <div id="native-scrubber"><time id="native-clock"></time><input id="native-progress" type="range" min="0" max="0" step=".01" value="0" aria-label="Seek playback" disabled></div>
 <div class="transport" id="native-transport"><button data-command=".prev">Previous</button><button data-command="seek -10s">−10 s</button>
 <button id="native-play-pause" data-command="p" class="primary">Play / pause</button><button data-command="seek +10s">+10 s</button><button data-command=".next">Next</button></div>
@@ -41,7 +41,9 @@
 <button type="button" id="native-mute" aria-pressed="false">Mute</button>
 <label>Speed <select id="native-speed"><option>0.5</option><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
 </div><p id="native-control-note" role="status"></p><p id="native-intent-status" role="status"></p>
-<p id="native-browser-notice" role="status"></p></section>
+<p id="native-browser-notice" role="status"></p>
+<div id="native-command-error" hidden><p role="status"></p>
+<details><summary>Technical details</summary><pre></pre></details></div></section>
 <section id="native-home" hidden aria-label="Home"><div id="native-home-content"></div></section>
 <section id="native-collections" aria-label="Collections" hidden></section>
 <section id="native-similar" aria-label="Find similar recordings" hidden></section>

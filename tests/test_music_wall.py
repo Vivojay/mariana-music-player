@@ -74,3 +74,21 @@ class MusicWallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             run("review", "S", "T", "12", "Great")
         self.assertIn("No catalogued", run("stats"))
+
+    def test_article_round_trip_feed_and_legacy_rejection(self):
+        text = "First paragraph.\nSecond paragraph."
+        wall_command(self.remote, ["article", "Artist", "Making the record", text])
+        path = self.root / "issue.json"
+        wall_command(self.remote, ["export", str(path)])
+        issue = json.loads(path.read_bytes())
+        self.assertEqual(issue["format"], "mariana.wall.v2")
+        wall_command(self.db, ["import", str(path)])
+        wall_command(self.db, ["follow", issue["id"]])
+        self.assertIn(text, wall_command(self.db, ["feed"]))
+        issue["format"] = "mariana.wall.v1"
+        path.write_text(json.dumps(issue))
+        with self.assertRaises(ValueError):
+            wall_command(self.db, ["import", str(path)])
+        for invalid in ("", "x" * 4001, "Embedded\x1b control"):
+            with self.subTest(invalid=invalid[:12]), self.assertRaises(ValueError):
+                wall_command(self.db, ["article", "Artist", "Headline", invalid])

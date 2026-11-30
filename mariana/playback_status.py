@@ -20,6 +20,7 @@ _SECRET_PATTERN = re.compile(
     r"(?i)\b(?:authorization|cookie|password|token|secret|browser[_ -]?profile)\b\s*[:=]"
 )
 _COMMAND_PATTERN = re.compile(r"(?i)\b(?:ffmpeg|ffprobe|ffplay|yt-dlp)(?:\.exe)?\b.*(?:^|\s)-[a-z]")
+_DECODER_LINE = re.compile(r"(?i)\[[^\]\r\n]{1,100}\s+@\s+(?:0x)?[0-9a-f]+\]")
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,6 +134,7 @@ _DISPLAY_STATES = {
 
 _SOURCE_FALLBACKS = {
     MediaSource.LOCAL: "Local media",
+    MediaSource.CATALOG: "Mariana catalog",
     MediaSource.YOUTUBE: "YouTube media",
     MediaSource.URL: "Online media",
     MediaSource.PODCAST: "Podcast episode",
@@ -193,6 +195,8 @@ def _clean_display_text(value: object, *, maximum: int) -> str | None:
 
 
 def _safe_error(value: object) -> str | None:
+    if isinstance(value, str) and _DECODER_LINE.search(value):
+        return "No playable audio was produced. Select the track again or try another."
     text = _clean_display_text(value, maximum=MAX_ERROR_LENGTH)
     if text is None:
         return _GENERIC_ERROR if value else None

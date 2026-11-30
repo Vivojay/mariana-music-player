@@ -13,7 +13,7 @@ test('portable grammar reaches nested routes, aliases, flags and values',()=>{
  assert.deepEqual(labels('clip export --format '),['story','video','wav']);
  assert(labels('tone harmony 440 660 --c').includes('--chord'));
  assert.deepEqual(labels('tone sweep 220 880 --curve=l'),['linear','log']);
- assert(!labels('dj ').includes('mixxx')); assert(!labels('jam ').includes('token'));
+ assert(labels('dj mix').includes('mixxx')); assert(!labels('jam ').includes('token'));
 });
 test('submit-time corrections target only the first unknown grammar token; free data is untouched',()=>{
  const correct=text=>choices(text,text.length,{correctionsOnly:true});

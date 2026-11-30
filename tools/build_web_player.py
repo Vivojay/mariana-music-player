@@ -40,11 +40,24 @@ def icon(size):
             + chunk(b'IDAT', zlib.compress(rows, level=9)) + chunk(b'IEND', b''))
 
 
+def release_versions():
+    release = json.loads((ROOT / 'version.json').read_bytes())
+    version = release['version']
+    number = release['mobile_build']
+    if not isinstance(version, str) or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', version):
+        raise ValueError('Invalid canonical release version')
+    if type(number) is not int or not 1 <= number <= 2100000000:
+        raise ValueError('Invalid mobile build number')
+    return version, number
+
+
 def build(destination):
     source = ROOT / 'web' / 'player'
     palettes = json.loads((ROOT / 'mariana/theme_presets.json').read_bytes())
     assets = {name: (source / name).read_bytes() for name in
               ('workspace.js', 'workspace.css', 'platform.js', 'command-input.js', 'command-input.css', 'command-match.js', 'completion-values.js', 'voice.js', 'share-link.html', 'public-share.js', 'snap-share.html', 'companion.js', 'player.css', 'clip.css', 'dj.css', 'dj.js', 'dj-engine.js', 'dj-recorder.js', 'clip-media.js', 'clip-story.js', 'clip-share.js', 'clip.js', 'directory.js', 'jams.js', 'listener-profiles.js', 'accounts.js', 'accounts.css', 'catalog.js', 'wall.js', 'index.html', 'player.js', 'strudel-pattern.js', 'strudel.js', 'tone-keys.css', 'tone-procedures.js', 'tone.js', 'speech-dsp.js', 'speech-capture.js', 'effect-studio.js', 'effect-worklet.js', 'speech-worklet.js', 'transcripts.js', 'karaoke.js', 'karaoke.css', 'karaoke-hash.js', 'karaoke-ttml.js', 'karaoke-mix.js', 'karaoke-invite.js', 'manifest.webmanifest')}
+    version, number = release_versions()
+    assets['release-info.json'] = json.dumps({'version': version, 'mobile_build': number}).encode()
     for name in ('video-filters.js', 'video-filters.css'):
         assets[name] = (source / name).read_bytes()
     assets['video-presets.js'] = (b'globalThis.MarianaVideoPresets = '
@@ -70,6 +83,8 @@ def build(destination):
     coefficients = {name: bank['spectrum'](name) for name in bank['names']()}
     assets['soundbank-data.js'] = ('globalThis.MarianaTableBank = ' + json.dumps(coefficients, separators=(',', ':')) + ';\n').encode()
     assets['soundbank.js'] = (source / 'soundbank.js').read_bytes()
+    for name in ('feed-advisories.js', 'forwarding.js', 'recording-canvas.js'):
+        assets[name] = (source / name).read_bytes()
     directory = (ROOT / 'desktop/culture_sources.json').read_bytes()
     providers = json.loads((ROOT / 'mariana/connection_providers.json').read_bytes())
     public_id = os.environ.get('MARIANA_SPOTIFY_WEB_CLIENT_ID', '').strip()
@@ -94,7 +109,8 @@ def build(destination):
     for size in (192, 512):
         assets[f'icon-{size}.png'] = icon(size)
     strudel = ROOT / 'build/strudel-runtime'
-    has_full_strudel = (strudel / 'index.html').is_file() and (strudel / 'runtime.js').is_file()
+    has_full_strudel = all((strudel / name).is_file() for name in
+                           ('index.html', 'runtime.js', 'worklets.js', 'strudel-repl.js'))
     assets['strudel-engine.json'] = json.dumps({'full': has_full_strudel}).encode()
     strudel_shell = ['./strudel-engine.json']
     if has_full_strudel:
@@ -122,6 +138,13 @@ def build(destination):
 def apple_icons():
     image = icon(1024)
     base = ROOT / 'build/apple-icons'
+    base.mkdir(parents=True, exist_ok=True)
+    version, number = release_versions()
+    marketing = version.split('-', 1)[0]
+    (base / 'MarianaVersion.xcconfig').write_text(
+        f'MARKETING_VERSION = {marketing}\nCURRENT_PROJECT_VERSION = {number}\nMARIANA_RELEASE_VERSION = {version}\n',
+        encoding='utf-8',
+    )
     info = {'info': {'version': 1, 'author': 'mariana'}}
     for platform in ('ios', 'watchos'):
         assets = base / f'{platform}.xcassets'

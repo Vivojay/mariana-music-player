@@ -15,6 +15,8 @@
   const pageSize = 10;
   const podHelp = 'podbean search WORDS · open SHOW · episodes [PAGE] · play NUMBER · queue NUMBER · follow [SHOW] · list · unfollow SHOW';
 
+  const {fromEpisode, labeledTitle} = window.MarianaFeedLabels;
+
   function showSlug(input) {
     const raw = String(input).trim().toLowerCase();
     const slug = raw.match(/^(?:https?:\/\/)?([a-z0-9-]+)\.podbean\.com\/?$/)?.[1]
@@ -134,7 +136,7 @@
       if (!url || seen.has(url)) continue;
       seen.add(url);
       episodes.push({url, title:(node.querySelector('title')?.textContent || 'Untitled section').trim().slice(0, 300),
-        by:title, spoken:true, transcripts:window.MarianaTranscripts.fromEpisode(node, payload.url)});
+        by:title, spoken:true, publisherAdvisory:fromEpisode(node), transcripts:window.MarianaTranscripts.fromEpisode(node, payload.url)});
     }
     if (!episodes.length) throw Error('This feed has no playable enclosures.');
     return {item:{...item, title}, episodes};
@@ -169,7 +171,7 @@
         try { message.textContent = await selectEpisode(item, now); }
         catch (error) { message.textContent = failure(error); }
       };
-      line.append(button(item.title, () => action(false), 'Queue ' + item.title),
+      line.append(button(labeledTitle(item), () => action(false), 'Queue ' + labeledTitle(item)),
         button('Play', () => action(true), 'Play ' + item.title));
       episodes.append(line);
     }
@@ -248,7 +250,7 @@
       const pages = Math.ceil(rows.length / pageSize);
       const page = numberInRange(values[0] || '1', pages), start = (page - 1) * pageSize;
       return [openedShow.item.title + ' · page ' + page + '/' + pages + ' · ' + rows.length + ' episodes',
-        ...rows.slice(start, start + pageSize).map((row, i) => (start + i + 1) + '. ' + row.title)].join('\n');
+        ...rows.slice(start, start + pageSize).map((row, i) => (start + i + 1) + '. ' + labeledTitle(row))].join('\n');
     }
     if (op === 'list' && !values.length) {
       const items = [...subscriptions.values()].filter(item => {
@@ -351,7 +353,7 @@
         const pages = Math.ceil(rows.length / pageSize), page = numberInRange(values[1] || '1', pages);
         const start = (page - 1) * pageSize;
         return [book.title + ' · chapters · page ' + page + '/' + pages,
-          ...rows.slice(start, start + pageSize).map((row, i) => (start + i + 1) + '. ' + row.title)].join('\n');
+          ...rows.slice(start, start + pageSize).map((row, i) => (start + i + 1) + '. ' + labeledTitle(row))].join('\n');
       }
       const which = values[1] || (op === 'queue' ? 'all' : '1');
       if (op === 'queue' && which === 'all') return 'Added ' + await append(rows) + ' chapter(s) to your queue.';

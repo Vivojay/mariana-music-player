@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased platform work
+
+Native and portable media forwarding, named listener workspaces, paired CLI completion and source/error display, recording advisories, artist wall articles, DJ beat-grid controls, catalog edition validation and unified release metadata. The Windows-tested crossfade and Strudel handoff fixes are included. [Features, evidence and outstanding releases](docs/MEDIA_PLATFORM_PLAN.md)
+
 ## Unreleased
 
 - Added the terminal command workspace, layered tone procedures, sound-design rack and wavetable exports, listener profiles and guided setup, seek-aware video caching and portable release kits. [Features and verification](docs/STUDIO_WORKBENCH.md)

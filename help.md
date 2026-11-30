@@ -2,14 +2,23 @@
 
 Press **Tab** in the Mariana prompt to complete a command, subcommand or flag. In the TUI press **:** first. For example, type `dj cro` then Tab to insert `dj crossfade`. See [keyboard and touch command completion](docs/COMMAND_COMPLETION.md).
 
+In native playback, `crossfade 10` sets a ten-second equal-power overlap for track selections
+(including `.NUMBER`, `.+` and `.-`) and prepared queue transitions. The outgoing track
+continues during source lookup. The overlap starts when the new decoder is ready and is
+limited by the audio remaining in either recording or selected region. Use `crossfade status`
+to inspect the setting or `crossfade off` for a hard switch.
 
 Mariana is a local-first media player. Enter commands at the `)>` prompt. Use
 `help`, `h`, or `?` for the compact command map, and `help <topic>` for examples
 from one category. `help all` and `help full` show the complete map.
 
+Use `catalog play <recording-id>/<edition-id>` to play a private catalog edition from the terminal or a paired Flow command box. The [private catalog guide](docs/PRIVATE_CATALOG.md) includes a generated recording and the local ingest and withdrawal commands.
+
 Arguments in angle brackets are required. Items in square brackets are
 optional. A vertical bar separates alternatives. Quote names and paths that
 contain spaces.
+
+Named stream requests use `play @name`. Define routes with `forward` and inspect the selected path with `forward viewgraph name`. [Media forwarding](docs/MEDIA_FORWARDING.md)
 
 ## Getting started
 
@@ -26,6 +35,8 @@ contain spaces.
 | `exit`, `quit` | Confirm and close Mariana |
 
 Start with `library status`, then use `all` or `ls` to see indexed local media.
+
+Launch `python main.py --workspace "Friday Set"` to create or reopen a separate listening workspace. Add `--tui` for the terminal player. Use `--list-workspaces` to find saved names. See [named listening workspaces](docs/NAMED_WORKSPACES.md).
 If the library is empty, inspect its configured roots with `library roots` and
 run `library scan changed` after correcting them.
 
@@ -208,7 +219,30 @@ Mariana does not currently provide SoundCloud catalog search, so `queue sc`
 and `/scq` are not commands. Known public SoundCloud URLs remain supported by
 the extractor-backed `/ml` playback and `download-ml` commands.
 
+Use `extractor list` in the native CLI, TUI, Electron terminal or a paired
+browser command to inspect the installed yt-dlp registry offline. Use
+`extractor list instagram`, `extractor list facebook`, `extractor list tiktok`
+or `extractor list --page 2` to narrow or page the results.
+`extractor match <public-post-URL>` checks whether a dedicated extractor
+recognizes the URL's format. It does not access the post or use browser cookies.
+The provider decides whether a particular recording is available. Play a
+permitted public recording with `/ml <URL>` and use `download-ml <URL>` for an
+authorized finite download. Public RSS articles may supply direct media enclosures.
+The standalone browser can play compatible direct media and publisher enclosures.
+Native extractor commands require a running native session.
+
+Transient playback lookup failures can retry once. A configured yt-dlp executable
+can supply the second attempt. A separately configured legacy youtube-dl can
+serve an anonymous public YouTube recording when the alternate yt-dlp is unset.
+The chosen YouTube browser profile is explicit and remains scoped to YouTube.
+An access denial or rate limit ends that attempt. See [extractor settings and limits](docs/VIDEO_PLAYBACK.md).
+
 ### Spoken-word listening
+
+Use `archivebook search TITLE` to browse Internet Archive's public-domain-labelled
+recordings from a native or paired session. Use `archivebook chapters ID`,
+`archivebook play ID TRACK` or `archivebook queue ID TRACK` with the printed item identifier.
+The second searchable audiobook catalogue is LibriVox. [Audiobook commands and examples](docs/SPOKEN_SUITES.md)
 
 Use the **Podcasts & audiobooks** strip in the desktop player to soften sharp S sounds. Choose Off, Gentle, Balanced, or Strong while listening. The setting applies to podcast episodes and LibriVox chapters. Back 15s, Forward 30s, and a chapter selector (when markers exist) appear for spoken tracks.
 
@@ -441,13 +475,17 @@ playlist name or description. Deleting a playlist still deletes its history.
 
 Use `karaoke demo` to try the two-part practice track. `karaoke status` explains availability for the loaded media. `karaoke start` displays live words by singer. Use `lyrics voices` for singer-labelled reading and the [duet guide](docs/KARAOKE.md) for verified score import, vocal control, and practice invitations.
 
-Use `lyrics detect OUTPUT.json` or `speech transcribe OUTPUT.vtt` to draft captions for the loaded local audio or video. The default recognizer runs on the host. A separately configured hosted provider can label speakers and language changes after explicit consent. [Transcription setup](docs/LIVE_SPEECH.md#draft-a-transcript-for-a-recording)
+Use `lyrics detect OUTPUT.json` or `speech transcribe OUTPUT.vtt` to draft captions for the loaded local audio or video. `lyrics credits import OUTPUT.json` opens the draft for singer review. Use `lyrics credits help` for simultaneous lines, unknown singers, corrections and export. The default recognizer runs on the host. A separately configured hosted provider can label speakers and language changes after explicit consent. [Transcription setup](docs/LIVE_SPEECH.md#draft-a-transcript-for-a-recording)
 
 Use `clip start` and `clip end` at the playhead, or enter `clip range 0:15 0:25`.
 Run `clip share --format story` for a vertical MP4 with a file-sharing picker,
 or `clip export "my clip.wav"` to save audio. For YouTube or YouTube Music, `clip link` prints a timestamped watch URL. Use `clip social` to share a public music link. See [clip formats and sharing](docs/CLIP_SHARING.md).
 
 ### DJ studio
+
+`dj mixxx` opens Mixxx and offers guided installation if it is missing. On the native host, enter **y** for the defaults, enter **folders** to choose directories, or paste an absolute folder path directly. When both locations are available, select **download**, **install**, or **both** for the pasted path. After confirmation, Mariana continues the original command in the current session. If the Windows x64 MSI download fails, the host can supply a verified installer from the official Mixxx download page and continue with the same folders.
+
+On a Mac, the wizard supports Homebrew and a verified publisher disk image. On Linux, a system package manager controls its package cache and installation paths. In the standalone browser or phone Console, `dj mixxx` opens Mariana’s portable mixer. Apple Watch and Wear OS offer stream playback. See the [installation and device matrix](docs/DJ_STUDIO.md#first-use-of-mixxx).
 
 Use `help dj` for two local decks, hotcues, loops, playback rate, an equal-power crossfader, stereo WAV recording and file sharing. Press **F8** in the TUI to see both decks and select mixer controls, or enter the same commands in its prompt. See [DJ Studio](docs/DJ_STUDIO.md).
 
@@ -542,6 +580,10 @@ confirmation. See [tags and reusable groups](docs/TAGS.md) for every operation.
 Resolution prefers embedded or adjacent local lyrics, then cached or provider
 results. Missing identities or provider records produce a clear no-lyrics
 result; Mariana does not fabricate lyric text.
+
+## Recording canvas in the portable player
+
+Select a recording, expand **Recording canvas** under Now playing, and choose a local MP4 or WebM up to 12 seconds, 8 MiB and 1920 × 1080 in either orientation. The muted video loops while that edition plays. Pausing playback or enabling reduced motion restores the regular cover and title. **Clear canvas** removes the attachment. Each browser listener profile keeps its own copy on this device. A reimported recording has a new identity and can have a different canvas, even if the title matches.
 
 ## Local session recipes
 
@@ -678,6 +720,9 @@ a separate delivery.
 | Command | Purpose |
 | --- | --- |
 | `now`, `progress` | Inspect active playback |
+| `media advisory [current\|index\|indexed-path]` | Inspect explicit-content, NSFW, provenance and any declared minimum age for this recording. |
+| `media advisory set explicit <explicit\|clean\|clear> [target]` | Save or clear your profile's explicit-content label separately from the source's declaration. |
+| `media advisory set nsfw <flagged\|unflagged\|clear> [target]` | Save or clear an NSFW label for audio or video. |
 | `media info|probe|metadata [current|index|path]` | Show catalog and FFprobe metadata |
 | `media fingerprint [current|index|path] [--full]` | Show or calculate a Chromaprint fingerprint |
 | `media identify [current|index|path]` | Resolve a conservative AcoustID/MusicBrainz identity |
@@ -686,7 +731,7 @@ a separate delivery.
 | `tools setup`, `tools install`, `tools repair` | Configure or provision managed media tools |
 | `setup status`, `setup resume`, `setup repair` | Inspect or recover transactional first-run setup |
 | `library status`, `library errors`, `library verify` | Inspect profiler and catalog health |
-| `replaygain status`, `replaygain verify` | Inspect active gain or run the rsgain verification probe |
+| `replaygain status`, `replaygain verify` | Inspect active gain or run the rsgain verification probe. Verification and manual scans requiring rsgain offer host-confirmed setup where a managed installer is available. Enter **folders** or paste a full path during setup to keep the verified archive or choose the tools directory. |
 | `discord presence status` | Inspect presence without changing its mode |
 | `station status`, `broadcast status` | Inspect background station or broadcast state |
 | `hist`, `history [count]`, `open history` | Open persistent history or show its entry count |
@@ -902,6 +947,7 @@ be copied using the system text menu.
 ```text
 wall profile Vivan
 wall add album "KATSEYE" "SIS (Soft Is Strong)"
+wall article "My Artist" "Release notes" "How we recorded the opening track."
 wall review "KATSEYE" "Touch" 4 "The vocal layers are my favorite part."
 wall listen current
 wall history

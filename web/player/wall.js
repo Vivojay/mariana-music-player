@@ -24,19 +24,29 @@
     const hex = Array.from(bytes, n => n.toString(16).padStart(2, '0')).join('');
     return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
   }
+  const ARTICLE_FORMAT = 'mariana.wall.v2';
+  function articleBody(value) {
+    if (typeof value !== 'string') throw Error('An article needs text.');
+    const body = value.replace(/\r\n/g, '\n').trim();
+    if (!body || [...body].length > 4000 || /[\p{Cc}\p{Cf}\p{Cs}]/u.test(body.replace(/\n/g, ''))) {
+      throw Error('Use up to 4,000 plain-text characters in an article.');
+    }
+    return body;
+  }
   function post(raw) {
     const {id, kind, artist, title, body, stars, created} = raw || {};
-    if (!['track','album','review','take','listen'].includes(kind)) throw Error('Unsupported post type.');
+    if (!['track','album','review','take','listen','article'].includes(kind)) throw Error('Unsupported post type.');
     if (!Number.isInteger(stars) || (kind === 'review' ? stars < 1 || stars > 5 : stars !== 0)) throw Error('Reviews use one to five stars.');
     if (!Number.isInteger(created) || created < 0 || created > 253402300799) throw Error('Invalid post time.');
     return {id:uuid(id),kind,artist:text(artist,160),title:text(title,240,kind === 'take'),
-      body:text(body,600,!['review','take'].includes(kind)),stars,created};
+      body:kind === 'article' ? articleBody(body) : text(body,600,!['review','take'].includes(kind)),stars,created};
   }
   function snapshot(raw) {
-    if (raw?.format !== FORMAT || !Array.isArray(raw.posts) || raw.posts.length > MAX_POSTS) throw Error('Expected a Mariana wall with up to 2,000 posts.');
+    if (![FORMAT,ARTICLE_FORMAT].includes(raw?.format) || !Array.isArray(raw.posts) || raw.posts.length > MAX_POSTS) throw Error('Expected a Mariana wall with up to 2,000 posts.');
     const posts = raw.posts.map(post);
     if (new Set(posts.map(p => p.id)).size !== posts.length) throw Error('Duplicate post ID.');
-    return {format:FORMAT,id:uuid(raw.id),name:text(raw.name,80),posts};
+    if (raw.format === FORMAT && posts.some(entry => entry.kind === 'article')) throw Error('Wall articles require snapshot version two.');
+    return {format:posts.some(entry => entry.kind === 'article') ? ARTICLE_FORMAT : FORMAT,id:uuid(raw.id),name:text(raw.name,80),posts};
   }
   function encode(wall) {
     const json = JSON.stringify(snapshot(wall), null, 2);
@@ -81,7 +91,7 @@
       [title, 'bold 68px Georgia, serif', 80, colors.text],
       [entry.title ? entry.artist : '', '42px system-ui, sans-serif', 54, colors.accent],
       [entry.stars ? entry.stars + ' / 5 stars' : '', 'bold 36px system-ui, sans-serif', 50, colors.accent],
-      [entry.body, '36px system-ui, sans-serif', 54, colors.text],
+      [entry.kind === 'article' && [...entry.body].length > 320 ? [...entry.body].slice(0,320).join('') + '…' : entry.body, '36px system-ui, sans-serif', 54, colors.text],
     ].filter(([copy]) => copy).map(([copy,font,leading,color]) => {
       ctx.font = font; return {font,leading,color,lines:wrapCardText(ctx,copy,available)};
     });
@@ -189,7 +199,11 @@
       card.append(make('small', entry.kind + ' · ' + date), make('h3', entry.title || entry.artist));
       if (entry.title) card.append(make('p', entry.artist));
       if (entry.stars) card.append(make('p', entry.stars + ' / 5 stars'));
-      if (entry.body) card.append(make('p', entry.body));
+      if (entry.body) {
+        const paragraph = make('p', entry.body);
+        if (entry.kind === 'article') paragraph.className = 'wall-article-body';
+        card.append(paragraph);
+      }
       const cardButton = make('button','Create PNG card'); cardButton.type = 'button';
       cardButton.setAttribute('aria-label','Create PNG card for ' + (entry.title || entry.artist));
       cardButton.onclick = run(() => prepareCard(entry,wall.name));
@@ -211,7 +225,8 @@
   more.onclick = run(async () => { limit += 24; await render(); });
   function fields() {
     const kind = compose.elements.kind.value;
-    for (const [name,visible] of [['body',kind === 'take' || kind === 'review'],['title',kind !== 'take'],['stars',kind === 'review']]) {
+    compose.elements.body.maxLength = kind === 'article' ? 4000 : 600;
+    for (const [name,visible] of [['body',['take','review','article'].includes(kind)],['title',kind !== 'take'],['stars',kind === 'review']]) {
       const input = compose.elements.namedItem(name);
       input.closest('label').hidden = !visible; input.disabled = !visible; input.required = visible;
     }
@@ -228,7 +243,7 @@
       body:values.get('body') || '',stars:Number(values.get('stars') || 0),created:Math.floor(Date.now()/1000)});
     await record('self', existing => {
       if (existing.posts.length >= MAX_POSTS) throw Error('Remove a post before adding another.');
-      return {...existing,posts:[...existing.posts,entry]};
+      return {...existing,format:entry.kind === 'article' ? ARTICLE_FORMAT : existing.format,posts:[...existing.posts,entry]};
     });
     compose.reset(); fields(); limit = 24; await render('self'); info.textContent = 'Added to your wall.';
   });

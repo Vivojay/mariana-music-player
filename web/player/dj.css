@@ -81,6 +81,13 @@
 
 .dj-deck[data-deck=A] { grid-area:left }
 .dj-deck[data-deck=B] { grid-area:right }
+.dj-beat-grid { display:grid; gap:.5rem; padding:.65rem .75rem; border-inline-start:3px solid var(--dj-accent); border-radius:.25rem; background:#1e1f2a }
+#dj .dj-beat-grid output { color:var(--dj-accent); font-weight:650 }
+.dj-beat-grid summary { cursor:pointer; color:var(--dj-muted); font-size:.8rem }
+.dj-beat-grid p { margin:.5rem 0; font-size:.8rem; color:var(--dj-muted) }
+.dj-grid-edit { display:flex; align-items:end; gap:.4rem; flex-wrap:wrap }
+.dj-grid-edit label { display:grid; gap:.25rem }
+.dj-grid-edit input { width:6rem; padding:.4rem; font:inherit; color:var(--dj-ink); background:#14151c; border:1px solid var(--dj-line); border-radius:.3rem }
 .dj-deck legend {
   color:var(--dj-accent);
   padding:0 .4rem;

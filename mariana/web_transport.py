@@ -3,6 +3,61 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
+from urllib.parse import urlsplit
+
+from .content_advisories import source_advisories
+from .extractor_urls import _dedicated_extractors
+
+_SOURCE_TYPES = {"local": "Local file", "youtube": "YouTube", "podcast": "Podcast", "radio": "Radio",
+                 "url": "Online media", "recommendation": "Recommendation"}
+_PROVIDER_HOSTS = {"archive.org": "Internet Archive", "podbean.com": "Podbean", "podbean.eu": "Podbean", "librivox.org": "LibriVox",
+                   "soundcloud.com": "SoundCloud", "bandcamp.com": "Bandcamp", "vimeo.com": "Vimeo",
+                   "youtube.com": "YouTube", "youtu.be": "YouTube", "instagram.com": "Instagram",
+                   "facebook.com": "Facebook", "tiktok.com": "TikTok", "somafm.com": "SomaFM"}
+_PROVIDER_NAMES = {name.casefold(): name for name in _PROVIDER_HOSTS.values()}
+
+
+@lru_cache(maxsize=1)
+def _installed_provider_names():
+    try:
+        extractors = _dedicated_extractors()
+    except ImportError:
+        return {}
+    return {key.casefold(): key for extractor in extractors if (key := extractor.ie_key())}
+
+
+def source_label(media):
+    """Expose a named provider only from recognized metadata or a known public host."""
+    if media is None:
+        return None
+    kind = str(media.source)
+    if kind == "catalog":
+        return "Mariana catalog"
+    label = _SOURCE_TYPES.get(kind, "Media")
+    if kind == "local":
+        return label
+    if kind == "podcast" and media.resolver_data.get("librivox_book_id"):
+        return "Audiobook · LibriVox"
+    if kind == "podcast" and media.resolver_data.get("archive_book_id"):
+        return "Audiobook · Internet Archive"
+    metadata = media.resolver_data.get("provider_metadata")
+    provider = metadata.get("provider") if isinstance(metadata, dict) else None
+    known = _PROVIDER_NAMES.get(provider.casefold()) if isinstance(provider, str) else None
+    if not known and isinstance(provider, str) and provider.isidentifier():
+        known = _installed_provider_names().get(provider.casefold())
+    if not known:
+        try:
+            host = (urlsplit(media.original_uri).hostname or "").lower().rstrip(".")
+        except ValueError:
+            host = ""
+        known = next((name for domain, name in _PROVIDER_HOSTS.items()
+                      if host == domain or host.endswith("." + domain)), None)
+    if kind == "youtube":
+        return known or label
+    if kind == "podcast" and (known == "LibriVox" or (known == "Internet Archive" and provider == known)):
+        return f"Audiobook · {known}"
+    return f"{label} · {known}" if known else label
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,7 +71,12 @@ class BrowserControl:
 
 def playback_fields(projection, snapshot, queue_state):
     payload = projection.to_dict()
+    if payload.get("safe_error"):
+        # Adapter diagnostics can include arbitrary vendor text. Their full context stays on the host.
+        payload["safe_error"] = "Playback failed. See the Mariana terminal for details."
     payload.update(
+        source_label=source_label(snapshot.media),
+        advisories=source_advisories(snapshot.media) if snapshot.media else None,
         occurrence=snapshot.session_id or None,
         playback_rate=snapshot.playback_rate,
         volume=round(snapshot.volume * 100),

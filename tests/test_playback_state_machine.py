@@ -360,6 +360,7 @@ def test_newer_selection_during_region_lookup_keeps_its_own_bounds(controller):
 
 
 def test_newer_selection_after_stop_retirement_prevents_obsolete_decoder_construction(controller, monkeypatch):
+    controller.set_crossfade_seconds(0)  # Exercise immediate-stop retirement.
     original, pending, current = finite("retiring"), finite("obsolete-construction"), finite("newer")
     controller.play(original, probe=False)
     previous = controller._active
@@ -435,6 +436,7 @@ def test_newer_selection_after_output_open_prevents_stale_play_commit(controller
 
 
 def test_replacement_while_old_resources_retire_preserves_new_state_and_publication(controller, monkeypatch):
+    controller.set_crossfade_seconds(0)  # Exercise immediate-stop retirement.
     original, obsolete, current = finite("original"), finite("obsolete"), finite("newest")
     controller.play(original, probe=False)
     retiring = controller._active
@@ -1196,7 +1198,7 @@ def test_audio_callback_pause_normal_crossfade_and_promotion(controller):
     assert controller._active is upcoming
 
 
-def test_crossfade_excludes_live_upcoming_media_and_disabling_restores_playing_state(controller):
+def test_crossfade_into_buffered_live_media_and_disabling_restores_playing_state(controller):
     active = Session(finite(duration=10))
     active.position = 9
     live_upcoming = Session(live())
@@ -1206,8 +1208,8 @@ def test_crossfade_excludes_live_upcoming_media_and_disabling_restores_playing_s
 
     controller._audio_callback(bytearray(4 * playback.BYTES_PER_FRAME), 4, None, None)
 
-    assert live_upcoming.position == 0
-    assert controller.snapshot().state == PlaybackState.PLAYING
+    assert live_upcoming.position > 0
+    assert controller.snapshot().state == PlaybackState.CROSSFADING
     controller._state = PlaybackState.CROSSFADING
     controller.set_crossfade_seconds(0)
     assert controller.snapshot().state == PlaybackState.PLAYING
@@ -1215,12 +1217,14 @@ def test_crossfade_excludes_live_upcoming_media_and_disabling_restores_playing_s
 
 def test_audio_callback_uses_equal_power_gains_at_crossfade_midpoint(controller):
     active = Session(finite(duration=10))
-    active.position = 9
+    active.position = 8
     controller._active = active
     controller._next = Session(finite("next"))
     controller._state = PlaybackState.PLAYING
     output = playback.np.zeros((4, playback.CHANNELS), dtype=playback.np.float32)
 
+    first_half = playback.np.empty((playback.SAMPLE_RATE, playback.CHANNELS), dtype=playback.np.float32)
+    controller._audio_callback(first_half, len(first_half), None, None)
     controller._audio_callback(output, 4, None, None)
 
     assert output == pytest.approx(playback.np.full_like(output, 0.25 * 2 ** 0.5), abs=1e-6)
@@ -1389,6 +1393,10 @@ def test_seek_unbuffered_before_end_still_reports_decoder_failure(controller, mo
 
     with pytest.raises(playback.PlaybackError, match="seek failed"):
         controller.seek(99.74)
+    snapshot = controller.snapshot()
+    assert snapshot.state == playback.PlaybackState.FAILED
+    assert snapshot.media is media
+    assert "Could not rewind or seek" in snapshot.error
 
 
 def test_stop_close_recover_fingerprint_and_snapshot(controller):
@@ -1545,6 +1553,7 @@ def test_decoder_parses_unique_icy_title_updates(monkeypatch):
             return next(self.values)
 
     session = object.__new__(playback.DecoderSession)
+    session.media = playback.MediaRef(playback.MediaSource.RADIO, "https://example.invalid/live")
     session.process = SimpleNamespace(stderr=Lines())
     session._stderr = []
     session._last_stream_title = None

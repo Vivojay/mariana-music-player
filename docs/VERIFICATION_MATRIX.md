@@ -1,5 +1,7 @@
 # Verification matrix
 
+The [platform verification record](verification/platform-expansion.md) covers the integrated development changes and documents the acceptance still needed for a public release.
+
 For the development patch, see the [workbench acceptance ledger](STUDIO_WORKBENCH.md) and [portable release checks](PORTABLE_RELEASES.md).
 
 Latest dated release-candidate run: [2026-07-17](verification/2026-07-17.md).
