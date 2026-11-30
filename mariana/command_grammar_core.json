@@ -13,6 +13,7 @@
     {"template": ".PATH", "pattern": "^\\.(?:[a-zA-Z]:[\\\\/]|[\\\\/]).+$", "canonical": "", "description": "A literal path after a dot is reserved for local file handling"}
   ],
   "commands": [
+    {"path": "..", "description": "Play the current or just-finished track from its preferred start, or zero if unset", "surface": "native"},
     {"path": ".fav", "description": "Play a saved favourite by its one-based number", "arguments": ["favorite-index"], "surface": "native"},
     {"path": ".find", "description": "Play the first matching search result", "aliases": [".f"], "arguments": ["query"], "flags": ["--in", "--regex", "--re"], "flagValues": {"--in": ["catalogue", "catalog", "library", "lib", "favorites", "favourites", "favs", "blocked", "blacklist", "queue", "playlist"]}, "surface": "native"},
     {"path": ".lfind", "description": "Play the first matching search result", "aliases": [".lf"], "arguments": ["query"], "flags": ["--in", "--regex", "--re"], "flagValues": {"--in": ["catalogue", "catalog", "library", "lib", "favorites", "favourites", "favs", "blocked", "blacklist", "queue", "playlist"]}, "surface": "native"},
@@ -259,6 +260,15 @@
     {"path": "focus setup", "description": "focus", "surface": "native"},
     {"path": "focus status", "description": "focus", "surface": "native"},
     {"path": "focus verify", "description": "focus", "surface": "native"},
+    {"path": "forward", "description": "Show media forwarding commands", "surface": "native"},
+    {"path": "forward help", "description": "Show media forwarding commands", "surface": "native"},
+    {"path": "forward add", "description": "Forward one named source to another", "surface": "native", "arguments": ["route-name", "route-name"]},
+    {"path": "forward bind", "description": "Bind a name to a library recording or supported media URL", "surface": "native", "arguments": ["route-name", "library-index-or-url"]},
+    {"path": "forward play", "description": "Resolve and play a named stream", "surface": "native", "arguments": ["route-name"]},
+    {"path": "forward remove", "description": "Remove one forwarding edge", "surface": "native", "arguments": ["route-name", "route-name"]},
+    {"path": "forward resolve", "description": "Show the shortest route to the final source", "surface": "native", "arguments": ["route-name"]},
+    {"path": "forward unbind", "description": "Remove a destination binding", "surface": "native", "arguments": ["route-name"]},
+    {"path": "forward viewgraph", "flags": ["--visual"], "description": "Show forwarding edges and highlight an optional path in text or a diagram", "surface": "native", "arguments": ["route-name"]},
     {"path": "help", "description": "Show command help", "arguments": ["help-topic"], "aliases": ["h", "?"], "values": {"help-topic": ["all", "app", "artist", "artists", "clip", "composition", "dangerous/destructive commands", "details", "diagnostics", "discord presence", "dj", "downloads", "fanroom", "full", "getting started", "hotspots", "jam", "library", "lyrics", "music wall", "online", "paired desktops", "playback", "playlists", "queue", "radio", "region", "room", "search and online sources", "seek and fade", "session recipes", "settings", "speech", "tag", "tags", "tone", "transfer", "video and captions", "wall"]}, "acceptedPrefixes": {"help-topic": ["getting started", "playback", "seek and fade", "video and captions", "queue", "search and online sources", "music wall", "downloads", "library", "playlists", "tags", "composition", "session recipes", "paired desktops", "lyrics", "artists", "radio", "discord presence", "settings", "diagnostics", "dangerous/destructive commands"]}, "surface": "native"},
     {"path": "help all", "aliases": ["h all", "? all"], "description": "Show command help", "surface": "native"},
     {"path": "help app", "aliases": ["h app", "? app"], "description": "Show command help", "surface": "native"},

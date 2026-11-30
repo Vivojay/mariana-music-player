@@ -5746,7 +5746,7 @@ def recycle_library_media(arguments):
 
 HELP_GROUPS = (
     ('Getting started', 'help <topic>, tui, web session, all, ls, <number>, now, progress'),
-    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart'),
+    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, .., play @name, forward help'),
     ('Seek and fade', 'seek <time>, fade in/out, fade to <volume>, fade from <v1> to <v2>'),
     ('Video and captions', 'play <number|path|current> --audio|--video|--auto, captions status/tracks/select/auto/language/load/replace/on/off/clear/offset/shift, avsync status/set/shift/reset, chapters list/current/show/find/goto/next/prev/first/last/restart/help'),
     ('Queue', 'queue list/tree/add/insert/remove/move/jump/order/repeat/reset, queue ys|youtube'),
@@ -5783,7 +5783,7 @@ HELP_EXAMPLES = {
     'Sound design': ('fx preset choir', 'soundbank play glass-opal 330', 'speed 0.8'),
     'Listener profiles': ('profile list', 'accounts setup karaoke'),
     'Getting started': ('all', '1', 'now', 'help playback', 'web session'),
-    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart'),
+    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..', 'forward resolve evening'),
     'Session recipes': ('session record evening', 'session stop', 'session inspect evening',
                         'session play evening', 'session seek 01:30'),
     'Music wall': ('wall help', 'wall add track "Artist" "Title"', 'fanroom help'),
@@ -6239,10 +6239,10 @@ def loop_command(arguments):
     return status
 
 
-def restart_command(arguments):
-    """Seek to the persisted preferred start without changing play/pause state."""
+def restart_command(arguments, *, start_playing=False):
+    """Seek to the preferred start and optionally play immediately."""
     if arguments:
-        raise ValueError('Usage: restart')
+        raise ValueError('Usage: ..' if start_playing else 'Usage: restart')
     snapshot = vas.controller.snapshot()
     if snapshot.media is None:
         if not currentsong_length or currentsong_length == -1:
@@ -6254,7 +6254,7 @@ def restart_command(arguments):
         raise ValueError('No finite audio is available to restart')
     region = PLAY_REGIONS.get(snapshot.media) if snapshot.media is not None else None
     target = region.start_seconds if region is not None and region.start_seconds is not None else 0.0
-    if not song_seek(timeval=target):
+    if not song_seek(timeval=target, start_playing=start_playing, respect_region_start=snapshot.media is None):
         raise ValueError('The current source rejected the restart seek')
     _sync_legacy_playback_state()
     return target
@@ -9956,7 +9956,7 @@ def reset_playback(*, start_playing=False):
         not media.capabilities.finite or media.capabilities.live or not media.capabilities.seekable
     ):
         return False
-    if not song_seek('0'):
+    if not song_seek('0', respect_region_start=media is None):
         return False
 
     restored = _sync_legacy_playback_state()
@@ -9966,13 +9966,17 @@ def reset_playback(*, start_playing=False):
     return True
 
 
-def song_seek(timeval=None, rel_val=None):
+def song_seek(timeval=None, rel_val=None, *, start_playing=False, respect_region_start=True):
     global currentsong
 
     if timeval is not None:
         try:
             target = float(timeval)
-            vas.player.set_time(int(target * 1000))
+            if start_playing or not respect_region_start:
+                vas.controller.seek(target, origin='cli', start_playing=start_playing,
+                                    respect_region_start=respect_region_start)
+            else:
+                vas.player.set_time(int(target * 1000))
             media = vas.controller.snapshot().media
             if media:
                 RECOMMENDER.record_event(media, 'seek', context={'target': target})
@@ -10632,6 +10636,81 @@ def video_command(arguments):
     return {'open': False}
 
 
+def forward_command(arguments):
+    """Forward named requests through the active profile's graph before opening a source."""
+    from mariana.extractor_urls import youtube_recording_id
+    from mariana.forwarding import ForwardGraph, describe_route, edit_graph
+
+    usage = ('forward bind <name> <library-number|YouTube-URL> | add/remove <from> <to> | '
+             'unbind <name> | resolve/play <name> | viewgraph [name] [--visual]')
+    action = arguments[0].casefold() if arguments else 'help'
+    if action == 'help' and len(arguments) <= 1:
+        IPrint(usage, visible=visible)
+        return
+    if action == 'bind' and len(arguments) == 3:
+        name, reference = arguments[1:]
+        if reference.isascii() and reference.isdecimal():
+            media = _library_media(int(reference))
+            if media.provenance != 'library':
+                raise ValueError('Choose an indexed local recording.')
+            target = 'library:' + media.stable_id
+        else:
+            video_id = youtube_recording_id(reference)
+            if not video_id:
+                raise ValueError('Choose a library number or a canonical YouTube recording URL.')
+            target = 'youtube:' + video_id
+        edit_graph(DATABASE, action, name, target)
+    elif action in {'add', 'remove'} and len(arguments) == 3:
+        edit_graph(DATABASE, action, arguments[1], arguments[2])
+    elif action == 'unbind' and len(arguments) == 2:
+        edit_graph(DATABASE, action, arguments[1])
+    elif action == 'viewgraph':
+        visual = arguments[-1:] == ['--visual']
+        names = arguments[1:-1] if visual else arguments[1:]
+        if len(names) > 1 or any(name.startswith('--') for name in names):
+            raise ValueError(usage)
+        start = names[0] if names else None
+        graph = ForwardGraph.load(DATABASE)
+        if visual:
+            from mariana.forward_diagram import write_diagram
+
+            asset = RUNTIME_PATHS.resource('web', 'player', 'forward-graph.js')
+            if not asset.is_file():
+                asset = Path(getattr(sys, '_MEIPASS', CURDIR)) / 'web/player/forward-graph.js'
+            if not asset.is_file():
+                raise ValueError('The forwarding diagram viewer is missing from this installation.')
+            page = write_diagram(graph, start, asset, RUNTIME_PATHS.temporary)
+            if not webbrowser.open(page.resolve().as_uri()):
+                IPrint(f'Open the forwarding diagram in your browser: {page}', visible=visible)
+            else:
+                IPrint('Forwarding diagram opened in your browser.', visible=visible)
+        else:
+            IPrint(graph.view(start), visible=visible)
+        return
+    elif action in {'play', 'resolve'} and len(arguments) == 2:
+        path, target = ForwardGraph.load(DATABASE).resolve(arguments[1])
+        IPrint(describe_route(path, target), visible=visible)
+        if action == 'resolve':
+            return
+        kind, identity = target.split(':', 1)
+        if kind == 'library':
+            row = DATABASE.fetchone("SELECT canonical_path FROM library_files WHERE library_id=? AND state='available'", (identity,))
+            if row is None or not Path(row['canonical_path']).is_file():
+                raise ValueError('The forwarding destination is unavailable in this listener profile.')
+            media = _indexed_local_playback_media(MediaRef(MediaSource.LOCAL, row['canonical_path'], stable_id=identity))
+            _ensure_media_playable(media)
+            play_local_default_player(media.original_uri, None, media=media)
+        else:
+            url = f'https://www.youtube.com/watch?v={identity}'
+            media = MediaRef(MediaSource.YOUTUBE, url)
+            _ensure_media_playable(media)
+            play_vas_media(url, single_video=True, media_ref=media)
+        return
+    else:
+        raise ValueError(usage)
+    IPrint('Media forwarding graph saved.', visible=visible)
+
+
 def _play_canonical_match(row, query, presentation):
     """Replay a remembered canonical item instead of a fresh provider result.
 
@@ -10846,6 +10925,9 @@ def process(command):
         IPrint('Session replay owns playback and queue changes; use session stop first.', visible=visible)
         return None
 
+    if len(commandslist) == 2 and commandslist[0].casefold() == 'play' and commandslist[1].startswith('@'):
+        commandslist = ['forward', 'play', commandslist[1]]
+
     if commandslist and not FOCUS_MODE.allows_command(commandslist):
         IPrint(
             _focus_status_text(FOCUS_MODE.status()) if FOCUS_MODE.recovery_required else
@@ -10883,6 +10965,8 @@ def process(command):
             'autonext': autoplay_command,
             'loop': loop_command,
             'restart': restart_command,
+            '..': lambda values: restart_command(values, start_playing=True),
+            'forward': forward_command,
             'discord': discord_command,
             'desktop': desktop_command,
             'theme': theme_command,
@@ -10947,6 +11031,7 @@ def process(command):
                 return False if handler in (tui_command, web_session_command) and result is False else None
             except (
                 AlbumError,
+                MediaFailure,
                 DownloadJobError,
                 LibraryError,
                 PlaybackError,

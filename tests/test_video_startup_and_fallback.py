@@ -338,3 +338,35 @@ def test_slow_youtube_audio_uses_result_from_original_lookup(monkeypatch):
         assert calls == [(URL, "firefox:work")]
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("restricted", [False, True])
+def test_late_expired_youtube_lookup_respects_remaining_refresh_budget(monkeypatch, restricted):
+    release = threading.Event()
+    calls = []
+
+    def extract(url, **options):
+        calls.append((url, options["browser_profile"]))
+        if len(calls) == 1:
+            assert release.wait(3)
+            return {"url": "https://cdn.example/old", "expires": 1,
+                    "availability": "private" if restricted else "public"}
+        return {"url": "https://cdn.example/fresh"}
+
+    def no_alternate(*_args):
+        release.set()
+        return None
+
+    monkeypatch.setattr(youtube_media, "_extract", extract)
+    monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .02)
+    monkeypatch.setattr(extractor_fallback, "external_info", no_alternate)
+    try:
+        if restricted:
+            with pytest.raises(youtube_media.YouTubeError, match="expired"):
+                youtube_media.resolve_stream(URL, browser_profile="firefox:work")
+        else:
+            result = youtube_media.resolve_stream(URL, browser_profile="firefox:work")
+            assert result["url"] == "https://cdn.example/fresh"
+    finally:
+        release.set()
+    assert calls == [(URL, "firefox:work")] * (1 if restricted else 2)

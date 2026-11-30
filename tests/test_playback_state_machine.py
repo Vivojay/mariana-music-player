@@ -2123,3 +2123,47 @@ def test_recipe_paused_start_is_silent_before_and_after_output_open(controller, 
     controller.resume()
     controller._audio_callback(output, 10, None, None)
     assert output != bytes(80)
+
+
+@pytest.mark.parametrize("initial", ["playing", "paused", "finished"])
+@pytest.mark.parametrize("start", [None, 182.0])
+def test_replay_seek_starts_same_track(controller, initial, start):
+    media = finite(duration=240)
+    region = PlayRegion(media.stable_id, start, 220.0) if start is not None else None
+    controller.play_region_provider = lambda _media: region
+    controller.play(media, probe=False)
+    controller._active.position = 200
+    if initial == "paused":
+        controller.pause()
+    elif initial == "finished":
+        controller._finish_active(controller._active)
+        assert controller.snapshot().state == PlaybackState.IDLE
+
+    events = []
+    controller._playback_event_sink = lambda **event: events.append(event) or True
+    controller.seek(start or 0.0, origin="cli", start_playing=True)
+    snapshot = controller.snapshot()
+    assert snapshot.state == PlaybackState.PLAYING
+    assert snapshot.media is media
+    assert snapshot.position == (start or 0.0)
+    assert snapshot.region_end_seconds == (220.0 if region else None)
+    assert [event["action"] for event in events] == (["seek"] if initial == "playing" else ["seek", "play"])
+    if initial != "playing":
+        assert events[-1]["play_kind"] == ("start" if initial == "finished" else "resume")
+    controller._audio_callback(bytearray(480 * playback.BYTES_PER_FRAME), 480, None, None)
+    assert controller.snapshot().position > snapshot.position
+    controller.close()
+
+
+def test_region_start_can_be_bypassed_for_absolute_rewind(controller):
+    media = finite(duration=240)
+    controller.play_region_provider = lambda _media: PlayRegion(media.stable_id, 182.0, 220.0)
+    controller.play(media, probe=False)
+    controller.pause(origin="cli")
+    controller.seek(0, origin="cli", respect_region_start=False)
+    snapshot = controller.snapshot()
+    assert snapshot.state == PlaybackState.PAUSED and snapshot.position == 0
+    assert snapshot.region_end_seconds == 220
+    controller.seek(0, origin="cli")
+    assert controller.snapshot().position == 182
+    controller.close()

@@ -225,7 +225,6 @@ def _playback_extract(
     stale_message = "The provider returned an expired media link. Select the recording again later."
     deadline = time.monotonic() + _YOUTUBE_AUDIO_BUDGET if youtube_audio else None
     first = _start_playback_lookup(url, options)
-    pending = None
     try:
         result = _read_playback_lookup(first, _PYTHON_BUDGET)
     except (YouTubeError, OSError, ModuleNotFoundError) as error:
@@ -238,10 +237,12 @@ def _playback_extract(
             return alternate
         if isinstance(error, ModuleNotFoundError):
             raise YouTubeError("Install yt-dlp in Mariana or configure MARIANA_YTDLP_BINARY. Anonymous public videos may also use MARIANA_YOUTUBE_DL_BINARY.") from error
-        if youtube_audio and isinstance(error, _LookupDeadline):
-            # No alternate was selected. The original worker may still deliver the stream.
-            pending = first
-    else:
+        if deadline is not None and isinstance(error, _LookupDeadline):
+            # A longer wait for the first worker does not consume a second lookup.
+            result = _read_playback_lookup(first, max(0.0, deadline - time.monotonic()))
+        else:
+            result = None
+    if result is not None:
         if not _stale_transport(result):
             return result
         # A positive expiry signal permits one refresh of the original public
@@ -257,11 +258,10 @@ def _playback_extract(
                 or (age is not None and (type(age) not in (int, float) or age >= 18))):
             raise YouTubeError(stale_message)
     timeout = _PYTHON_BUDGET if deadline is None else max(0.0, deadline - time.monotonic())
-    if pending is None:
-        if timeout == 0.0:
-            raise _LookupDeadline()
-        pending = _start_playback_lookup(url, options)
-    result = _read_playback_lookup(pending, timeout)
+    if timeout == 0.0:
+        raise _LookupDeadline()
+    refresh = _start_playback_lookup(url, options)
+    result = _read_playback_lookup(refresh, timeout)
     if _stale_transport(result):
         raise YouTubeError(stale_message)
     return result
