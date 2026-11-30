@@ -12,7 +12,7 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
-from contextlib import redirect_stdout, suppress
+from contextlib import nullcontext, redirect_stdout, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -834,26 +834,20 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
 
                 install_prompt = host_install_prompt()
 
-                def invoke(selected_intent=intent, selected_command=command, setup=install_prompt) -> object:
-                    if selected_intent is None:
-                        with bind_install_prompt(setup):
-                            return dispatch(selected_command)
-                    if control is None:
-                        return "Playback control is unavailable."
-                    response = control(selected_intent)
-                    if not response.get("ok"):
-                        return str(response.get("error", "Playback control failed."))
-                    return None
-
-                result = None
+                # Only approved output is shared with the browser.
+                stdout_context = redirect_stdout(_PublishedOutput(sys.stdout, output)) if publish else nullcontext()
+                result: object = None
                 try:
-                    with capture_command_failure() as failure:
-                        if publish:
-                            # Keep stderr, subprocess output and typed answers on the host terminal.
-                            with redirect_stdout(_PublishedOutput(sys.stdout, output)):
-                                result = invoke()
+                    with capture_command_failure() as failure, stdout_context:
+                        if intent is None:
+                            with bind_install_prompt(install_prompt):
+                                result = dispatch(command)
+                        elif control is None:
+                            result = "Playback control is unavailable."
                         else:
-                            result = invoke()
+                            response = control(intent)
+                            if not response.get("ok"):
+                                result = str(response.get("error", "Playback control failed."))
                 except (KeyboardInterrupt, EOFError):
                     session.finish("Command cancelled in the terminal.")
                     continue
