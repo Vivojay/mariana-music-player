@@ -25,7 +25,9 @@ def test_completed_restart_restores_cli_pause_toggle(monkeypatch, source, start)
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *_args, **_kwargs: None)
     actions = []
 
-    def seek(milliseconds):
+    def seek(seconds, *, origin, start_playing, respect_region_start):
+        assert (origin, start_playing, respect_region_start) == ("cli", False, False)
+        milliseconds = int(seconds * 1000)
         actions.append(("seek", milliseconds))
         current[0] = PlaybackSnapshot(PlaybackState.PAUSED, media=media,
                                       position=milliseconds / 1000, duration=223)
@@ -36,7 +38,7 @@ def test_completed_restart_restores_cli_pause_toggle(monkeypatch, source, start)
         current[0] = PlaybackSnapshot(target, media=media, position=start, duration=223)
         actions.append(target)
 
-    monkeypatch.setattr(main.vas.player, "set_time", seek)
+    monkeypatch.setattr(main.vas.controller, "seek", seek)
     monkeypatch.setattr(main.vas.player, "audio_set_volume", lambda _value: None)
     monkeypatch.setattr(main.vas, "media_player", toggle)
     monkeypatch.setattr(main, "voltransition", lambda **_kwargs: None)
@@ -51,3 +53,24 @@ def test_completed_restart_restores_cli_pause_toggle(monkeypatch, source, start)
     main.playpausetoggle(softtoggle=False)
     assert current[0].state == PlaybackState.PAUSED and not main.isplaying
     assert actions == [("seek", int(start * 1000)), PlaybackState.PLAYING, PlaybackState.PAUSED]
+
+
+@pytest.mark.parametrize("start", [None, 182.0])
+def test_double_dot_dispatches_replay_from_preferred_start(monkeypatch, start):
+    media = MediaRef(MediaSource.LOCAL, "C:/music/song.mp3", duration=240)
+    snapshot = PlaybackSnapshot(PlaybackState.IDLE, media=media, position=240, duration=240)
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: snapshot)
+    monkeypatch.setattr(main, "PLAY_REGIONS", SimpleNamespace(
+        get=lambda _media: None if start is None else SimpleNamespace(start_seconds=start)))
+    monkeypatch.setattr(main, "_sync_legacy_playback_state", lambda: None)
+    monkeypatch.setattr(main, "isplaying", False)
+    monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *_args, **_kwargs: None)
+    seeks = []
+
+    def seek(seconds, *, origin, start_playing, respect_region_start):
+        assert not respect_region_start
+        seeks.append((seconds, origin, start_playing))
+
+    monkeypatch.setattr(main.vas.controller, "seek", seek)
+    main.process("..")
+    assert seeks == [(start or 0.0, "cli", True)]
