@@ -37,7 +37,11 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          xvfb-run -a sh -c 'export MARIANA_ACCEPTANCE_X_DISPLAY="$DISPLAY"; unset DISPLAY WAYLAND_DISPLAY; exec python -u tools/check_mixxx_host.py --approve-first-install APT' | tee "$RUNNER_TEMP/mixxx-acceptance.log"
+          xvfb-run -a sh -s <<'MIXXX_SETUP' | tee "$RUNNER_TEMP/mixxx-acceptance.log"
+          export MARIANA_ACCEPTANCE_X_DISPLAY="$DISPLAY"
+          unset DISPLAY WAYLAND_DISPLAY
+          exec python -u tools/check_mixxx_host.py --approve-first-install APT
+          MIXXX_SETUP
       - name: Exercise native Homebrew first-install and two-deck launch
         if: runner.os == 'macOS'
         shell: bash
