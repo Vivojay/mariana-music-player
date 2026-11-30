@@ -356,25 +356,51 @@ def test_play_vas_media_state_machine(
     assert main.songindex == -1
 
 
-def test_play_vas_media_handles_unresolved_title_and_invalid_type(monkeypatch):
-    player = PlaybackPlayer()
-    logs = []
-    monkeypatch.setattr(main, "stopsong", lambda: None)
-    monkeypatch.setattr(main.vas, "set_media", lambda **_kwargs: "direct")
-    monkeypatch.setattr(main.vas, "media_player", lambda **_kwargs: None)
-    monkeypatch.setattr(main.vas, "player", player)
+@pytest.mark.parametrize(
+    ("supplied_title", "playback_title", "expected_title"),
+    [(None, "Sajjan Raazi", "Sajjan Raazi"), ("Search title", None, "Search title"), (None, None, None)],
+)
+def test_youtube_playback_announcement_uses_current_recording(monkeypatch, supplied_title, playback_title, expected_title):
+    url = "https://www.youtube.com/watch?v=WuHl5dZXuZc"
+    output = []
+    recents = []
+
+    def play(*, action):
+        assert action == "play"
+        assert main.vas.current_media.original_uri == url
+        if playback_title:
+            main.vas.current_media.title = playback_title
+
+    monkeypatch.setattr(main, "visible", True)
+    monkeypatch.setattr(main, "_before_media_selection", lambda: None)
+    monkeypatch.setattr(main.vas, "current_media", MediaRef(MediaSource.YOUTUBE, "old", title="Previous video"))
+    monkeypatch.setattr(main.vas, "media_player", play)
+    monkeypatch.setattr(main.vas, "player", PlaybackPlayer())
     monkeypatch.setattr(main.vas, "wait_until_playing", lambda _timeout: True)
-    monkeypatch.setattr(main.YT_query, "vid_info", lambda _url: (_ for _ in ()).throw(OSError("offline")))
-    monkeypatch.setattr(main, "recents_queue_save", lambda _value: None)
+    monkeypatch.setattr(main.YT_query, "vid_info", lambda *_args: pytest.fail("Redundant YouTube lookup"))
+    monkeypatch.setattr(main.VIDEO, "expect", lambda *_args: None)
+    monkeypatch.setattr(main, "_record_queue_history", lambda _media: None)
+    monkeypatch.setattr(main, "_record_successful_start", lambda _media: None)
+    monkeypatch.setattr(main, "_show_local_copy_hint", lambda _media: None)
+    monkeypatch.setattr(main, "recents_queue_save", recents.append)
     monkeypatch.setattr(main, "save_user_data", lambda: None)
-    monkeypatch.setattr(main, "SAY", lambda **kwargs: logs.append(kwargs))
-    monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
+    monkeypatch.setattr(main, "IPrint", lambda message, **_kwargs: output.append(message))
     monkeypatch.setattr(main, "USER_DATA", playback_user_data())
 
-    main.play_vas_media("youtube", media_type="video")
-    assert main.currentsong[0] == "[VIDEO NAME COULD NOT BE RESOLVED]"
-    assert "youtube" in logs[0]["log_message"]
+    main.play_vas_media(url, media_name=supplied_title, single_video=True)
 
+    assert recents == [main.currentsong] == [(expected_title or "YouTube video", url, url)]
+    assert output[0].startswith("Playing YouTube video")
+    if expected_title:
+        assert expected_title in output[0]
+    else:
+        assert output[0] == "Playing YouTube video"
+    assert url in output[1]
+
+
+def test_play_vas_media_handles_invalid_type(monkeypatch):
+    monkeypatch.setattr(main, "_before_media_selection", lambda: None)
+    monkeypatch.setattr(main, "SAY", lambda **_kwargs: None)
     before = playback_user_data()
     monkeypatch.setattr(main, "USER_DATA", before)
     assert main.play_vas_media("url", media_type="unsupported") is False

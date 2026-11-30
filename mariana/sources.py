@@ -464,6 +464,9 @@ class YouTubeResolver(BaseResolver):
             return MediaFailure(FailureCode.AUTH_REQUIRED, media.source, message, cause=error)
         if any(token in text for token in ("429", "rate limit", "too many requests", "quota")):
             return MediaFailure(FailureCode.RATE_LIMITED, media.source, "YouTube rate-limited Mariana; retry later", retryable=False, cause=error)
+        if isinstance(error, TimeoutError):
+            return MediaFailure(FailureCode.TIMEOUT, media.source,
+                                "YouTube took too long to open this recording. Try playing it again.", cause=error)
         if any(token in text for token in ("timed out", "timeout", "connection reset", "connection refused", "proxy error")):
             return MediaFailure(FailureCode.TIMEOUT, media.source, "YouTube connection failed after the configured attempts. Check the network or proxy, then retry.", cause=error)
         return super().classify_failure(error, media)

@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from beta import extractor_fallback
 from mariana.chapters import normalize_chapters
+from mariana.extractor_urls import youtube_recording_id
 from mariana.media_details import normalized_provider_metadata
 from mariana.models import MediaSource, canonical_uri
 from mariana.toolchain import find_javascript_runtime
@@ -140,11 +141,17 @@ def _extract(query: str, **options: Any) -> Mapping[str, Any]:
 # A socket timeout alone cannot bound a provider making several requests, DNS
 # or reading the browser profile. A stalled in-process lookup may finish late.
 # Keep those workers bounded and discard the results once the caller has left.
-_PYTHON_BUDGET = 10.
+_PYTHON_BUDGET = 10.0
+_YOUTUBE_AUDIO_BUDGET = 45.0
 _LOOKUPS = threading.BoundedSemaphore(4)
 
 
-def _timed_playback_lookup(url: str, options: dict) -> Mapping[str, Any]:
+class _LookupDeadline(TimeoutError):
+    def __init__(self):
+        super().__init__("The playback metadata lookup timed out.")
+
+
+def _start_playback_lookup(url: str, options: dict) -> queue.Queue:
     if not _LOOKUPS.acquire(blocking=False):
         raise YouTubeError("Other playback lookups are still finishing. Try again shortly.")
     done = queue.Queue(maxsize=1)
@@ -162,10 +169,14 @@ def _timed_playback_lookup(url: str, options: dict) -> Mapping[str, Any]:
     except RuntimeError:
         _LOOKUPS.release()
         raise
+    return done
+
+
+def _read_playback_lookup(done: queue.Queue, timeout: float) -> Mapping[str, Any]:
     try:
-        ok, result = done.get(timeout=_PYTHON_BUDGET)
+        ok, result = done.get(timeout=timeout)
     except queue.Empty:
-        raise TimeoutError("The playback metadata lookup timed out.") from None
+        raise _LookupDeadline() from None
     if not ok:
         raise result
     return result
@@ -206,12 +217,17 @@ def _stale_transport(info: Mapping[str, Any]) -> bool:
     return expiry is not None and expiry <= time.time() + 15
 
 
-def _playback_extract(url: str, *, format: str, browser_profile: str | None) -> Mapping[str, Any]:
+def _playback_extract(
+    url: str, *, format: str, browser_profile: str | None, youtube_audio: bool = False,
+) -> Mapping[str, Any]:
     options = {"format": format, "browser_profile": browser_profile, "socket_timeout": 8,
                "retries": 0, "extractor_retries": 0, "geo_bypass": False}
     stale_message = "The provider returned an expired media link. Select the recording again later."
+    deadline = time.monotonic() + _YOUTUBE_AUDIO_BUDGET if youtube_audio else None
+    first = _start_playback_lookup(url, options)
+    pending = None
     try:
-        result = _timed_playback_lookup(url, options)
+        result = _read_playback_lookup(first, _PYTHON_BUDGET)
     except (YouTubeError, OSError, ModuleNotFoundError) as error:
         if not extractor_fallback.retryable(error):
             raise
@@ -222,6 +238,9 @@ def _playback_extract(url: str, *, format: str, browser_profile: str | None) -> 
             return alternate
         if isinstance(error, ModuleNotFoundError):
             raise YouTubeError("Install yt-dlp in Mariana or configure MARIANA_YTDLP_BINARY. Anonymous public videos may also use MARIANA_YOUTUBE_DL_BINARY.") from error
+        if youtube_audio and isinstance(error, _LookupDeadline):
+            # No alternate was selected. The original worker may still deliver the stream.
+            pending = first
     else:
         if not _stale_transport(result):
             return result
@@ -237,7 +256,12 @@ def _playback_extract(url: str, *, format: str, browser_profile: str | None) -> 
                 or result.get("is_live") or result.get("live_status") in {"is_live", "is_upcoming"}
                 or (age is not None and (type(age) not in (int, float) or age >= 18))):
             raise YouTubeError(stale_message)
-    result = _timed_playback_lookup(url, options)
+    timeout = _PYTHON_BUDGET if deadline is None else max(0.0, deadline - time.monotonic())
+    if pending is None:
+        if timeout == 0.0:
+            raise _LookupDeadline()
+        pending = _start_playback_lookup(url, options)
+    result = _read_playback_lookup(pending, timeout)
     if _stale_transport(result):
         raise YouTubeError(stale_message)
     return result
@@ -493,7 +517,10 @@ def resolve_stream(
 ) -> dict[str, Any]:
     """Return transient stream information without persisting credentials."""
     format_selector = "bestaudio/best" if audio_only else "best[acodec!=none][vcodec!=none]/best"
-    info = _playback_extract(url, format=format_selector, browser_profile=browser_profile)
+    info = _playback_extract(
+        url, format=format_selector, browser_profile=browser_profile,
+        youtube_audio=audio_only and youtube_recording_id(url) is not None,
+    )
     _remember_available_picture(url, browser_profile, info)
     direct_url = info.get("url")
     if not direct_url:

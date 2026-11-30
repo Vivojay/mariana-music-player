@@ -105,6 +105,32 @@ def test_cli_forwards_canonical_media_and_keeps_queries_out_of_storage(database,
     assert len(plays) == 1
 
 
+@pytest.mark.parametrize("command", ["play @evening", "forward play evening"])
+def test_forward_play_handles_youtube_timeout_and_accepts_next_command(database, monkeypatch, command):
+    import main
+    from beta import youtube_media
+    from mariana.sources import YouTubeResolver
+
+    edit_graph(database, "bind", "song", VIDEO)
+    edit_graph(database, "add", "evening", "song")
+    lines, errors = [], []
+    monkeypatch.setattr(main, "DATABASE", database)
+    monkeypatch.setattr(main, "IPrint", lambda message, **_: lines.append(message))
+    monkeypatch.setattr(main, "SAY", lambda **kwargs: errors.append(kwargs["display_message"]))
+    monkeypatch.setattr(main, "_ensure_media_playable", lambda media: media)
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError("The playback metadata lookup timed out.")
+
+    monkeypatch.setattr(youtube_media, "resolve_stream", timeout)
+    monkeypatch.setattr(main, "play_vas_media", lambda url, *, single_video, media_ref: YouTubeResolver().resolve(media_ref))
+
+    assert main.process(command) is None
+    assert errors == ["YouTube took too long to open this recording. Try playing it again."]
+    assert main.process("forward resolve evening") is None
+    assert lines == [f"@evening -> @song [{VIDEO}]"] * 2
+
+
 def test_cli_forwards_indexed_recording_after_library_order_changes(database, tmp_path, monkeypatch):
     import main
     from mariana.models import MediaRef, MediaSource
