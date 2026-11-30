@@ -2268,19 +2268,19 @@ class PlaybackController:
     @operation("seek")
     def seek(
         self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None,
-        start_playing: bool = False,
+        start_playing: bool = False, respect_region_start: bool = True,
     ) -> None:
         retained: list[StemResourceLease] = []
         try:
             self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained,
-                       start_playing=start_playing)
+                       start_playing=start_playing, respect_region_start=respect_region_start)
         finally:
             for lease in retained:
                 lease.release()
 
     def _seek(
         self, seconds: float, *, origin: str, resolved: ResolvedMedia | None,
-        retained_stem_leases: list[StemResourceLease], start_playing: bool,
+        retained_stem_leases: list[StemResourceLease], start_playing: bool, respect_region_start: bool,
     ) -> None:
         record(4, "seek.target", seconds=seconds)
         stem_sources: tuple[str, ...] = ()
@@ -2311,7 +2311,7 @@ class PlaybackController:
             if media.duration is not None:
                 target = min(target, media.duration)
             region = self._active_region if active else self._completed_region
-            if region and region.start_seconds is not None:
+            if respect_region_start and region and region.start_seconds is not None:
                 target = max(target, region.start_seconds)
             if region and region.end_seconds is not None and target >= region.end_seconds:
                 if active:

@@ -2162,3 +2162,17 @@ def test_recipe_paused_start_is_silent_before_and_after_output_open(controller, 
     controller.resume()
     controller._audio_callback(output, 10, None, None)
     assert output != bytes(80)
+
+
+def test_region_start_can_be_bypassed_for_absolute_rewind(controller):
+    media = finite(duration=240)
+    controller.play_region_provider = lambda _media: PlayRegion(media.stable_id, 182.0, 220.0)
+    controller.play(media, probe=False)
+    controller.pause(origin="cli")
+    controller.seek(0, origin="cli", respect_region_start=False)
+    snapshot = controller.snapshot()
+    assert snapshot.state == PlaybackState.PAUSED and snapshot.position == 0
+    assert snapshot.region_end_seconds == 220
+    controller.seek(0, origin="cli")
+    assert controller.snapshot().position == 182
+    controller.close()

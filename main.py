@@ -5850,7 +5850,7 @@ def recycle_library_media(arguments):
 
 HELP_GROUPS = (
     ('Getting started', 'help <topic>, tui, web session, all, ls, <number>, now, progress'),
-    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, ..'),
+    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, .., play @name, forward help'),
     ('Private catalog', 'catalog play <recording-id>/<edition-id>'),
     ('Seek and fade', 'seek <time>, fade in/out, fade to <volume>, fade from <v1> to <v2>'),
     ('Video and captions', 'play <number|path|current> --audio|--video|--auto, captions status/tracks/select/auto/language/load/replace/on/off/clear/offset/shift, avsync status/set/shift/reset, chapters list/current/show/find/goto/next/prev/first/last/restart/help'),
@@ -5888,7 +5888,7 @@ HELP_EXAMPLES = {
     'Sound design': ('fx preset choir', 'soundbank play glass-opal 330', 'speed 0.8'),
     'Listener profiles': ('profile list', 'accounts setup karaoke'),
     'Getting started': ('all', '1', 'now', 'help playback', 'web session'),
-    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..'),
+    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..', 'forward resolve evening'),
     'Session recipes': ('session record evening', 'session stop', 'session inspect evening',
                         'session play evening', 'session seek 01:30'),
     'Music wall': ('wall help', 'wall add track "Artist" "Title"', 'fanroom help'),
@@ -6377,7 +6377,7 @@ def restart_command(arguments, *, start_playing=False):
         raise ValueError('No finite audio is available to restart')
     region = PLAY_REGIONS.get(snapshot.media) if snapshot.media is not None else None
     target = region.start_seconds if region is not None and region.start_seconds is not None else 0.0
-    if not song_seek(timeval=target, start_playing=start_playing):
+    if not song_seek(timeval=target, start_playing=start_playing, respect_region_start=snapshot.media is None):
         raise ValueError('The current source rejected the restart seek')
     _sync_legacy_playback_state()
     return target
@@ -10163,7 +10163,7 @@ def reset_playback(*, start_playing=False):
         not media.capabilities.finite or media.capabilities.live or not media.capabilities.seekable
     ):
         return False
-    if not song_seek('0'):
+    if not song_seek('0', respect_region_start=media is None):
         return False
 
     restored = _sync_legacy_playback_state()
@@ -10173,14 +10173,15 @@ def reset_playback(*, start_playing=False):
     return True
 
 
-def song_seek(timeval=None, rel_val=None, *, start_playing=False):
+def song_seek(timeval=None, rel_val=None, *, start_playing=False, respect_region_start=True):
     global currentsong
 
     if timeval is not None:
         try:
             target = float(timeval)
-            if start_playing:
-                vas.controller.seek(target, origin='cli', start_playing=True)
+            if start_playing or not respect_region_start:
+                vas.controller.seek(target, origin='cli', start_playing=start_playing,
+                                    respect_region_start=respect_region_start)
             else:
                 vas.player.set_time(int(target * 1000))
             media = vas.controller.snapshot().media

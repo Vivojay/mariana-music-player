@@ -10,6 +10,7 @@ forward add concert live
 forward add evening acoustic
 forward resolve evening
 forward viewgraph evening
+forward viewgraph evening --visual
 play @evening
 ```
 

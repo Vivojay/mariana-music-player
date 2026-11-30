@@ -606,7 +606,8 @@ def test_completed_reset_defaults_paused_while_dot_reset_resumes(monkeypatch):
     monkeypatch.setattr(main.vas.controller, "snapshot", lambda: current["snapshot"])
     monkeypatch.setattr(main, "_library_song_index", lambda _path: 7)
 
-    def seek(value=None, **_kwargs):
+    def seek(value=None, *, respect_region_start):
+        assert not respect_region_start
         seeks.append(value)
         current["snapshot"] = PlaybackSnapshot(
             PlaybackState.PAUSED,

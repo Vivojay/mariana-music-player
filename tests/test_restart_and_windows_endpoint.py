@@ -25,7 +25,9 @@ def test_completed_restart_restores_cli_pause_toggle(monkeypatch, source, start)
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *_args, **_kwargs: None)
     actions = []
 
-    def seek(milliseconds):
+    def seek(seconds, *, origin, start_playing, respect_region_start):
+        assert (origin, start_playing, respect_region_start) == ("cli", False, False)
+        milliseconds = int(seconds * 1000)
         actions.append(("seek", milliseconds))
         current[0] = PlaybackSnapshot(PlaybackState.PAUSED, media=media,
                                       position=milliseconds / 1000, duration=223)
@@ -36,7 +38,7 @@ def test_completed_restart_restores_cli_pause_toggle(monkeypatch, source, start)
         current[0] = PlaybackSnapshot(target, media=media, position=start, duration=223)
         actions.append(target)
 
-    monkeypatch.setattr(main.vas.player, "set_time", seek)
+    monkeypatch.setattr(main.vas.controller, "seek", seek)
     monkeypatch.setattr(main.vas.player, "audio_set_volume", lambda _value: None)
     monkeypatch.setattr(main.vas, "media_player", toggle)
     monkeypatch.setattr(main, "voltransition", lambda **_kwargs: None)
@@ -65,7 +67,8 @@ def test_double_dot_dispatches_replay_from_preferred_start(monkeypatch, start):
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *_args, **_kwargs: None)
     seeks = []
 
-    def seek(seconds, *, origin, start_playing):
+    def seek(seconds, *, origin, start_playing, respect_region_start):
+        assert not respect_region_start
         seeks.append((seconds, origin, start_playing))
 
     monkeypatch.setattr(main.vas.controller, "seek", seek)
