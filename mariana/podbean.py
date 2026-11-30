@@ -112,6 +112,7 @@ class PodbeanShelf:
             media = episode_media(row)
             if not media:
                 raise ValueError("This episode has no playable enclosure.")
+            media.resolver_data.setdefault("provider_metadata", {})["provider"] = "Podbean"
             use_episode(media, op == "play")
             return f"{'Selected' if op == 'play' else 'Queued'} · {row['title']}"
         shelf = self.database.get_state(_KEY, {})

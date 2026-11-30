@@ -49,6 +49,67 @@
     }
     return {points,bucketsPerSecond:buffer.sampleRate / stride};
   }
+  // Fit a constant beat period and phase to transients in the first 75 seconds.
+  // Keep the score conservative on speech, silence and sparse or irregular hits.
+  function detectBeatGrid(peaks) {
+    if (!peaks) return null;
+    const hz = peaks.bucketsPerSecond, points = peaks.points;
+    const count = Math.min(points.length / 2, Math.ceil(75 * hz));
+    const hits = [];
+    let envelope = 0;
+    const decay = Math.exp(-1 / (hz * .04));
+    for (let i = 0; i < count; i++) {
+      const amplitude = Math.max(-points[2*i], points[2*i+1]);
+      const rise = amplitude - envelope;
+      envelope = Math.max(amplitude, envelope * decay);
+      if (rise < .015) continue;
+      const t = i / hz, previous = hits[hits.length - 1];
+      if (previous && t - previous.t < .09) {
+        if (rise > previous.weight) { previous.t = t; previous.weight = rise; }
+      } else hits.push({t, weight:rise});
+    }
+    if (hits.length < 8) return null;
+    const span = hits[hits.length - 1].t - hits[0].t;
+    if (span < 4) return null;
+    const totalWeight = hits.reduce((sum, hit) => sum + hit.weight, 0);
+    let best = null, bestScore = 0;
+    const bins = new Float64Array(32);
+    for (let bpm = 65; bpm <= 180; bpm += .25) {
+      const period = 60 / bpm;
+      bins.fill(0);
+      for (const {t,weight} of hits) {
+        const phase = (t / period) % 1;
+        bins[Math.round(phase * 32) % 32] += weight;
+      }
+      let strongest = 0, phase = 0;
+      for (let k = 0; k < 32; k++) {
+        const mass = bins[(k+31)%32] + 2*bins[k] + bins[(k+1)%32];
+        if (mass > strongest) { strongest = mass; phase = k / 32; }
+      }
+      let lastBeat = -Infinity, beats = 0, weighted = 0, residual = 0, aligned = 0, squared = 0;
+      for (const {t,weight} of hits) {
+        const index = Math.round(t / period - phase);
+        const delta = t - (index + phase) * period;
+        const accuracy = 1 - Math.abs(delta) / (period * .1);
+        if (accuracy <= 0) continue;
+        if (index !== lastBeat) { beats++; lastBeat = index; }
+        weighted += accuracy * weight;
+        aligned += weight;
+        squared += weight * weight;
+        residual += delta * weight;
+      }
+      const occupancy = Math.min(1, beats / (span / period + 1));
+      // A faint subdivision between strong pulses is weak evidence for doubling the tempo.
+      const strengthCoverage = Math.min(1, aligned*aligned / (squared * (span / period + 1)));
+      const score = (weighted / totalWeight) * Math.sqrt(strengthCoverage);
+      if (beats >= 8 && occupancy >= .65 && score >= .57 && score > bestScore) {
+        bestScore = score;
+        const origin = ((phase*period + residual/aligned) % period + period) % period;
+        best = {bpm,origin,source:'estimated'};
+      }
+    }
+    return best;
+  }
   function sampleWaveform(peaks, start, end, columns) {
     columns.fill(0);
     if (!peaks) return columns;
@@ -137,6 +198,7 @@
       this.gain = 100;
       this.generation = 0;
       this.loop = null;
+      this.grid = null;
       this.cues = new Map();
       this.eq = Object.fromEntries([['low','lowshelf',250], ['mid','peaking',1200], ['high','highshelf',4000]].map(([band,type,hz]) => {
         const filter = ctx.createBiquadFilter(); filter.type = type; filter.frequency.value = hz;
@@ -148,9 +210,9 @@
       this.eq.low.connect(this.eq.mid).connect(this.eq.high).connect(this.trim).connect(this.fader).connect(bus);
     }
     get duration() { return this.buffer?.duration || 0; }
-    position() {
+    position(time = this.ctx.currentTime) {
       let pos = this.offset;
-      if (this.source) pos += (this.ctx.currentTime - this.started) * this.rate;
+      if (this.source) pos += (time - this.started) * this.rate;
       if (this.loop && pos >= this.loop.end) pos = this.loop.start + (pos - this.loop.start) % (this.loop.end - this.loop.start);
       return Math.min(this.duration, pos);
     }
@@ -169,23 +231,29 @@
       if (!buffer.length || buffer.numberOfChannels * buffer.length * 4 > 192 * MIB)
         throw Error('This track exceeds the 192 MiB decoded limit for one browser deck.');
       this.pause(); this.buffer = buffer; this.title = file.name || 'Queue track';
-      this.offset = 0; this.cues.clear(); this.loop = null;
+      this.offset = 0; this.cues.clear(); this.loop = null; this.grid = null;
       return true;
     }
     play() {
       this.requireFile();
       if (this.source) return;
-      if (this.offset >= this.duration) this.offset = this.loop?.start || 0;
+      const offset = this.offset >= this.duration ? this.loop?.start || 0 : this.offset;
+      this.startAt(offset, this.rate, this.ctx.currentTime);
+    }
+    startAt(offset, rate, time) {
+      const previous = this.source;
       const source = this.ctx.createBufferSource(); source.buffer = this.buffer;
-      source.playbackRate.value = this.rate;
+      source.playbackRate.value = rate;
       if (this.loop) { source.loopStart = this.loop.start; source.loopEnd = this.loop.end; source.loop = true; }
-      source.connect(this.eq.low); this.started = this.ctx.currentTime; this.source = source;
+      source.connect(this.eq.low);
       source.onended = () => {
         source.disconnect();
         if (this.source === source) { this.source = null; this.offset = this.duration; }
       };
-      try { source.start(0, this.offset); }
-      catch (error) { this.source = null; source.disconnect(); throw error; }
+      try { source.start(time, offset); }
+      catch (error) { source.disconnect(); throw error; }
+      this.source = source; this.started = time; this.offset = offset; this.rate = rate;
+      if (previous) { previous.stop(time); }
     }
     pause() {
       if (!this.source) return;
@@ -206,6 +274,11 @@
     setGain(value) {
       this.gain = number(value, 0, 200, 'Gain');
       this.trim.gain.setTargetAtTime(this.gain / 100, this.ctx.currentTime, 0.008);
+    }
+    setGrid(bpm, origin = this.position()) {
+      this.requireFile();
+      this.grid = {bpm:number(bpm, 40, 240, 'Grid BPM'),
+        origin:number(origin, 0, this.duration, 'Beat position'), source:'manual'};
     }
     setEQ(band, value) {
       if (!Object.prototype.hasOwnProperty.call(this.eq, band)) throw Error('Choose low, mid or high.');
@@ -252,6 +325,29 @@
       this.balance = Number(value);
     }
     pause() { Object.values(this.decks).forEach(deck => deck.pause()); }
+    syncDeck(name) {
+      const target = this.decks[name], reference = this.decks[name === 'A' ? 'B' : 'A'];
+      if (!target?.grid || !reference.grid) throw Error('Set or measure a beat grid on both decks.');
+      const time = this.ctx.currentTime, referencePosition = reference.position(time);
+      if (!reference.source || referencePosition >= reference.duration) throw Error('Play the reference deck first.');
+      const rate = number(reference.grid.bpm * reference.rate / target.grid.bpm, .25, 4, 'Matched rate');
+      const period = 60 / target.grid.bpm;
+      for (const deck of [target, reference]) {
+        if (!deck.loop) continue;
+        const beats = (deck.loop.end - deck.loop.start) * deck.grid.bpm / 60;
+        if (Math.abs(beats - Math.round(beats)) > .001)
+          throw Error('Use a whole-beat loop or clear the loop before syncing.');
+      }
+      const phase = ((referencePosition - reference.grid.origin) * reference.grid.bpm / 60) % 1;
+      const anchor = target.grid.origin + phase * period;
+      const lo = target.loop?.start ?? 0, hi = target.loop?.end ?? target.duration;
+      const first = Math.ceil((lo-anchor)/period), last = Math.ceil((hi-anchor)/period) - 1;
+      if (first > last) throw Error('There is no matching beat inside the available audio.');
+      const targetPosition = target.position(time), playhead = targetPosition >= hi ? lo : targetPosition;
+      const nearest = Math.round((playhead - anchor)/period);
+      const position = Math.max(lo, anchor + Math.max(first, Math.min(last, nearest)) * period);
+      target.startAt(position, rate, time);
+    }
     monitor(deckName, enabled, destination) {
       const deck = this.decks[deckName];
       if (!deck || (enabled && !destination)) throw Error('Choose a headphone output first.');
@@ -339,6 +435,6 @@
   }
   globalThis.MarianaDJEngine = {
     Mixer, DiskCapture, weights, clock, wavHeader, number, MAX_BYTES, SHARE_LIMIT,
-    waveformPeaks, sampleWaveform, stereoMeter
+    waveformPeaks, detectBeatGrid, sampleWaveform, stereoMeter
   };
 })();

@@ -13,7 +13,13 @@
     const cmd = String(first || '').toLowerCase(), op = String(second || '').toLowerCase();
     const get = id => ctx.el?.(id);
     const queue = Array.isArray(ctx.queue) ? ctx.queue : [];
-    if (cmd === 'play' && length === 1) return queue.map((item, i) => row(i + 1, item.title));
+    if (cmd === 'play' && length === 1)
+      return [...queue.map((item, i) => row(i + 1, item.title)), ...(ctx.routeNames?.() || []).map(name => row('@'+name,'Media route'))];
+    if (cmd === 'forward' && length === 3 && op === 'bind')
+      return (ctx.library || []).flatMap((item,i) => item.tabOnly || item.url ? [] : [row(i+1,item.title)]);
+    if (cmd === 'forward' && ((length === 2 && ['add','bind','play','remove','resolve','unbind','viewgraph'].includes(op)) ||
+        (length === 3 && ['add','remove'].includes(op))))
+      return (ctx.routeNames?.() || []).map(name => row(name,'Media route'));
     if (cmd === 'library' && length === 2 && ['play','queue'].includes(op))
       return (Array.isArray(ctx.library) ? ctx.library : []).map((item,i) => row(i+1,item.title));
     if (cmd === 'tone' && op === 'procedure' && tokens[2]?.toLowerCase() === 'play' && length === 3)

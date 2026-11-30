@@ -128,6 +128,7 @@ def sanitized_resolver_data(value: dict[str, Any]) -> dict[str, Any]:
         "credential_ref",
         "credential_username",
         "podcast_identity_kind",
+        "archive_book_id",
         "librivox_book_id",
         "librivox_section_id",
         "librivox_section_number",
@@ -507,10 +508,14 @@ class ResolverRegistry:
         http_session: requests.Session | None = None,
         radio_endpoints: Callable[[MediaRef], list[str]] | None = None,
     ) -> None:
+        from .catalog_playback import CatalogResolver
+
         http = HttpResolver(http_session)
+        self._catalog = CatalogResolver()
         self._extractor_pages = ExtractorPageResolver()
         self._resolvers: dict[MediaSource, SourceResolver] = {
             MediaSource.LOCAL: LocalResolver(),
+            MediaSource.CATALOG: self._catalog,
             MediaSource.URL: http,
             MediaSource.PODCAST: http,
             MediaSource.RADIO: http,
@@ -523,6 +528,9 @@ class ResolverRegistry:
         self._selected_streams: OrderedDict[str, tuple[float, ResolvedMedia]] = OrderedDict()
         self._stream_lock = threading.Lock()
         self._stream_generation = 0
+
+    def close(self) -> None:
+        self._catalog.close()
 
     def set_youtube_browser_profile(self, browser_profile: str | None) -> None:
         """Atomically replace the YouTube resolver for subsequent resolutions."""

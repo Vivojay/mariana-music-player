@@ -71,6 +71,7 @@ class PlaybackState(StrEnum):
 
 class MediaSource(StrEnum):
     LOCAL = "local"
+    CATALOG = "catalog"
     YOUTUBE = "youtube"
     URL = "url"
     PODCAST = "podcast"

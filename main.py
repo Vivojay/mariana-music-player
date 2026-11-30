@@ -38,18 +38,30 @@ if __name__ == '__main__':
         from mariana.video_window import main as run_video_window
         sys.exit(run_video_window(sys.argv[2:]))
     import argparse
+    import os
 
     parser = argparse.ArgumentParser(description='Start the Mariana music player.')
     parser.add_argument('view', nargs='?', choices=['tui'], help='open the terminal player immediately')
     parser.add_argument('--tui', action='store_true', help='open the terminal player immediately')
     parser.add_argument('--profile', metavar='NAME', help='open an existing listener profile for this run')
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument('--workspace', metavar='NAME', help='create or reopen an isolated workspace for this listener')
+    group.add_argument('--list-workspaces', action='store_true', help='list saved workspaces for this listener and exit')
     options = parser.parse_args()
-    if options.profile:
-        import os
-        from mariana.paths import discover_runtime_paths
-        os.environ['MARIANA_PROFILE'] = options.profile
+    if options.profile is not None or options.workspace is not None or options.list_workspaces or 'MARIANA_WORKSPACE' in os.environ:
+        from mariana.listener_profiles import ListenerWorkspaces
+        from mariana.paths import discover_runtime_paths, runtime_paths
+        if options.profile is not None:
+            os.environ['MARIANA_PROFILE'] = options.profile
+        if options.workspace is not None:
+            os.environ['MARIANA_WORKSPACE'] = options.workspace
         try:
-            discover_runtime_paths()
+            if options.list_workspaces:
+                listener = discover_runtime_paths(include_workspace=False)
+                names = ListenerWorkspaces(listener.data / 'workspaces').names()
+                print('\n'.join(names) or 'No saved workspaces for this listener.')
+                sys.exit(0)
+            runtime_paths()
         except ValueError as error:
             parser.error(str(error))
     _START_IN_TUI = options.tui or options.view == 'tui'
@@ -129,6 +141,7 @@ from mariana.chapters import normalize_chapters
 from mariana.canonical_media import find_canonical_media, find_duplicate_favorites
 from mariana.command_catalog import serialize_command_catalog
 from mariana.effect_studio import EffectStudio
+from mariana.extractor_urls import extractor_command, youtube_recording_id
 from mariana.equalizer import EqualizerService, command_intent as equalizer_command_intent
 from mariana.focus_mode import (
     FirebaseFocusTransport,
@@ -183,7 +196,8 @@ from mariana.librivox import (
     LibrivoxError,
 )
 from mariana.local_match import LocalMatchResult, LocalMatchStatus, LocalMediaMatcher
-from mariana.loudness import LoudnessError, RSGainAnalyzer
+from mariana.loudness import LoudnessError, MissingRSGain, RSGainAnalyzer
+from mariana.content_advisories import ADVISORY_USAGE, advisory_rows, save_listener_advisory
 from mariana.media_details import clean_component, flattened_details, format_file_size, format_probed_media_type, short_filename_plan, display_media_error, display_media_uri, normalized_provider_metadata
 from mariana.media_removal import MediaRemovalError, MediaRemovalService
 from mariana.models import (
@@ -460,7 +474,7 @@ def first_startup_greet(is_first_boot):
 try:
     USER_DATA, invalid_user_data_backup = load_user_data(
         RUNTIME_PATHS.user_data,
-        RUNTIME_PATHS.resource('user', 'user_data.yml') if RUNTIME_PATHS.profile_id == 'default' else None,
+        RUNTIME_PATHS.resource('user', 'user_data.yml') if RUNTIME_PATHS.can_import_legacy_state else None,
     )
     if invalid_user_data_backup is not None:
         _boot_notice(
@@ -1776,6 +1790,7 @@ def _media_display_label(media: MediaRef | None, fallback: str | None = None) ->
         MediaSource.PODCAST: 'Podcast',
         MediaSource.RADIO: 'Internet radio',
         MediaSource.RECOMMENDATION: 'Recommended media',
+        MediaSource.CATALOG: 'Mariana catalog',
     }.get(media.source, 'Media')
 
 
@@ -1854,7 +1869,12 @@ def _indexed_local_playback_media(media):
     library_id = info.get('library_id')
     if not isinstance(canonical_path, str) or not isinstance(library_id, str):
         return media
+    from mariana.content_advisories import declared_metadata
     resolver_data = dict(media.resolver_data)
+    if any(key in metadata for key in ('content_advisory', 'nsfw_advisory', 'minimum_age')):
+        resolver_data['embedded_advisories'] = declared_metadata(
+            metadata.get('content_advisory'), metadata.get('nsfw_advisory'), metadata.get('minimum_age'),
+        )
     # The catalog already presents this indexed basename in library listings.
     # Keep it separate from media.title so external presence never receives it.
     resolver_data['library_display_title'] = Path(canonical_path).stem
@@ -1987,32 +2007,57 @@ def _set_current_media_state(media):
         MediaSource.PODCAST: 1,
         MediaSource.RADIO: 2,
         MediaSource.RECOMMENDATION: 0,
+        MediaSource.CATALOG: 1,
     }.get(media.source)
     songindex = _library_song_index(media.original_uri) if media.source == MediaSource.LOCAL else -1
     isplaying = True
 
 
+_autofill_preview = None
+
+
 def _prefetch_after(item):
+    global _autofill_preview
     if _SESSION_REPLAY_ACTIVE.is_set() or not AUTOPLAY_ENABLED:
         return
-    items = QUEUE.items()
     try:
-        position = next(index for index, queued in enumerate(items) if queued.queue_id == item.queue_id)
-        repeat_mode = QUEUE.state().get('repeat_mode')
-        candidate = None
-        if repeat_mode == 'one':
-            candidate = item
-        elif position + 1 < len(items):
-            candidate = items[position + 1]
-        elif repeat_mode == 'all' and items:
-            candidate = items[0]
-        if candidate and _is_media_blocked(candidate.media):
-            candidate = _queue_candidate_after(candidate)
-        if candidate and candidate.media.capabilities.finite and not _is_media_blocked(candidate.media):
-            media = _indexed_local_playback_media(candidate.media) or candidate.media
-            vas.controller.prefetch(media)
+        _autofill_preview = None
+        candidate = _queue_candidate_after(item)
+        if candidate is not None:
+            media = candidate.media
+            if media.stable_id == item.media.stable_id and (media.capabilities.live or not media.capabilities.finite):
+                return
+        elif QUEUE.state().get('autofill') and vas.controller.crossfade_seconds > 0:
+            choices = RECOMMENDER.recommend(limit=1, recent=[Candidate(item.media)],
+                                            exclude_ids={entry.media.stable_id for entry in QUEUE.items()})
+            if not choices or _is_media_blocked(choices[0].media):
+                return
+            media = choices[0].media
+            _autofill_preview = (item.queue_id, media.stable_id)
+        else:
+            return
+        vas.controller.prefetch(_indexed_local_playback_media(media) or media)
     except Exception:
-        pass
+        playback_diagnostics.record(3, 'queue.prefetch_unavailable')
+
+
+def _refresh_crossfade_prefetch():
+    if _SESSION_REPLAY_ACTIVE.is_set() or vas.controller.crossfade_seconds <= 0:
+        return
+    snapshot = vas.controller.snapshot()
+    media = snapshot.media
+    if media is None or snapshot.state not in {PlaybackState.PLAYING, PlaybackState.PAUSED, PlaybackState.CROSSFADING}:
+        return
+    if _loop_status()['mode'] != 'off':
+        try:
+            _ensure_media_playable(media)
+            vas.controller.prefetch(media)
+        except Exception:
+            playback_diagnostics.record(3, 'queue.prefetch_unavailable')
+    else:
+        current = QUEUE.current()
+        if current is not None and current.media.stable_id == media.stable_id:
+            _prefetch_after(current)
 
 
 def _queue_candidate_after(item):
@@ -2147,18 +2192,19 @@ def _replay_completed_media(media):
     """Replay one completed identity without changing or duplicating the queue."""
     _ensure_media_playable(media)
     current = QUEUE.current()
-    if current is not None and current.media.stable_id == media.stable_id:
-        snapshot = vas.controller.snapshot()
-        if (
-            snapshot.media is not None and snapshot.media.stable_id == media.stable_id
-            and snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
-        ):
-            _set_current_media_state(snapshot.media)
-            _record_queue_history(snapshot.media)
-            _record_successful_start(snapshot.media)
+    snapshot = vas.controller.snapshot()
+    if (snapshot.media is not None and snapshot.media.stable_id == media.stable_id
+            and snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}):
+        _set_current_media_state(snapshot.media)
+        _record_queue_history(snapshot.media)
+        _record_successful_start(snapshot.media)
+        if _loop_status()['mode'] != 'off' and vas.controller.crossfade_seconds > 0:
+            _refresh_crossfade_prefetch()
+        elif current is not None and current.media.stable_id == media.stable_id:
             _prefetch_after(current)
-        else:
-            _play_queue_item(current)
+        return
+    if current is not None and current.media.stable_id == media.stable_id:
+        _play_queue_item(current)
         return
     vas.supervisor.play(media, origin='automatic')
     _set_current_media_state(media)
@@ -2196,13 +2242,18 @@ def _complete_queue_item(media):
         return
     next_item = _advance_queue_to_playable()
     if next_item is None and QUEUE.state().get('autofill'):
-        recommendations = RECOMMENDER.recommend(
-            limit=1,
-            recent=[Candidate(media)],
-            exclude_ids={item.media.stable_id for item in QUEUE.items()},
-        )
-        if recommendations:
-            next_item = QUEUE.add(recommendations[0].media)
+        snapshot = vas.controller.snapshot()
+        if (snapshot.media is not None and snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
+                and _autofill_preview == (current.queue_id, snapshot.media.stable_id)
+                and not _is_media_blocked(snapshot.media)):
+            selection = snapshot.media
+        else:
+            recommendations = RECOMMENDER.recommend(
+                limit=1, recent=[Candidate(media)], exclude_ids={item.media.stable_id for item in QUEUE.items()},
+            )
+            selection = recommendations[0].media if recommendations else None
+        if selection is not None:
+            next_item = QUEUE.add(selection)
             QUEUE.jump(len(QUEUE.items()) - 1)
     if next_item is None:
         RECOMMENDER.retrain_if_due()
@@ -2628,6 +2679,7 @@ def queue_command(arguments):
         _set_loop_override()
         QUEUE.set_repeat(repeat_mode)
         vas.controller.clear_prefetch()
+        _refresh_crossfade_prefetch()
         IPrint(f'Queue repeat: {repeat_mode}', visible=visible)
     elif operation == 'consume':
         QUEUE.set_consume(arguments[1].lower() in {'on', 'true', '1'})
@@ -3531,7 +3583,7 @@ def _librivox_help():
 _podbean_shelf = None
 
 
-def _use_podbean_episode(media, play_now):
+def _use_spoken_item(media, play_now):
     items = QUEUE.items()
     position = next((i for i, item in enumerate(items) if item.media.stable_id == media.stable_id
                      and item.media.original_uri == media.original_uri), None)
@@ -3556,7 +3608,12 @@ def podbean_command(arguments):
     from mariana.podbean import PodbeanShelf
     if _podbean_shelf is None:
         _podbean_shelf = PodbeanShelf(DATABASE)
-    IPrint(_podbean_shelf.command(arguments, _use_podbean_episode), visible=visible)
+    IPrint(_podbean_shelf.command(arguments, _use_spoken_item), visible=visible)
+
+
+def archivebook_command(arguments):
+    from mariana.archive_books import archivebook_command as browse_archive
+    IPrint(browse_archive(arguments, _use_spoken_item), visible=visible)
 
 
 def librivox_command(arguments):
@@ -4177,6 +4234,56 @@ def sleep_command(arguments):
     return status
 
 
+def _install_rsgain_and_resume(resume):
+    def use_installed(path):
+        analyzer = RSGainAnalyzer(str(path))
+        try:
+            verified = analyzer.verify()
+        except LoudnessError as error:
+            raise ValueError(str(error)) from None
+        with _SETTINGS_WRITE_LOCK:
+            configured = {**SETTINGS.get('media tools', {}), 'rsgain bin': str(path.parent)}
+            save_user_settings({**SETTINGS, 'media tools': configured}, RUNTIME_PATHS.settings)
+            SETTINGS['media tools'] = configured
+            MEDIA_TOOLS.update(configured)
+            LIBRARY.rsgain = analyzer
+        return resume(verified)
+
+    result = _install_and_resume('rsgain', 'rsgain', use_installed)
+    if isinstance(result, str):
+        IPrint(result, visible=visible)
+    return result
+
+
+def _verify_replaygain(verified):
+    path, version = verified
+    IPrint(f'ReplayGain analyzer verified: available ({version}; {path}). Scans are read-only and never modify media.',
+           visible=visible)
+    return verified
+
+
+def _schedule_replaygain(mode, info=None):
+    library_id = info['library_id'] if info else None
+
+    def schedule():
+        if info:
+            LIBRARY.loudness.delete(library_id)
+        LIBRARY_SERVICE.enable_loudness()
+        if info:
+            LIBRARY.schedule_loudness(mode, library_id)
+            IPrint(f"Scheduled loudness rescan for {info['canonical_path']}", visible=visible)
+        else:
+            count = LIBRARY.schedule_loudness(mode)
+            IPrint(f'Scheduled loudness analysis for {count} track(s)', visible=visible)
+
+    try:
+        LIBRARY.rsgain.resolve()
+    except MissingRSGain:
+        if LIBRARY.loudness_scan_needs_analyzer(mode, library_id):
+            return _install_rsgain_and_resume(lambda _verified: schedule())
+    return schedule()
+
+
 def replaygain_command(arguments):
     operation = arguments[0].lower() if arguments else 'status'
     if operation in {'status', 'verify'}:
@@ -4188,15 +4295,13 @@ def replaygain_command(arguments):
             analyzer_path, analyzer_version = analyzer.verify()
             analyzer_status = f'available ({analyzer_version}; {analyzer_path})'
         except LoudnessError as error:
+            if operation == 'verify' and isinstance(error, MissingRSGain):
+                return _install_rsgain_and_resume(_verify_replaygain)
             analyzer_status = f'unavailable ({error})'
         if operation == 'verify':
             if analyzer_status.startswith('unavailable'):
                 raise LoudnessError(analyzer_status)
-            IPrint(
-                f'ReplayGain analyzer verified: {analyzer_status}. Scans are read-only and never modify media.',
-                visible=visible,
-            )
-            return analyzer_path, analyzer_version
+            return _verify_replaygain((analyzer_path, analyzer_version))
         state = 'on' if vas.controller.replaygain_enabled else 'off'
         profile_status = profile.source if profile else ('not analyzed for current track' if media else 'no active track')
         IPrint(
@@ -4233,17 +4338,12 @@ def replaygain_command(arguments):
         IPrint(f'ReplayGain preamp: {value:g} dB', visible=visible)
     elif operation == 'scan':
         mode = arguments[1].lower() if len(arguments) > 1 else 'changed'
-        LIBRARY_SERVICE.enable_loudness()
-        count = LIBRARY.schedule_loudness(mode)
-        IPrint(f'Scheduled loudness analysis for {count} track(s)', visible=visible)
+        return _schedule_replaygain(mode)
     elif operation == 'rescan' and len(arguments) > 1:
         info = LIBRARY.info(' '.join(arguments[1:]))
         if not info:
             raise LibraryError('Unknown library item')
-        LIBRARY.loudness.delete(info['library_id'])
-        LIBRARY_SERVICE.enable_loudness()
-        LIBRARY.schedule_loudness('full', info['library_id'])
-        IPrint(f"Scheduled loudness rescan for {info['canonical_path']}", visible=visible)
+        return _schedule_replaygain('full', info)
     else:
         raise ValueError(
             'Usage: replaygain [on [track|album|auto]|off|status|mode <mode>|preamp <dB>|'
@@ -4379,9 +4479,10 @@ def youtube_auth_command(arguments):
             raise ValueError('Usage: youtube auth clear')
         profile = None
     elif operation == 'test':
-        if len(arguments) != 2:
-            raise ValueError('Usage: youtube auth test <YouTube URL>')
-        result = resolve_stream(arguments[1], browser_profile=current)
+        recording = youtube_recording_id(arguments[1]) if len(arguments) == 2 else None
+        if not recording:
+            raise ValueError('Usage: youtube auth test <YouTube recording URL>')
+        result = resolve_stream(f'https://www.youtube.com/watch?v={recording}', browser_profile=current)
         IPrint(f'YouTube access test passed: {result.get("title") or "media resolved"}', visible=visible)
         return result
     else:
@@ -4937,6 +5038,7 @@ def block_command(arguments, *, unblock=False):
         MediaSource.PODCAST: 'Podcast',
         MediaSource.RADIO: 'Internet radio',
         MediaSource.RECOMMENDATION: 'Recommended media',
+        MediaSource.CATALOG: 'Mariana catalog',
     }[media.source]
     prefix = f'Library #{library_index}: ' if library_index is not None else ''
     state = 'Playback blocked' if blocked else 'Playback unblocked'
@@ -4995,6 +5097,7 @@ def _region_label(media, library_index=None):
         MediaSource.PODCAST: 'Podcast',
         MediaSource.RADIO: 'Internet radio',
         MediaSource.RECOMMENDATION: 'Recommended media',
+        MediaSource.CATALOG: 'Mariana catalog',
     }[media.source]
     return f'Library #{library_index}: {label}' if library_index is not None else label
 
@@ -5150,6 +5253,7 @@ def _favorite_display_label(entry: PreferenceEntry, media: MediaRef | None = Non
         MediaSource.PODCAST: 'Podcast',
         MediaSource.RADIO: 'Internet radio',
         MediaSource.RECOMMENDATION: 'Recommended media',
+        MediaSource.CATALOG: 'Mariana catalog',
     }.get((media.source if media else entry.source), 'Media')
 
 
@@ -5181,7 +5285,7 @@ def _play_favorite_selection(index, entry, media, library_index):
                 media=media,
             )
         else:
-            stopsong()
+            _before_media_selection()
             vas.supervisor.play(media, origin='cli')
             _set_current_media_state(media)
             _show_local_copy_hint(media)
@@ -5478,7 +5582,7 @@ def _play_scoped_search_entry(entry, request):
         if not Path(media.original_uri).is_file():
             raise ValueError(f'Search result #{entry["position"]} is missing or unavailable')
         return play_local_default_player(media.original_uri, _songindex=None, media=media)
-    stopsong()
+    _before_media_selection()
     vas.supervisor.play(media, origin='cli')
     _set_current_media_state(media)
     _show_local_copy_hint(media)
@@ -5747,6 +5851,7 @@ def recycle_library_media(arguments):
 HELP_GROUPS = (
     ('Getting started', 'help <topic>, tui, web session, all, ls, <number>, now, progress'),
     ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, .., play @name, forward help'),
+    ('Private catalog', 'catalog play <recording-id>/<edition-id>'),
     ('Seek and fade', 'seek <time>, fade in/out, fade to <volume>, fade from <v1> to <v2>'),
     ('Video and captions', 'play <number|path|current> --audio|--video|--auto, captions status/tracks/select/auto/language/load/replace/on/off/clear/offset/shift, avsync status/set/shift/reset, chapters list/current/show/find/goto/next/prev/first/last/restart/help'),
     ('Queue', 'queue list/tree/add/insert/remove/move/jump/order/repeat/reset, queue ys|youtube'),
@@ -5836,7 +5941,7 @@ def _crossfade_projection():
         'enabled': seconds > 0,
         'seconds': seconds,
         'curve': 'equal-power',
-        'automatic_only': True,
+        'automatic_only': False,
     }
 
 
@@ -5865,6 +5970,8 @@ def _set_crossfade_seconds(value):
             else:
                 playback_settings['crossfade seconds'] = previous_setting
             raise
+    if seconds > 0 and previous_runtime == 0:
+        _refresh_crossfade_prefetch()
     projection = _crossfade_projection()
     DESKTOP_CONTROL.emit('crossfade', projection)
     return projection
@@ -5887,7 +5994,7 @@ def crossfade_command(arguments):
     duration = f"{projection['seconds']:g} seconds" if projection['enabled'] else '0 seconds'
     auto_next = 'on' if AUTOPLAY_ENABLED else 'off'
     IPrint(
-        f'Crossfade: {state} ({duration}; equal-power; finite auto-next transitions only; '
+        f'Crossfade: {state} ({duration}; equal-power; track selections and auto-next; '
         f'auto-next is {auto_next})',
         visible=visible,
     )
@@ -6226,6 +6333,7 @@ def loop_command(arguments):
 
     if operation != 'status':
         vas.controller.clear_prefetch()
+        _refresh_crossfade_prefetch()
     status = _loop_status()
     if status['mode'] == 'once':
         message = f"Loop: once; one replay remaining for {status['title']}"
@@ -6237,6 +6345,21 @@ def loop_command(arguments):
     IPrint(message, visible=visible)
     _emit_queue_desktop_state()
     return status
+
+
+def catalog_command(arguments):
+    from mariana.catalog_playback import catalog_media
+
+    if len(arguments) != 2 or arguments[0].casefold() != 'play':
+        raise ValueError('Usage: catalog play <recording-id>/<edition-id>')
+    media = _ensure_media_playable(catalog_media(arguments[1]))
+    try:
+        vas.supervisor.play(media, probe=False, origin='cli')
+    except MediaFailure as error:
+        raise ValueError(str(error)) from None
+    _set_current_media_state(media)
+    _record_successful_start(media)
+    IPrint(f'Playing Mariana catalog edition {media.original_uri}', visible=visible)
 
 
 def restart_command(arguments, *, start_playing=False):
@@ -6273,9 +6396,51 @@ def _remove_blocked_dj_source(media):
         _DJ_SESSION.unload_source(media.original_uri)
 
 
+def _install_and_resume(app, label, resume):
+    """Offer a missing application on the host and continue the original command once."""
+    from mariana.external_app_setup import external_app_install_plan, install_reviewed_app
+    from mariana.install_prompt_context import current_install_prompt, review_install
+    from mariana.terminal_io import current_session
+
+    hooks = current_install_prompt()
+    host = current_session()
+    completed = False
+
+    def progress(message):
+        if hooks:
+            hooks.progress(message)
+        else:
+            print(message, flush=True)
+
+    try:
+        if hooks is None and (not visible or (host is None and not (sys.stdin and sys.stdin.isatty()))):
+            raise ValueError(f'{label} is required. Run this command in an interactive Mariana terminal to set it up.')
+        plan = external_app_install_plan(app)
+        read = hooks.read if hooks else (host.prompt if host is not None else input)
+        locations = review_install(plan, label, read)
+        executable = install_reviewed_app(plan, progress, read, locations) if locations is not None else None
+        if executable is not None:
+            progress(f'{label} is ready. Continuing the command…')
+            result = resume(executable)
+            completed = True
+        else:
+            result = f'{label} setup cancelled.'
+    except (KeyboardInterrupt, EOFError):
+        result = f'{label} setup cancelled.'
+    except (OSError, ValueError):
+        if hooks:
+            hooks.finish(f'{label} setup could not finish. See the host terminal for details.', ok=False)
+        raise
+    if hooks:
+        receipt = f'{label} is ready. The command completed.' if completed else result
+        hooks.finish(receipt, ok=completed)
+    return result
+
+
 def dj_command(arguments):
     global _DJ_SESSION
     from mariana.dj import DJSession
+    from mariana.external_app_setup import MissingExternalApp
 
     if _DJ_SESSION is None:
         _DJ_SESSION = DJSession(RUNTIME_PATHS.state('dj-recordings'))
@@ -6290,7 +6455,10 @@ def dj_command(arguments):
             raise ValueError('Choose a local audio file, loaded local track or local library index.')
         _ensure_media_playable(media)
         arguments = [*arguments[:2], media.original_uri]
-    result = _DJ_SESSION.command(arguments)
+    try:
+        result = _DJ_SESSION.command(arguments)
+    except MissingExternalApp as missing:
+        result = _install_and_resume(missing.app, 'Mixxx', _DJ_SESSION.open_mixxx)
     IPrint(result, visible=visible)
     return result
 
@@ -6631,6 +6799,7 @@ def _play_strudel_preview(payload):
         or sample_width != 2
         or sample_rate != 48_000
         or compression != 'NONE'
+        or frames <= 0
         or abs(frames - expected_frames) > 48_000
     ):
         raise StrudelProjectError('Rendered preview audio does not match the requested project settings')
@@ -6642,11 +6811,12 @@ def _play_strudel_preview(payload):
     stable_id = hashlib.sha256(
         f'strudel\0{project.project_id}\0{project.revision}\0{digest}'.encode()
     ).hexdigest()[:24]
+    duration = frames / sample_rate
     media = MediaRef(
         MediaSource.LOCAL,
         str(path),
         title=project.name,
-        duration=float(project.preview_seconds),
+        duration=duration,
         stable_id=stable_id,
         provenance='strudel-render',
         capabilities=MediaCapabilities(
@@ -6658,7 +6828,10 @@ def _play_strudel_preview(payload):
             metadata_available=True,
         ),
     )
-    play_local_default_player(str(path), _songindex=None, media=media, ephemeral=True)
+    try:
+        play_local_default_player(str(path), _songindex=None, media=media, ephemeral=True, verified_duration=duration)
+    except MediaFailure as error:
+        raise StrudelProjectError(f'Strudel preview playback failed ({error.code.value}): {error}') from error
     return project
 
 def autoplay_command(arguments):
@@ -6681,6 +6854,8 @@ def autoplay_command(arguments):
         raise
     if not AUTOPLAY_ENABLED:
         vas.controller.clear_prefetch()
+    elif not previous:
+        _refresh_crossfade_prefetch()
     IPrint(f'Auto-next {operation}', visible=visible)
     return AUTOPLAY_ENABLED
 
@@ -6981,10 +7156,18 @@ def _persist_homepage_configuration(
         return projection
 
 
-def profile_command(arguments):
+def _profile_result(arguments):
     from mariana.listener_profiles import ListenerProfiles
+    if RUNTIME_PATHS.workspace_id is not None:
+        if arguments in ([], ['list'], ['current']):
+            return f'Current workspace: {RUNTIME_PATHS.workspace_name}'
+        raise ValueError('Manage listener profiles by launching Mariana outside a named workspace.')
     registry = ListenerProfiles(RUNTIME_PATHS.profile_root or RUNTIME_PATHS.data)
-    IPrint(registry.command(arguments, RUNTIME_PATHS.profile_id), visible=visible)
+    return registry.command(arguments, RUNTIME_PATHS.profile_id)
+
+
+def profile_command(arguments):
+    IPrint(_profile_result(arguments), visible=visible)
 
 
 def accounts_command(arguments):
@@ -7249,6 +7432,7 @@ def web_session_command(arguments):
                          'In the paired terminal, type web help for browser controls.')
     if not visible or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ValueError('Start web session at a visible, interactive Mariana prompt.')
+    from mariana.command_values import make_value_provider
     from mariana.theme_palette import resolved_theme
     from mariana.terminal_library import library_rows
     from mariana.web_session import serve_session
@@ -7298,6 +7482,7 @@ def web_session_command(arguments):
         return serve_session(
             assets=RUNTIME_PATHS.resource('web', 'player'), catalog=serialize_command_catalog(include_compatibility=True),
             project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control,
+            value_provider=make_value_provider(sys.modules[__name__]),
             palette=lambda: resolved_theme(SETTINGS.get('appearance', {}))['chrome'],
             view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output,
             homepage=lambda share: browser_homepage(HOMEPAGE, share, DISCOVERY),
@@ -7649,6 +7834,19 @@ def media_command(arguments):
         'listen', 'start', 'status', 'stop', 'cancel',
     }:
         return _adhoc_identification_command(arguments[1:])
+    if operation == 'advisory':
+        tail = arguments[1:]
+        if tail and tail[0].casefold() == 'set':
+            if len(tail) < 3:
+                raise ValueError(ADVISORY_USAGE)
+            media, info = _media_info(tail[3:])
+            save_listener_advisory(DATABASE, info.get('library_id') or media.stable_id,
+                                   tail[1].casefold(), tail[2].casefold())
+        else:
+            media, info = _media_info(tail)
+        rows = advisory_rows(DATABASE, media, info)
+        IPrint(tbl(rows, tablefmt='plain'), visible=visible)
+        return dict(rows)
     if operation == 'local-match':
         if len(arguments) != 2 or arguments[1].casefold() != 'current':
             raise ValueError('Usage: media local-match current')
@@ -7674,6 +7872,7 @@ def media_command(arguments):
     media, info = _media_info(target_arguments)
     if operation in {'info', 'probe', 'metadata'}:
         rows = flattened_details(info)
+        rows.extend(advisory_rows(DATABASE, media, info))
         rows.append(('Preferred play region', _region_description(PLAY_REGIONS.get(media))))
         if media.source == MediaSource.LOCAL and Path(media.original_uri).is_file():
             stat = Path(media.original_uri).stat()
@@ -7700,7 +7899,7 @@ def media_command(arguments):
         return identity
     raise ValueError(
         'Usage: media [info|probe|metadata|fingerprint|identify] [current|index|path] [--full] '
-        '| media local-match current'
+        '| media local-match current | media advisory [target]'
     )
 
 
@@ -7939,9 +8138,7 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
         if values[:1] == ['profile']:
             if not FOCUS_MODE.allows_command(['profile', *values[1:]]):
                 raise ValueError('Profile management is restricted in Focus mode')
-            from mariana.listener_profiles import ListenerProfiles
-            listeners = ListenerProfiles(RUNTIME_PATHS.profile_root or RUNTIME_PATHS.data)
-            return {'ok': True, 'message': listeners.command(values[1:], RUNTIME_PATHS.profile_id)}
+            return {'ok': True, 'message': _profile_result(values[1:])}
         try:
             message = '' if values == ['list'] else command(values, DATABASE)
         except (ValueError, OSError) as error:
@@ -9255,7 +9452,7 @@ def _play_navigation_entry(entry):
         if not Path(media.original_uri).is_file():
             raise ValueError(f'{entry.label} is missing or unavailable')
         return play_local_default_player(media.original_uri, _songindex=None, media=media)
-    stopsong()
+    _before_media_selection()
     vas.supervisor.play(media, origin='cli')
     _set_current_media_state(media)
     _show_local_copy_hint(media)
@@ -9399,19 +9596,25 @@ def _navigate_active_queue(command, offset):
     return True
 
 
-def play_local_default_player(songpath, _songindex, is_queue=False, media=None, presentation=None, ephemeral=False):
+def play_local_default_player(songpath, _songindex, is_queue=False, media=None, presentation=None, ephemeral=False,
+                              *, verified_duration=None):
     global isplaying, currentsong, currentsong_length, songindex
     global USER_DATA, current_media_type, SONG_CHANGED
 
+    selected_path = None
+    missing_file = False
     try:
+        selected_path = Path(songpath[0] if isinstance(songpath, list) else songpath)
+        if not selected_path.is_file():
+            missing_file = True
+            raise FileNotFoundError('Selected local media is missing')
         queue_position, queue_item = _queued_local_item(songpath)
         if media is None and queue_item is not None:
             media = queue_item.media
         if not is_queue and queue_position is not None:
             QUEUE.jump(queue_position)
         if media is None:
-            path = songpath[0] if isinstance(songpath, list) else songpath
-            media = MediaRef(MediaSource.LOCAL, str(Path(path).resolve()))
+            media = MediaRef(MediaSource.LOCAL, str(selected_path.resolve()))
         media = _indexed_local_playback_media(media)
         _ensure_media_playable(media)
         vas.set_media(_type='local', localpath=songpath)
@@ -9419,7 +9622,12 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
         vas.current_media = media
         if media is not None:
             VIDEO.expect(media, presentation)
-        vas.media_player(action='play')
+        if verified_duration is None:
+            vas.media_player(action='play')
+        else:
+            # This WAV has already been opened and verified. The supervisor returns after
+            # the decoder buffers and the controller accepts the audio output.
+            vas.supervisor.play(media, probe=False, origin='cli')
         _finish_cli_video_request(media, presentation)
         vas.player.audio_set_volume(int(cached_volume*100))
 
@@ -9451,20 +9659,23 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
         USER_DATA['default_user_data']['stats']['play_count']['local'] += 1
         save_user_data()
 
-        vas.wait_until_playing(max_wait_limit_to_get_song_length)
+        if verified_duration is not None:
+            currentsong_length = verified_duration
+        else:
+            vas.wait_until_playing(max_wait_limit_to_get_song_length)
 
-        # TODO - Save all audio info in `data` dir
-        # save_song_data()
+            # TODO - Save all audio info in `data` dir
+            # save_song_data()
 
-        IPrint(f"{colored.fg('grey_50')}Attempting to calculate audio length{colored.fg('grey_50')}", visible=visible)
-        length_find_start_time = time.time()
-        while True:
-            if vas.player.get_length():
-                currentsong_length = vas.player.get_length()/1000
-                break
-            if time.time() - length_find_start_time >= max_wait_limit_to_get_song_length:
-                currentsong_length = -1
-                break
+            IPrint(f"{colored.fg('grey_50')}Attempting to calculate audio length{colored.fg('grey_50')}", visible=visible)
+            length_find_start_time = time.time()
+            while True:
+                if vas.player.get_length():
+                    currentsong_length = vas.player.get_length()/1000
+                    break
+                if time.time() - length_find_start_time >= max_wait_limit_to_get_song_length:
+                    currentsong_length = -1
+                    break
 
         if currentsong_length == -1:
             SAY(visible=visible,
@@ -9490,11 +9701,16 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
 
     except PlaybackBlockedError:
         raise
-    except Exception:
-        #raise
+    except Exception as error:
+        if verified_duration is not None:
+            raise
+        title = _media_display_label(media, selected_path.stem if selected_path is not None else 'Local media')
+        advice = 'The file is missing or unavailable. Check it and refresh the library.' if missing_file else (
+            'Check the file and audio output, or choose another track.'
+        )
         SAY(visible=visible,
-            display_message=f"Failed to play \"{songpath}\"",
-            log_message=f"Failed to play audio: \"{songpath}\"",
+            display_message=f'Failed to play selected track “{title}”. {advice}',
+            log_message=f'Local playback failed ({type(error).__name__})',
             log_priority=2,)
 
 
@@ -9549,80 +9765,70 @@ def playpausetoggle(
     show_progress=False,
     action_origin='cli',
 ): # Soft pause by default
-    global isplaying, currentsong, cached_volume
+    global isplaying, cached_volume
+
+    snapshot = vas.controller.snapshot()
+    projection = project_playback_status(snapshot)
+    if snapshot.state not in (PlaybackState.PLAYING, PlaybackState.CROSSFADING, PlaybackState.PAUSED):
+        isplaying = False
+        if snapshot.media is None:
+            message = 'Nothing to pause or resume. Select a track first.'
+        elif snapshot.state in (PlaybackState.RESOLVING, PlaybackState.BUFFERING, PlaybackState.SEEKING):
+            message = f'“{projection.title}” is still getting ready. Try again when it is ready.'
+        else:
+            message = f'“{projection.title}” is not playing or paused. Select the track again to play it.'
+        SAY(visible=visible, display_message=message, log_message='Pause/resume unavailable for current state',
+            log_priority=3)
+        return
 
     try:
-        if currentsong:
-            if isplaying:
-                # with concurrent.futures.ProcessPoolExecutor() as executor:
-                if use_multi:
-                    vol_trans_process_spawn()
-                else:
-                    voltransition(initial=cached_volume,
-                                  final=0,
-                                  transition_time=transition_time*(softtoggle),
-                                  disablecaching=True,
-                                  show_progress=show_progress)
-                # executor.submit(voltransition,
-                #                 initial=cached_volume,
-                #                 transition_time=transition_time*(softtoggle),
-                #                 final=0,
-                #                 disablecaching=True)
-
-                vas.media_player(action='pausetoggle', origin=action_origin)
-
-                if visible: print(' '*12, end='\r')
-                IPrint("|| Paused", visible=visible)
-                isplaying = False
-
-            else:
-                vas.media_player(action='pausetoggle', origin=action_origin)
-
-                # with concurrent.futures.ProcessPoolExecutor() as executor:
-                vas.player.audio_set_volume(0)
-
-                if use_multi:
-                    vol_trans_process_spawn()
-                else:
-                    voltransition(initial=0,
-                                  final=cached_volume,
-                                  transition_time=transition_time*(softtoggle),
-                                  disablecaching=True,
-                                  show_progress=show_progress)
-                # executor.submit(voltransition, initial=0, final=cached_volume)
-                if visible: print(' '*12, end='\r')
-                IPrint("|> Resumed", visible=visible)
-                isplaying = True
+        pausing = snapshot.state in (PlaybackState.PLAYING, PlaybackState.CROSSFADING)
+        if not pausing:
+            vas.media_player(action='pausetoggle', origin=action_origin)
+            vas.player.audio_set_volume(0)
+        if use_multi:
+            vol_trans_process_spawn()
         else:
-            isplaying = False
-            SAY(
-                visible=visible,
-                log_priority=3,
-                display_message="Nothing to pause/unpause",
-                log_message="Nothing to pause/unpause",
-            )
-
-    except Exception:
-        # raise
+            voltransition(initial=cached_volume if pausing else 0,
+                          final=0 if pausing else cached_volume,
+                          transition_time=transition_time * softtoggle,
+                          disablecaching=True,
+                          show_progress=show_progress)
+        if pausing:
+            vas.media_player(action='pausetoggle', origin=action_origin)
+        if visible:
+            print(' ' * 12, end='\r')
+        IPrint("|| Paused" if pausing else "|> Resumed", visible=visible)
+        isplaying = not pausing
+    except Exception as error:
         SAY(
             visible=visible,
             log_priority=2,
-            display_message=f"Failed to toggle play/pause for \"{currentsong}\"",
-            log_message=f"Failed to toggle play pause for audio: \"{currentsong}\"",
+            display_message=f'Could not pause or resume “{projection.title}”. Check playback status and try again.',
+            log_message=f'Pause/resume failed ({type(error).__name__})',
         )
+
+
+def _before_media_selection():
+    if not vas.controller.crossfade_seconds:
+        stopsong()
+        return
+    _record_departing_track()
+    RECOMMENDER.retrain_if_due()
+    purge_old_lyrics_if_exist()
+
+
+def _record_departing_track():
+    snapshot = vas.controller.snapshot()
+    if snapshot.media:
+        RECOMMENDER.record_event(snapshot.media, 'played_duration', reward=0,
+                                 context={'position': snapshot.position, 'duration': snapshot.duration})
 
 
 def stopsong():
     global isplaying, currentsong
     try:
-        snapshot = vas.controller.snapshot()
-        if snapshot.media:
-            RECOMMENDER.record_event(
-                snapshot.media,
-                'played_duration',
-                reward=0,
-                context={'position': snapshot.position, 'duration': snapshot.duration},
-            )
+        _record_departing_track()
         vas.media_player(action='stop')
         RECOMMENDER.retrain_if_due()
 
@@ -9937,6 +10143,7 @@ def _sync_legacy_playback_state():
             MediaSource.PODCAST: 1,
             MediaSource.RADIO: 2,
             MediaSource.RECOMMENDATION: 0,
+            MediaSource.CATALOG: 1,
         }.get(media.source)
         songindex = _library_song_index(media.original_uri) if media.source == MediaSource.LOCAL else -1
     isplaying = restored.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
@@ -10146,8 +10353,7 @@ def play_vas_media(media_url, single_video = None, media_name = None,
     if policy_source is not None:
         _ensure_media_playable(media_ref or MediaRef(policy_source, media_url, title=media_name))
 
-    # Stop prev audios b4 loading VAS Media...
-    stopsong()
+    _before_media_selection()
     songindex = -1
 
     # VAS Media Load/Set
@@ -10810,7 +11016,7 @@ def display_and_choose_podbean(latest_podbeans, commandslist, result_count, is_r
     latest_podbeans_table = []
     for pod in latest_podbeans[:result_count]:
         table_items_1 = [text_overflow_prettify(pod[key].strip('.'), length_thresh=60) if pod.get(key) else None for key in ['title', 'caption'] ]
-        table_items_2 = [pod[key] if pod.get(key) else None for key in ['pub_date', 'is_explicit']]
+        table_items_2 = [pod.get('pub_date'), pod.get('is_explicit')]
         table_items = table_items_1+table_items_2
         latest_podbeans_table.append(table_items)
 
@@ -10889,6 +11095,9 @@ def display_and_choose_podbean(latest_podbeans, commandslist, result_count, is_r
 
 def _command_rejection(line, message):
     from mariana.command_assist import command_corrections
+    from mariana.command_diagnostics import record_rejection
+
+    record_rejection()
     choices = command_corrections(line)
     if not choices:
         return message
@@ -10963,10 +11172,10 @@ def process(command):
             '?': help_command,
             'autoplay': autoplay_command,
             'autonext': autoplay_command,
+            'catalog': catalog_command,
             'loop': loop_command,
             'restart': restart_command,
             '..': lambda values: restart_command(values, start_playing=True),
-            'forward': forward_command,
             'discord': discord_command,
             'desktop': desktop_command,
             'theme': theme_command,
@@ -10977,6 +11186,7 @@ def process(command):
             'profile': profile_command,
             'accounts': accounts_command,
             'artist': artist_command,
+            'forward': forward_command,
             'thumb': thumb_command,
             'soundbank': soundbank_command,
             'tone': tone_command,
@@ -10996,6 +11206,7 @@ def process(command):
             'avsync': avsync_command,
             'media': media_command,
             'metadata': lambda values: media_command(['metadata', *values]),
+            'archivebook': archivebook_command,
             'librivox': librivox_command,
             'rename': rename_command,
             'station': station_command,
@@ -11029,9 +11240,13 @@ def process(command):
             try:
                 result = handler(commandslist[1:])
                 return False if handler in (tui_command, web_session_command) and result is False else None
+            except MediaFailure as error:
+                message = display_media_error(str(error))
+                SAY(visible=visible, display_message=message,
+                    log_message=f'{commandslist[0]} command failed: {message}', log_priority=2)
+                return None
             except (
                 AlbumError,
-                MediaFailure,
                 DownloadJobError,
                 LibraryError,
                 PlaybackError,
@@ -11860,12 +12075,22 @@ def process(command):
                 IPrint(f"{rand_song_index+1}: {_sound_files_names_only[rand_song_index]}", visible=visible)
 
         elif commandslist in (['reset'], ['.reset']):
+            snapshot = vas.controller.snapshot()
             try:
                 if not reset_playback(start_playing=commandslist == ['.reset']):
                     raise RuntimeError('No seekable audio is loaded')
-            except Exception:
-                SAY(visible=visible, display_message="Error: Can't reset this audio",
-                    log_message=f'Error in resetting: {currentsong}', log_priority=2)
+            except Exception as error:
+                media = snapshot.media
+                if media is None:
+                    message = 'Nothing to rewind. Select a track first.'
+                else:
+                    title = project_playback_status(snapshot).title
+                    if media.capabilities.live or not media.capabilities.seekable or not media.capabilities.finite:
+                        message = f'“{title}” cannot be rewound because this source does not support seeking.'
+                    else:
+                        message = f'Could not rewind “{title}”. Select the track again or check that the source is available.'
+                SAY(visible=visible, display_message=message,
+                    log_message=f'Playback rewind failed ({type(error).__name__})', log_priority=2)
 
         elif is_search_command(commandslist[0]):
             try:
@@ -12193,6 +12418,15 @@ def process(command):
                     log_priority=2,
                 )
 
+        elif commandslist[0].lower() == 'extractor':
+            try:
+                message = extractor_command(commandslist[1:])
+            except ImportError:
+                message = 'Install yt-dlp in the native Mariana environment to inspect its registered extractors.'
+            except ValueError as error:
+                message = str(error)
+            IPrint(message, visible=visible)
+
         elif commandslist[0].lower() == 'youtube':
             try:
                 if len(commandslist) < 2 or commandslist[1].lower() != 'auth':
@@ -12239,6 +12473,14 @@ def process(command):
                 try:
                     speech_command(['transcribe', *commandslist[2:]])
                 except (ValueError, PlaybackBlockedError) as error:
+                    IPrint(_command_rejection(raw_command, str(error)), visible=visible)
+            elif commandslist[1:2] == ['credits']:
+                from mariana import lyric_credits
+                from mariana.output_targets import OutputTargetError
+                try:
+                    reply = lyric_credits.command(DATABASE, KARAOKE.recording, vas.controller.snapshot(), commandslist[2:])
+                    IPrint(reply, visible=visible)
+                except (OSError, ValueError, OutputTargetError) as error:
                     IPrint(_command_rejection(raw_command, str(error)), visible=visible)
             elif commandslist[1:2] == ['voices']:
                 try:
@@ -12504,7 +12746,9 @@ def process(command):
                     except PlaybackBlockedError as error:
                         SAY(visible=visible, display_message=_command_rejection(raw_command, str(error)), log_message=str(error), log_priority=2)
                     except Exception as error:
-                        stopsong()
+                        if (not vas.controller.crossfade_seconds or vas.controller.snapshot().state
+                                not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING, PlaybackState.PAUSED}):
+                            stopsong()
                         if isinstance(error, MediaFailure) and error.code != FailureCode.DECODE:
                             message = str(error)
                         else:
@@ -12906,6 +13150,7 @@ def run():
     DESKTOP_CONTROL.start_safety_monitor(update_safety)
     DESKTOP_CONTROL.emit('ready', {
         'listener_profile_id': RUNTIME_PATHS.profile_id,
+        'workspace_id': RUNTIME_PATHS.workspace_id,
         'version': __version__,
         'theme': active_theme(SETTINGS.get('appearance', {})),
         'theme_colors': saved_colors(SETTINGS.get('appearance', {}), active_theme(SETTINGS.get('appearance', {}))),

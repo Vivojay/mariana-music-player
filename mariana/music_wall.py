@@ -16,6 +16,7 @@ from mariana.database import MarianaDatabase
 HELP = """wall profile [display name] | wall list [profile-id] | wall feed | wall matches
 wall add track|album "Artist" "Title" | wall listen "Artist" "Track"
 wall review "Artist" "Title" 1-5 "Review" | wall take "Artist" "Your hot take"
+wall article "Artist" "Headline" "Article text"
 wall delete post-id | wall export "new-file.json" | wall import "friend.json"
 wall listen current | wall history | wall stats
 wall profiles | wall follow profile-id | wall unfollow profile-id | wall forget profile-id
@@ -40,11 +41,22 @@ def _id(value):
     return str(uuid.UUID(_text(value, 36)))
 
 
+def _article_body(value):
+    if not isinstance(value, str):
+        raise ValueError("An article needs text")
+    value = value.replace("\r\n", "\n").strip()
+    if not value or len(value) > 4000 or any(
+        char != "\n" and unicodedata.category(char) in {"Cc", "Cf", "Cs"} for char in value
+    ):
+        raise ValueError("Use up to 4,000 plain-text characters in an article.")
+    return value
+
+
 def _post(item):
     if not isinstance(item, dict) or any(key not in item for key in FIELDS):
         raise ValueError("Incomplete wall post")
     kind = item["kind"]
-    if kind not in ("track", "album", "review", "take", "listen"):
+    if kind not in ("track", "album", "review", "take", "listen", "article"):
         raise ValueError("Unknown post type")
     stars = item["stars"]
     valid_scores = range(1, 6) if kind == "review" else (0,)
@@ -53,8 +65,9 @@ def _post(item):
     created = item["created"]
     if type(created) is not int or not 0 <= created <= 253402300799:
         raise ValueError("Invalid post time")
+    body = _article_body(item["body"]) if kind == "article" else _text(item["body"], 600, kind not in ("review", "take"))
     return (_id(item["id"]), kind, _text(item["artist"], 160),
-            _text(item["title"], 240, kind == "take"), _text(item["body"], 600, kind not in ("review", "take")),
+            _text(item["title"], 240, kind == "take"), body,
             stars, created)
 
 
@@ -80,7 +93,8 @@ def _export(db, profile, path):
         name = conn.execute("SELECT name FROM wall_profiles WHERE id=?", (profile,)).fetchone()[0]
         rows = [dict(row) for row in conn.execute(
             f"SELECT {COLUMNS} FROM wall_posts WHERE profile=? ORDER BY created, rowid", (profile,))]
-    payload = json.dumps({"format": "mariana.wall.v1", "id": profile, "name": name, "posts": rows},
+    version = "mariana.wall.v2" if any(post["kind"] == "article" for post in rows) else "mariana.wall.v1"
+    payload = json.dumps({"format": version, "id": profile, "name": name, "posts": rows},
                          ensure_ascii=False, indent=2).encode("utf-8")
     if len(payload) > MAX_BYTES:
         raise ValueError("This wall exceeds the snapshot size limit")
@@ -105,13 +119,15 @@ def _import(db, owner, path):
         obj = json.loads(data)
     except (UnicodeError, RecursionError) as exc:
         raise ValueError("Invalid snapshot encoding or nesting") from exc
-    if not isinstance(obj, dict) or obj.get("format") != "mariana.wall.v1":
+    if not isinstance(obj, dict) or obj.get("format") not in ("mariana.wall.v1", "mariana.wall.v2"):
         raise ValueError("Expected a Mariana wall snapshot")
     profile, name = _id(obj.get("id")), _text(obj.get("name"), 80)
     posts = obj.get("posts")
     if profile == owner or not isinstance(posts, list) or len(posts) > MAX_POSTS:
         raise ValueError("Own profile or invalid snapshot size")
     rows = [_post(p) for p in posts]
+    if obj["format"] == "mariana.wall.v1" and any(row[1] == "article" for row in rows):
+        raise ValueError("Wall articles require snapshot version two")
     if len({r[0] for r in rows}) != len(rows):
         raise ValueError("Duplicate post ID")
     with db.transaction() as conn:
@@ -244,6 +260,8 @@ def wall_command(db: MarianaDatabase, args: list[str], current=None) -> str:
     elif action == "review" and len(values) == 4:
         artist, title, score, body = values
         kind, stars = action, int(score)
+    elif action == "article" and len(values) == 3:
+        kind, (artist, title, body) = action, values
     elif action == "take" and len(values) == 2:
         kind, (artist, body) = action, values
     else:

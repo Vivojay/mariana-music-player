@@ -1,6 +1,16 @@
+FROM node:24-bookworm-slim AS pattern-runtime
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY tools/bundle_strudel_web.mjs tools/
+COPY web/strudel-runtime/ web/strudel-runtime/
+RUN node tools/bundle_strudel_web.mjs
+
 FROM python:3.12-alpine AS build
 WORKDIR /src
 COPY tools/build_web_player.py tools/
+COPY --from=pattern-runtime /src/build/strudel-runtime build/strudel-runtime
+COPY version.json .
 COPY web/player/ web/player/
 COPY mariana/ mariana/
 COPY desktop/culture_sources.json desktop/

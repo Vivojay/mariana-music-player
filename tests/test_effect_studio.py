@@ -93,7 +93,7 @@ class EffectTests(unittest.TestCase):
             source.write_bytes(b"source")
 
             def run(command, **kwargs):
-                self.assertEqual(Path(command[1]), payload / "Test.vst3")
+                self.assertEqual(Path(command[1]), (payload / "Test.vst3").resolve())
                 Path(command[-1]).write_bytes(bytes(100))
                 return SimpleNamespace(returncode=0)
 

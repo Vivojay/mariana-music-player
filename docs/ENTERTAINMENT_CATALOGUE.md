@@ -1,5 +1,7 @@
 # International entertainment catalogue
 
+[Provider inventory](SOURCE_PROVIDER_MATRIX.md) counts feeds, directory integrations and audiobook catalogs separately. [Media advisory commands](../help.md) can inspect explicit-content and NSFW labels beyond this curated shelf.
+
 ## Scope and current baseline
 
 This is an incremental local delivery on `feature/homepage-discovery`, starting

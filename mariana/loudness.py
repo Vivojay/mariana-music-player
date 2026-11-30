@@ -313,6 +313,10 @@ def _parse_rsgain(output, paths):
     return results, album_values
 
 
+class MissingRSGain(LoudnessError):
+    """No executable is available for the requested loudness operation."""
+
+
 class RSGainAnalyzer:
     def __init__(self, executable: str | None = None, *, timeout: float = 3600):
         self.executable = executable
@@ -322,7 +326,7 @@ class RSGainAnalyzer:
         executable = find_tool_executable("rsgain", self.executable)
         if not executable:
             suffix = ".exe" if os.name == "nt" else ""
-            raise LoudnessError(f"rsgain{suffix} was not found; run 'tools setup'")
+            raise MissingRSGain(f"rsgain{suffix} was not found; run 'tools setup'")
         return executable
 
     def verify(self) -> tuple[str, str]:

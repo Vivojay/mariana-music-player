@@ -1,5 +1,7 @@
 # Using Mariana across players
 
+The paired command editor, vendor projection and diagnostic privacy model are documented in [media delivery and pairing](CATALOG_DELIVERY_AND_PAIRING.md). Named hosts can [reopen a saved workspace](NAMED_WORKSPACES.md).
+
 The portable web player runs on its own device. A browser on the computer running Mariana can also use the native player's library, audio output, and command dispatcher. These are separate listening sessions. The native browser workspace shows which player is active.
 
 ## Connect a browser to the native player

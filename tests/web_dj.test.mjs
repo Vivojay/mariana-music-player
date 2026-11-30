@@ -75,6 +75,66 @@ test('scope generation can abandon an analysis after another recording takes its
   assert.equal(peaks,null);
 });
 
+test('regular PCM transients yield source tempo and phase, silence and irregular audio require a manual grid', async () => {
+  const {detectBeatGrid} = globalThis.MarianaDJEngine;
+  const rate = 16000, duration = 15, onset = .193;
+  async function grid(times) {
+    const pcm = new Float32Array(duration * rate);
+    for (const [time, amplitude] of times) {
+      const start = Math.floor(time * rate);
+      for (let j = 0; j < 280 && start+j < pcm.length; j++)
+        pcm[start+j] += amplitude * Math.exp(-j/70) * Math.sin(j*.24);
+    }
+    return detectBeatGrid(await waveformPeaks({length:pcm.length,numberOfChannels:1,sampleRate:rate,getChannelData:() => pcm}));
+  }
+  for (const bpm of [73,120,137.5,174]) {
+    const beats = [];
+    for (let t=onset; t<duration-.02; t+=60/bpm) beats.push([t,.9],[t+30/bpm,.105]);
+    const measured = await grid(beats);
+    assert(measured, 'expected a grid at ' + bpm);
+    assert.ok(Math.abs(measured.bpm-bpm) <= .5, 'measured ' + measured.bpm + ' for ' + bpm);
+    assert.ok(Math.abs(measured.origin-onset) < .018);
+  }
+  assert.equal(await grid([]),null);
+  assert.equal(await grid([[1,1],[2,1]]),null);
+  assert.equal(await grid([.2,.87,1.2,2.43,3.34,3.71,5.23,6.62,7.06,8.35,9.67,11.09,11.81,13.37,14.32].map(t=>[t,1])),null);
+});
+
+test('sync starts or aligns only the target at the reference tempo and phase on the shared clock', async () => {
+  const ctx = context(), mix = new Mixer(ctx), {A,B} = mix.decks;
+  await Promise.all([A.load(file), B.load(file)]);
+  A.setGrid(120,.12); B.setGrid(100,.17); A.setRate(1.05); A.play();
+  B.seek(8); B.cue('set',2); B.setGain(80); mix.crossfade(35);
+  ctx.currentTime = 1.28; const leader = A.source;
+  mix.syncDeck('B');
+  const phase = d => (d.position() - d.grid.origin) * d.grid.bpm / 60;
+  function aligned() {
+    const phaseDifference = phase(A) - phase(B);
+    assert.ok(Math.abs(phaseDifference-Math.round(phaseDifference)) < 1e-9);
+  }
+  assert.equal(B.rate,1.26); assert(B.source); assert.equal(A.source,leader);
+  assert(Math.abs(B.position()-8) <= .3); aligned(); ctx.currentTime = 11.337; aligned();
+  B.seek(3); mix.syncDeck('B'); aligned();
+  assert.equal(B.cues.get(2),8); assert.equal(B.gain,80); assert.equal(mix.balance,35);
+  A.pause(); const snapshot = [B.source,B.rate,B.position()];
+  assert.throws(() => mix.syncDeck('B'),/reference deck/);
+  assert.deepEqual([B.source,B.rate,B.position()],snapshot);
+});
+
+test('sync validates ranges, loops and missing grids before changing the target', async () => {
+  const ctx = context(), mix = new Mixer(ctx), {A,B} = mix.decks;
+  await Promise.all([A.load(file),B.load(file)]);
+  A.setGrid(120); A.play(); assert.throws(() => mix.syncDeck('B'),/both decks/);
+  B.setGrid(120); B.setLoop(5,5.2);
+  assert.throws(() => mix.syncDeck('B'),/whole-beat/);
+  assert.equal(B.rate,1); assert.equal(B.source,null); assert.deepEqual(B.loop,{start:5,end:5.2});
+  B.setLoop(5,6); mix.syncDeck('B'); assert.deepEqual(B.loop,{start:5,end:6});
+  B.pause(); B.setGrid(40,0); A.setGrid(240,0); assert.throws(() => mix.syncDeck('B'),/Matched rate/);
+  assert.equal(B.rate,1); assert.equal(B.source,null); assert.throws(() => B.setGrid(300),/Grid BPM/);
+  assert.throws(() => B.setGrid(90,45),/Beat position/); assert.equal(B.grid.bpm,40);
+  await B.load(file); assert.equal(B.grid,null);
+});
+
 test('stereo meter reads signed peaks independently from a parallel post-mix tap', () => {
   const node = new AudioNode(), splitter = new AudioNode();
   const amplitudes = [-0.5,0];

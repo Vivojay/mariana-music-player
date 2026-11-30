@@ -1,5 +1,7 @@
 # Mariana Music Player
 
+For the artist platform, media forwarding, paired workspaces, DJ, catalog and device milestones, see the [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md).
+
 Mariana is a local-first command-line and Electron terminal media player for
 64-bit Windows, macOS, and Linux. The 0.7 development platform decodes audio
 with FFmpeg into a bounded PCM pipeline,

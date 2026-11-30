@@ -1,11 +1,12 @@
 name: MarianaMobile
 options:
   xcodeVersion: "16.0"
+configFiles:
+  Debug: ../../build/apple-icons/MarianaVersion.xcconfig
+  Release: ../../build/apple-icons/MarianaVersion.xcconfig
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
 targets:
   MarianaPhone:
     scheme: {}
@@ -36,6 +37,8 @@ targets:
     deploymentTarget: "10.0"
     sources:
       - Watch
+      - path: ../../build/web-player/release-info.json
+        buildPhase: resources
       - path: ../../res/karaoke/practice-duet.wav
         buildPhase: resources
       - path: ../../res/karaoke/practice-duet.json

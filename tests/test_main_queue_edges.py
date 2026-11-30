@@ -38,6 +38,7 @@ def test_indexed_local_playback_media_uses_catalog_metadata_and_safe_display_lab
         "state": "available",
         "metadata": {
             "artist": "Artist",
+            "content_advisory": "explicit",
             "duration": 120,
             "chapters": [
                 {"title": "Intro", "start_time": 0, "end_time": 30},
@@ -52,6 +53,7 @@ def test_indexed_local_playback_media_uses_catalog_metadata_and_safe_display_lab
     assert enriched is not None
     assert enriched.stable_id == "library-id"
     assert enriched.artist == "Artist" and enriched.duration == 120
+    assert enriched.resolver_data["embedded_advisories"] == {"content_advisory": "explicit"}
     assert enriched.title is None
     assert enriched.chapters == [MediaChapter("Intro", 0, 30), MediaChapter("Song", 30, 120)]
     assert enriched.resolver_data["library_display_title"] == "maybe you miss me [932698612]"

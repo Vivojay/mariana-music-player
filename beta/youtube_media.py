@@ -372,6 +372,9 @@ def provider_metadata(info: Mapping[str, Any]) -> dict[str, str | int]:
             "reposts": info.get("repost_count"),
             "followers": info.get("channel_follower_count"),
             "concurrent_viewers": info.get("concurrent_view_count"),
+            "content_advisory": info.get("is_explicit"),
+            "nsfw_advisory": info.get("is_nsfw"),
+            "minimum_age": info.get("age_limit"),
         }
     )
 

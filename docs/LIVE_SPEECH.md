@@ -39,7 +39,7 @@ Press **S** in the live view to stop the microphone or **Q** to return to the co
 
 ## Draft a transcript for a recording
 
-Load a local audio or video file, then enter `speech transcribe "My captions.vtt"` inside the CLI, TUI or Electron terminal. `lyrics detect "My captions.json"` uses the same workflow. It extracts the first audio track through FFmpeg and accepts up to 30 minutes of audio. A stopped, paused or playing local file works. Use a new destination filename. JSON retains available per-word timings, language and speaker evidence. WebVTT gives you time-coded captions with speaker labels.
+Load a local audio or video file, then enter `speech transcribe "My captions.vtt"` inside the CLI, TUI or Electron terminal. `lyrics detect "My captions.json"` uses the same workflow. It extracts the first audio track through FFmpeg and accepts up to 30 minutes of audio. A stopped, paused or playing local file works. Use a new destination filename. JSON retains available per-word timings, language and speaker evidence, plus the SHA-256 of the loaded file. Use `lyrics credits import` to review singer assignments for the timed lines. [Singer credits](KARAOKE.md#review-singer-credits-on-a-draft) WebVTT gives you time-coded captions with speaker labels.
 
 The default backend uses **whisper.cpp** locally. Install an upstream release and download a multilingual GGML model separately. A quantized multilingual Tiny model such as `ggml-tiny-q5_1.bin` reduces memory and download size. Use a stronger model when the draft misses words. The `.en` variants only support English. The CLI and model are optional host files. [whisper.cpp releases](https://github.com/ggml-org/whisper.cpp/releases) · [Upstream models](https://huggingface.co/ggerganov/whisper.cpp/tree/main)
 

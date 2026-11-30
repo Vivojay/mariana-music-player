@@ -26,6 +26,7 @@ def test_replaygain_cli_persists_runtime_policy_and_schedules_scans(monkeypatch)
     )
     database = StateDatabase()
     catalog = SimpleNamespace(
+        rsgain=SimpleNamespace(resolve=lambda: 'rsgain'),
         loudness=SimpleNamespace(get=lambda _stable_id: None, delete=lambda _stable_id: True),
         schedule_loudness=lambda mode, *args: 4,
         info=lambda _value: {"library_id": "track", "canonical_path": "C:/track.flac"},

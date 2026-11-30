@@ -888,7 +888,7 @@ def test_replaygain_broadcast_youtube_and_library_command_edges(monkeypatch):
     assert main.youtube_auth_command(["clear"]) is None
     with pytest.raises(ValueError, match="Usage"):
         main.youtube_auth_command(["test"])
-    assert main.youtube_auth_command(["test", "https://youtube.test/watch?v=one"])["title"] == "Resolved"
+    assert main.youtube_auth_command(["test", "https://www.youtube.com/watch?v=abc12345678"])["title"] == "Resolved"
     with pytest.raises(ValueError, match="Usage"):
         main.youtube_auth_command(["invalid"])
 

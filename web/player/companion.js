@@ -98,6 +98,8 @@
   };
   function finish(message) {
     assist.forget();
+    terminalRevision = 0; terminalErrorId = null;
+    showError('', '');
     token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
     flow?.setEnabled(false); home?.hide(); home?.clear(); collections?.clear(); similar?.clear();
     if (pendingControl) pendingControl.reject(Error(message));
@@ -219,6 +221,16 @@
       action.sending = false;
     });
   }
+  const issue = byId('native-command-error');
+  let terminalRevision = 0, terminalErrorId = null;
+  function showError(summary, details) {
+    const disclosure = issue.querySelector('details');
+    disclosure.open = false;
+    disclosure.hidden = !details;
+    issue.querySelector('p').textContent = summary;
+    issue.querySelector('pre').textContent = details || '';
+    issue.hidden = !summary;
+  }
   function draw(result) {
     const state = result.playback || {}, job = result.job;
     shownMedia = state;
@@ -231,15 +243,35 @@
     }
     byId('native-title').textContent = state.title || 'Nothing playing';
     byId('native-artist').textContent = state.artist || '';
-    byId('native-position').textContent = [state.display_state,
+    const playbackError = byId('native-playback-error');
+    if (playbackError.textContent !== (state.safe_error || '')) playbackError.textContent = state.safe_error || '';
+    playbackError.hidden = !state.safe_error;
+    byId('native-position').textContent = [state.display_state,state.source_label,
+      window.MarianaPairedConsole?.advisoryLabel?.(state),
       state.queue_position && 'Queue ' + state.queue_position + ' of ' + state.queue_count].filter(Boolean).join(' · ');
     flow?.update(state);
     consoleView?.setPlayback(state);
+    if (result.terminalRevision > terminalRevision) {
+      if (!result.terminalError) showError('', '');
+      terminalRevision = result.terminalRevision;
+      if (document.body.dataset.mode === 'flow') {
+        if (collectionPanels.has(panel)) void collections?.refresh();
+        if (panel === 'library') void readLibrary(libraryOffset);
+        if (panel === 'similar') similar?.refresh();
+      }
+    }
+    const hostError = result.terminalError;
+    const errorKey = hostError ? String(hostError.id) + ':' + Boolean(hostError.details) : null;
+    if (hostError && terminalErrorId !== errorKey) {
+      terminalErrorId = errorKey;
+      showError(hostError.summary,hostError.details);
+    }
     if (!job || submitting || (expectedId && job.id !== expectedId)) return;
     if (job.state !== 'done') {
-      lock(true); showPending(job.state === 'review' ? 'Review the command in your Mariana terminal.' : 'Running in Mariana…');
+      lock(true); showPending(job.progress || (job.state === 'review' ? 'Review the command in your Mariana terminal.' : 'Running in Mariana…'));
     } else {
       if (lastJob !== job.id) {
+        if (job.ok === false) showError(job.output,job.details);
         if (consoleView) consoleView.appendJob(job);
         else {
           output.textContent = (output.textContent + '\n› ' + job.command + '\n' + job.output).trimStart().slice(-64000);

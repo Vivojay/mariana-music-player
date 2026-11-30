@@ -46,3 +46,13 @@ test('PNG card text and layout retain the selected post, including long unbroken
   assert.equal(labels.map(([l]) => l).filter(l => /^a+$/.test(l)).join(''),long.title);
   assert.equal(labels.map(([l]) => l).filter(l => /^b+$/.test(l)).join(''),long.body);
 });
+
+test('artist articles preserve paragraphs across wall snapshots and reject invalid bodies', () => {
+  const article = {...item,kind:'article',stars:0,body:'New recording\r\nSecond paragraph.'};
+  const issue = {...desktop,format:'mariana.wall.v2',posts:[article]};
+  const result = decode(encode(issue));
+  assert.equal(result.format,'mariana.wall.v2');
+  assert.equal(result.posts[0].body,'New recording\nSecond paragraph.');
+  assert.throws(() => encode({...issue,format:'mariana.wall.v1'}));
+  for (const body of ['', 'x'.repeat(4001),'text\x1b escape']) assert.throws(() => post({...article,body}));
+});

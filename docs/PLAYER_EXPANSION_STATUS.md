@@ -1,5 +1,7 @@
 # Mariana player expansion
 
+The [platform delivery ledger](MEDIA_PLATFORM_PLAN.md) continues this status record with crossfade, Strudel, media forwarding, paired input, advisories, artist publishing and release packaging.
+
 The [studio and surface test guide](STUDIO_SURFACES.md) gives launch commands and tracks the current local-first builds, account boundaries and device acceptance. Studio-level status and outstanding work are documented for [listening rooms](JAM_ROOMS.md), [native DJ](DJ_STUDIO.md), [portable DJ](PORTABLE_DJ.md), [speech and jam recording](LIVE_SPEECH.md), [Strudel](STRUDEL_SURFACES.md) and [podcasts and audiobooks](SPOKEN_SUITES.md).
 
 

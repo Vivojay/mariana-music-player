@@ -1,10 +1,18 @@
 # Mariana on browsers, phones and watches
 
+See [artist, device and release scope](ARTIST_PLATFORM_AND_SOCIAL_INTEGRATIONS.md) for phone stores, Wear OS and watchOS, model-specific watch testing and unsupported proprietary watch platforms.
+
 See [portable downloads, Docker and native builds](PORTABLE_RELEASES.md) for standalone launchers, checksums and release status.
 
 To operate the running native player through a browser on the same computer, see [native session and surface capabilities](SURFACE_PARITY.md).
 
 The browser and phone editions play audio in the device's web engine. The watch editions have native stream players and a [built-in karaoke duet with WAV clipping](WATCH_PRACTICE.md). Mariana's Python decoder, Electron terminal and SQLite database still run on the desktop. Queues and bookmarks in the portable player belong to the browser origin or app installation.
+
+## Preview package verification
+
+Run **Mariana web and mobile preview builds** from GitHub Actions to produce one browser build with the pinned Strudel engine. The Android and iOS phone builds consume that browser artifact. The job inspects the manifest inside each debug APK and release AAB and the Info.plist inside both zipped simulator apps. It checks each phone's bundled web files and each watch's practice media, palette and release information against their build inputs.
+
+Each mobile artifact includes `release-inventory.json` with the full checkout commit, canonical release version, mobile build number, package IDs, output paths, sizes and SHA-256 digests. The Apple archives target simulators. Store signing, publication and physical-device testing require separate evidence. See the [preview workflow](../.github/workflows/mobile-previews.yml).
 
 ## Open the web player on Windows
 
@@ -38,6 +46,10 @@ gradle -p mobile/android :app:bundleRelease :wear:bundleRelease
 ```
 
 This builds unsigned release bundles. Configure a developer-owned signing key and package identifiers for Play distribution. The phone targets API 36 and Wear targets API 35. Check the requirements again when submitting. [Android Gradle Plugin compatibility](https://developer.android.com/build/releases/agp-8-13-0-release-notes) · [Google Play target SDK requirements](https://developer.android.com/google/play/requirements/target-sdk) · [Android app signing](https://developer.android.com/studio/publish/app-signing)
+
+## DJ controls by device
+
+In the portable Android, iPhone or iPad Console, type `dj mixxx` to open Mariana’s two-deck mixer. In Flow, use **Studio → DJ studio → Open mixer**. Apple Watch and Wear OS can play a finished mix from a supported direct HTTPS audio URL entered on the watch. Native deck control and desktop install approval from a watch remain open. [Mixxx installer and desktop handoff](DJ_STUDIO.md#first-use-of-mixxx)
 
 ## iPhone, iPad and Apple Watch
 

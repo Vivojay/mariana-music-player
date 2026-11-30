@@ -119,35 +119,40 @@ class CommandCompleter(Completer):
         return ""
 
 
+def command_key_bindings(completer: CommandCompleter) -> KeyBindings:
+    bindings = KeyBindings()
+
+    if sys.platform == "win32":
+        @bindings.add("backspace")
+        def erase_backwards(event: KeyPressEvent) -> None:
+            command = ("backward-kill-word" if event.data == _windows_word_erase_key(event.app.input)
+                       else "backward-delete-char")
+            get_by_name(command).call(event)
+
+    @bindings.add("tab")
+    def accept_completion(event: KeyPressEvent) -> None:
+        completer.accept(event.current_buffer)
+
+    @bindings.add("s-tab")
+    def previous_completion(event: KeyPressEvent) -> None:
+        completer.previous(event.current_buffer)
+
+    @bindings.add("enter")
+    def submit(event: KeyPressEvent) -> None:
+        if not completer.offer(event.current_buffer):
+            event.current_buffer.validate_and_handle()
+
+    @bindings.add("escape")
+    def dismiss_completion(event: KeyPressEvent) -> None:
+        completer.dismiss(event.current_buffer)
+
+    return bindings
+
+
 class TerminalCommandReader:
     def __init__(self, *, input: Input | None = None, output: Output | None = None, value_provider=None) -> None:
         completer = CommandCompleter(value_provider)
-        bindings = KeyBindings()
-
-        if sys.platform == "win32":
-            @bindings.add("backspace")
-            def erase_backwards(event: KeyPressEvent) -> None:
-                command = ("backward-kill-word" if event.data == _windows_word_erase_key(event.app.input)
-                           else "backward-delete-char")
-                get_by_name(command).call(event)
-
-        @bindings.add("tab")
-        def accept_completion(event: KeyPressEvent) -> None:
-            completer.accept(event.current_buffer)
-
-        @bindings.add("s-tab")
-        def previous_completion(event: KeyPressEvent) -> None:
-            completer.previous(event.current_buffer)
-
-        @bindings.add("enter")
-        def submit(event: KeyPressEvent) -> None:
-            if not completer.offer(event.current_buffer):
-                event.current_buffer.validate_and_handle()
-
-        @bindings.add("escape")
-        def dismiss_completion(event: KeyPressEvent) -> None:
-            completer.dismiss(event.current_buffer)
-
+        bindings = command_key_bindings(completer)
         self.session: PromptSession[str] = PromptSession(
             completer=completer, key_bindings=bindings, history=SessionHistory(),
             complete_while_typing=True, reserve_space_for_menu=4,

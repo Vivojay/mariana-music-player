@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 
 from mariana.database import MarianaDatabase
+from mariana.library import path_key
 from mariana.media_similarity import RATE, find_similar, scan_library
 from mariana.web_session import NativeSession
 from mariana.web_similarity import browser_similarity
@@ -19,13 +20,13 @@ class LocalMediaSimilarityTest(unittest.TestCase):
     def setUp(self):
         workspace = tempfile.TemporaryDirectory()
         self.addCleanup(workspace.cleanup)
-        self.directory = Path(workspace.name)
+        self.directory = Path(workspace.name).resolve()
         self.database = MarianaDatabase(self.directory / "profile.sqlite")
         self.addCleanup(self.database.close)
         with self.database.transaction() as connection:
             connection.execute(
                 "INSERT INTO library_roots(root_id,path,path_key,kind) VALUES('root',?,?,'local')",
-                (str(self.directory), str(self.directory)),
+                (str(self.directory), path_key(self.directory)),
             )
 
     def add(self, key, *, hz=220, pulse=True, artist="", album="", title=None, signature=None, fingerprint=None):
@@ -43,7 +44,7 @@ class LocalMediaSimilarityTest(unittest.TestCase):
                 "INSERT INTO library_files(library_id,root_id,canonical_path,path_key,size,mtime_ns,"
                 "extension,metadata_json,fingerprint,content_signature,updated_at) "
                 "VALUES(?,'root',?,?,?,?,'.wav',?,?,?,0)",
-                (key, str(path), str(path), info.st_size, info.st_mtime_ns,
+                (key, str(path), path_key(path), info.st_size, info.st_mtime_ns,
                  json.dumps({"artist": artist, "album": album, "title": title or key, "duration": 3}),
                  fingerprint, signature),
             )

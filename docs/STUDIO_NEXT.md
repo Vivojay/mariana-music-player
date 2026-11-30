@@ -1,5 +1,7 @@
 # Mariana studio follow-up
 
+Track the current release sequence and open platform work in the [platform delivery ledger](MEDIA_PLATFORM_PLAN.md).
+
 For the latest paired Flow controls, restored Electron Home and terminal-style Console, see [native command coverage](CLI_FLOW_COVERAGE.md).
 
 ## Windows development and the Linux preview
@@ -31,7 +33,7 @@ Workspace rail destinations are **Library**, **Discover**, **Studio**, **Rooms**
 | ReplayGain, karaoke and stems | Same-name rsgain results handled independently while retaining album gain. Duet timing, singer selection, stem alignment, decode, mix and playback gates exercised. [Audio acceptance](AUDIO_ACCEPTANCE.md) | True rsgain on the user's machine, Demucs inference on real tracks, hosted separation and listening tests. |
 | Speech and lyric drafts | Native whisper.cpp and optional Deepgram Nova-3 produce timestamped JSON or VTT. The hosted option supports language and anonymous speaker annotations. FLOW imports drafts and seeks by timestamp. [Speech](LIVE_SPEECH.md) · [Karaoke evidence](KARAOKE.md) | Actual model inference and service credentials. Automatic separation of simultaneous sung voices and performance-grade lyric alignment require independent evaluation. |
 | Pictures | Native and browser video default for supported local files; browser picture controls and real-time effects, optional local YOLO11/12 ONNX boxes in the standalone window. [Video setup and filter modes](VIDEO_PLAYBACK.md) | OS and codec matrix testing, physical picture/audio synchronization, calibrated accessibility trials and real YOLO checkpoints. |
-| DJ | Browser deck workstation with synchronized scales, decoded waveform scopes, overview seeks, mixer meters, library loading, hot cues, loops and master recording. [Browser DJ](PORTABLE_DJ.md) | Four decks, automatic beatgrid sync, advanced controllers and other Mixxx functions. Native `dj mixxx` opens an installed Mixxx. |
+| DJ | Browser decks with decoded waveforms, beat estimates and manual grid correction, shared-clock tempo and phase sync, overview seeks, meters, hot cues, loops and master recording. [Browser DJ](PORTABLE_DJ.md) | Native beat-grid parity, variable-tempo maps, key lock, four decks and advanced controllers. Native `dj mixxx` opens an installed Mixxx. |
 | Strudel | Project commands and expanded offline preview in FLOW and Console. Optional build of the pinned upstream browser engine, isolated in an iframe; explicit online editor also available. [Strudel surfaces](STRUDEL_SURFACES.md) | Upstream engine bundle, actual sample banks and mobile browser runtime acceptance. |
 | Packaging | Standalone portable web build plus a lightweight Electron wrapper that carries browser assets without the frozen native backend. | Installer build and launch on each target, signed releases and physical-device tests. |
 

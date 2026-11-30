@@ -874,9 +874,22 @@ def test_youtube_auth_test_resolves_without_exposing_stream_url(cli, monkeypatch
     )
 
     result = main.youtube_auth_command(["test", "https://youtu.be/abc12345678"])
-    assert result["input"][1] == {"browser_profile": "firefox"}
+    assert result["input"] == ("https://www.youtube.com/watch?v=abc12345678", {"browser_profile": "firefox"})
     assert any("Resolved title" in line for line in cli.printed)
     assert not any("signed.example.test" in line for line in cli.printed)
+
+
+def test_youtube_auth_keeps_the_configured_profile_on_youtube(cli, monkeypatch):
+    monkeypatch.setattr(main, "SETTINGS", {"sources": {"youtube": {"browser profile": "firefox"}}})
+    monkeypatch.setattr(main, "resolve_stream", lambda *args, **kwargs: pytest.fail("Unexpected lookup"))
+
+    with pytest.raises(ValueError, match="YouTube recording URL"):
+        main.youtube_auth_command(["test", "https://vimeo.com/123456"])
+
+
+def test_extractor_help_goes_through_the_native_command_dispatch(cli):
+    main.process("extractor help")
+    assert any("extractor match" in line for line in cli.printed)
 
 
 def test_youtube_auth_save_failure_restores_previous_profile(cli, monkeypatch):

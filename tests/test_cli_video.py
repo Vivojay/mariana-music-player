@@ -78,7 +78,7 @@ with Path(sys.argv[1]).open('a', encoding='utf-8') as out:
         self.assertEqual(len(self.launched), 1)
         frame = self.wait_frame(lambda s: s["state"] == "paused")
         self.assertAlmostEqual(frame["position"], 3.15)
-        self.assertEqual(frame["source"], str(self.cache / (self.handle + ".mp4")))
+        self.assertEqual(frame["source"], str((self.cache / (self.handle + ".mp4")).resolve()))
         self.assertEqual(frame["caption"], "verse")
         self.assertLess(abs(frame["sampled_at"] - time.monotonic()), 2)
         self.status.update(position_seconds=120, playing=True)

@@ -44,6 +44,7 @@ function catalog() {
       parseFromString(text) {
         assert.equal(text, 'fixture feed');
         const rows = Array.from({length:12}, (_, i) => ({
+          children:i < 2 ? [{namespaceURI:'http://www.itunes.com/dtds/podcast-1.0.dtd', localName:'explicit', textContent:i ? 'false' : 'true'}] : [],
           querySelector:() => ({textContent:'Episode ' + (i + 1)}),
           querySelectorAll:() => [{getAttribute:key => ({url:'https://audio.example/' + (i + 1) + '.mp3', type:'audio/mpeg'})[key]}],
         }));
@@ -52,6 +53,7 @@ function catalog() {
       }
     },
   };
+  vm.runInNewContext(readFileSync(new URL('../web/player/feed-advisories.js', import.meta.url), 'utf8'), context);
   vm.runInNewContext(script, context);
   return {run:(...args) => context.window.MarianaPodbean.command(args), context, queue, requests, state};
 }
@@ -113,4 +115,21 @@ test('LibriVox find by author, resolve an explicit ID and play a chapter in the 
   const empty = catalog();
   assert.match(await empty.context.window.MarianaLibrivox.command(['show','id:42']), /English · 01:20:00/);
   assert.match(empty.requests[0], /id=42/);
+});
+
+
+test('publisher advisories survive episode selection and do not guess from missing or unfamiliar metadata', async () => {
+  const {context, run, queue} = catalog();
+  const rows = await run('open','night');
+  assert.match(rows, /1\. Episode 1 · Explicit \(publisher\)/);
+  assert.match(rows, /2\. Episode 2 · Clean \(publisher\)/);
+  await run('queue', '1');
+  assert.equal(queue[0].title, 'Episode 1');
+  assert.equal(queue[0].publisherAdvisory, 'explicit');
+  const {fromEpisode} = context.window.MarianaFeedLabels;
+  const tag = {namespaceURI:'http://www.itunes.com/dtds/podcast-1.0.dtd', localName:'explicit', textContent:'yes'};
+  const parentElement = {children:[tag]};
+  assert.equal(fromEpisode({children:[], parentElement}), 'explicit');
+  assert.equal(fromEpisode({children:[{...tag, textContent:'unrated'}], parentElement}), null);
+  assert.equal(fromEpisode({children:[{...tag, namespaceURI:'https://other.example'}]}), null);
 });

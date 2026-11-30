@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#11141b"><meta name="color-scheme" content="dark light">
 <title>Mariana — player</title>
+<script defer src="recording-canvas.js"></script>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="player.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="accounts.css"><link rel="stylesheet" href="karaoke.css">
 <link rel="stylesheet" href="tone-keys.css"><link rel="stylesheet" href="command-input.css">
@@ -16,6 +17,9 @@
 
 <script defer src="strudel-pattern.js"></script><script defer src="strudel.js"></script>
 <script defer src="meeting-config.js"></script><script defer src="voice.js"></script>
+<script defer src="forward-graph.js"></script>
+<script defer src="forwarding.js"></script>
+<script defer src="feed-advisories.js"></script>
 <script defer src="companion.js"></script><script defer src="themes.js"></script><script defer src="soundbank-data.js"></script><script defer src="soundbank.js"></script><script defer src="tone-bank.js"></script><script defer src="tone-procedures.js"></script><script defer src="tone.js"></script><script defer src="speech-dsp.js"></script><script defer src="effect-studio.js"></script><script defer src="speech-capture.js"></script><script defer src="karaoke-invite.js"></script><script defer src="karaoke-mix.js"></script><script defer src="karaoke-ttml.js"></script><script defer src="karaoke.js"></script><script defer src="transcripts.js"></script><script defer src="workspace.js"></script><script defer src="player.js"></script><script defer src="directory-data.js"></script><script defer src="account-config.js"></script><script defer src="jams.js"></script><script defer src="accounts.js"></script><script defer src="directory.js"></script><script defer src="catalog.js"></script><script defer src="wall.js"></script>
 </head>
 <body data-mode="console">
@@ -38,7 +42,12 @@
 <ul id="cmd-suggestions" aria-label="Command suggestions" hidden></ul><p id="cmd-announcement" class="sr" role="status"></p>
 <p id="cmd-keys">Tab completes · ↑ ↓ selects · Esc dismisses</p></section>
 <section class="player player-feature" aria-label="Player">
-<div class="stage"><div class="disc" aria-hidden="true"><i></i></div><div><p class="eyebrow">Now playing</p><h1 id="title">Choose something to play</h1><p id="kind">Music, podcasts &amp; audiobooks</p></div></div>
+<div class="stage"><video id="recording-canvas" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" hidden></video><div id="fallback-cover" class="disc" aria-hidden="true"><i></i></div><div><p class="eyebrow">Now playing</p><h1 id="title">Choose something to play</h1><p id="kind">Music, podcasts &amp; audiobooks</p></div></div>
+<details class="canvas-control"><summary>Recording canvas</summary>
+<label>Local video <input id="canvas-file" type="file" accept="video/mp4,video/webm" disabled></label>
+<button id="canvas-clear" type="button" disabled>Clear canvas</button>
+<p>MP4 or WebM · Up to 12 seconds, 8 MiB and 1080p</p>
+<p id="canvas-status" role="status"></p></details>
 <audio id="audio" preload="metadata"></audio>
 <svg class="picture-filters-svg" width="0" height="0" aria-hidden="true"><defs><filter id="mariana-portable-video-filter"></filter></defs></svg>
 <div class="local-picture-panel" id="local-picture-panel" hidden>
@@ -71,6 +80,7 @@
 <section data-flow-area="studio" id="dj" tabindex="-1" aria-labelledby="dj-title">
 <div class="section-head"><h2 id="dj-title" tabindex="-1">DJ studio</h2><button type="button" id="dj-open" aria-expanded="false" aria-controls="dj-studio">Open mixer</button></div>
 <div id="dj-studio" hidden>
+<p id="dj-status" role="status"></p>
 <div class="dj-wave-bank">
 <div class="dj-heading"><h3>Waveforms</h3><label for="dj-span">Window <select id="dj-span"><option value="4">4 seconds</option><option value="8">8 seconds</option><option value="16" selected>16 seconds</option><option value="32">32 seconds</option></select></label></div>
 <div id="dj-waveforms"></div>
@@ -102,6 +112,14 @@
 </div>
 <div class="dj-actions dj-transport"><button type="button" class="primary" data-ui="play" disabled>Play</button><button type="button" data-ui="stop" disabled>Stop</button><button type="button" data-ui="pfl" aria-pressed="false" disabled>Headphone cue</button></div>
 <label class="dj-rate">Rate <output data-ui="rate-value">1.00×</output><input data-ui="rate" type="range" min=".25" max="4" step=".01" value="1"></label>
+<div class="dj-beat-grid">
+<div class="dj-heading"><h4>Beat grid</h4><output data-ui="tempo">—</output></div>
+<button type="button" data-ui="sync" disabled>Start in sync</button>
+<details><summary>Adjust beat grid</summary>
+<p>Seek to a beat, enter the track’s original tempo, then mark the beat.</p>
+<div class="dj-grid-edit"><label>Track BPM<input data-ui="bpm" type="number" min="40" max="240" step="any" inputmode="decimal" placeholder="120"></label><button type="button" data-ui="mark" disabled>Mark beat here</button></div>
+</details>
+</div>
 <div class="dj-heading"><h4>Hot cues</h4><button type="button" data-ui="clear" disabled>Clear selected</button></div>
 <div class="dj-cues" data-ui="pads" role="group" aria-label="Hot cue pads"></div>
 <div class="dj-heading dj-loop-heading"><h4>Loop</h4><output data-ui="loop-info">Off</output></div>
@@ -117,7 +135,6 @@
 <div class="dj-heading"><h3 id="dj-record-title">Master recording</h3><output id="dj-record-time"></output></div>
 <div class="dj-actions"><button type="button" id="dj-record">Record master</button><button type="button" id="dj-record-disk" hidden>Record to disk…</button><a id="dj-save" class="button" hidden download>Download WAV</a><button id="dj-share" type="button" hidden>Share WAV…</button></div>
 </div>
-<p id="dj-status" role="status"></p>
 </div></section>
 <section class="local-library" id="workspace-library" tabindex="-1" data-flow-area="library" aria-labelledby="local-library-title">
 <div class="section-head library-heading">
@@ -132,6 +149,10 @@
 <button type="button" id="library-earlier">Previous page</button><span id="library-page"></span><button type="button" id="library-later">Next page</button></div>
 </section>
 <section class="library playback-queue" data-flow-area="library" aria-labelledby="queue-heading"><div class="section-head"><h2 id="queue-heading">Play queue</h2></div>
+<details id="forward-panel"><summary>Media forwarding rules</summary>
+<form id="forward-view"><label>Starting name <input id="forward-start" placeholder="All rules" maxlength="49"></label><button>Show graph</button></form>
+<div id="forward-diagram" tabindex="0" aria-label="Scrollable forwarding graph" style="overflow:auto;max-width:100%;max-height:65vh"></div>
+<pre id="forward-graph" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 <ol id="queue"></ol><p id="empty">Your queue is empty.</p>
 <details><summary>Add a stream or feed</summary>
 <form id="add-url"><label class="sr" for="url">Audio or podcast RSS URL</label><input type="url" id="url" required placeholder="Audio or podcast RSS URL"><select id="source-kind" aria-label="Link type"><option value="audio">Audio</option><option value="feed">RSS feed</option></select><button>Add</button></form></details>
@@ -202,7 +223,7 @@
 <div class="section-head"><h2 id="wall-title" tabindex="-1">Music wall</h2><label class="wall-view">View wall <select id="wall-view"></select></label></div>
 <form id="wall-profile"><label>Profile name <input name="name" maxlength="80" required></label><button>Save name</button></form>
 <details id="wall-compose"><summary>Add a post</summary>
-<form id="wall-post"><label>Post type <select name="kind"><option value="track">Track</option><option value="album">Album</option><option value="review">Review</option><option value="take">Hot take</option></select></label>
+<form id="wall-post"><label>Post type <select name="kind"><option value="track">Track</option><option value="album">Album</option><option value="review">Review</option><option value="take">Hot take</option><option value="article">Artist article</option></select></label>
 <label>Artist <input name="artist" maxlength="160" required></label><label>Title <input name="title" maxlength="240" required></label>
 <label hidden>Stars <select name="stars"><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></label>
 <label hidden>Comment <textarea name="body" maxlength="600" rows="2"></textarea></label><button class="primary">Add to wall</button></form></details>

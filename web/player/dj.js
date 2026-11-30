@@ -1,10 +1,12 @@
 (() => {
   'use strict';
-  const {Mixer, DiskCapture, clock, SHARE_LIMIT, MAX_BYTES, waveformPeaks, sampleWaveform, stereoMeter} = globalThis.MarianaDJEngine;
+  const {Mixer, DiskCapture, clock, SHARE_LIMIT, MAX_BYTES, waveformPeaks, detectBeatGrid, sampleWaveform, stereoMeter} = globalThis.MarianaDJEngine;
   const help = [
+    'dj mixxx · Open Mariana’s mixer here. For the Mixxx application, use dj mixxx in desktop Mariana.',
     'dj · dj status · dj load A|B [current] · dj play|pause|stop A|B · dj stop all',
     'dj seek A|B SECONDS · dj cue A|B set|go|clear 1–8 · dj loop A|B START END|off',
     'dj gain A|B 0–200 · dj rate A|B 0.25–4 · dj eq A|B low|mid|high −24..12',
+    'dj grid A|B BPM [BEAT_SECONDS] · dj sync A|B (start or align this deck to the playing deck)',
     'dj crossfade 0–100 · dj headphones choose|off · dj pfl A|B on|off · dj record start|disk|stop · dj export · dj share'
   ].join('\n');
   const deckColors = {A:'#a9a5ff',B:'#efa678'};
@@ -19,7 +21,7 @@
     if (!width || !height || end <= start) return;
     const stamp = [
       width,height,position,start,end,Boolean(deck?.buffer),deck?.loop?.start,deck?.loop?.end,
-      row.loopIn,...Array.from(deck?.cues || []).flat()
+      row.loopIn,deck?.grid?.bpm,deck?.grid?.origin,...Array.from(deck?.cues || []).flat()
     ].join('/');
     if (drawing.stamp === stamp && drawing.peaks === row.peaks) return;
     const context = canvas.getContext('2d');
@@ -44,7 +46,15 @@
     }
     context.fillStyle = '#494a59';
     context.fillRect(0,mid,width,1);
-    if (!overview) {
+    if (!overview && deck?.grid) {
+      const beat = 60 / deck.grid.bpm, origin = deck.grid.origin;
+      const first = Math.ceil((Math.max(start,0) - origin) / beat);
+      const last = Math.floor((Math.min(end,deck.duration) - origin) / beat);
+      context.fillStyle = deckColors[deck.name];
+      context.globalAlpha = .38;
+      for (let i = first; i <= last; i++) context.fillRect(Math.round(x(origin+i*beat)),0,ratio,height);
+      context.globalAlpha = 1;
+    } else if (!overview) {
       for (const fraction of [.125,.25,.375,.625,.75,.875])
         context.fillRect(Math.round(width*fraction),0,1,height);
     }
@@ -99,6 +109,13 @@
         const pos = deck?.position() || 0, duration = deck?.duration || 0;
         u.title.textContent = deck?.title || 'No track loaded';
         u.play.textContent = deck?.source ? 'Pause' : 'Play';
+        const reference = mixer?.decks[name === 'A' ? 'B' : 'A'];
+        u.tempo.textContent = deck?.grid ? (deck.grid.bpm * deck.rate).toFixed(1) + ' BPM · ' + deck.grid.source :
+          loaded ? (row.measuring ? 'Measuring…' : 'Set BPM') : '—';
+        u.mark.disabled = !loaded;
+        u.sync.disabled = !deck?.grid || !reference?.grid || !reference.source;
+        u.sync.textContent = (deck?.source ? 'Sync to deck ' : 'Start in sync with ') + (name === 'A' ? 'B' : 'A');
+        u.sync.title = 'Play the reference deck and set or measure both beat grids first.';
         for (const key of ['play','stop','seek','in']) u[key].disabled = !loaded;
         u.pfl.disabled = !loaded || !headphones;
         u.pfl.setAttribute('aria-pressed', String(!!deck?.monitorBus));
@@ -226,13 +243,16 @@
       message('Loading deck ' + name + '…');
       if (!await deck.load(file)) return '';
       const row = rows[name];
-      row.loopIn = null; row.selectedCue = null; row.peaks = null;
+      row.loopIn = null; row.selectedCue = null; row.peaks = null; row.measuring = true; row.ui.bpm.value = '';
       const activeBuffer = deck.buffer;
       void waveformPeaks(activeBuffer, () => deck.buffer === activeBuffer).then(peaks => {
-        if (deck.buffer === activeBuffer) row.peaks = peaks;
+        if (deck.buffer !== activeBuffer) return;
+        row.peaks = peaks;
+        if (!deck.grid) deck.grid = detectBeatGrid(peaks);
+        if (deck.grid && !row.ui.bpm.value) row.ui.bpm.value = String(deck.grid.bpm);
       }).catch(() => {
         if (deck.buffer === activeBuffer) message('Deck ' + name + ' loaded. The waveform could not be displayed.');
-      });
+      }).finally(() => { if (deck.buffer === activeBuffer) { row.measuring = false; refresh(); } });
       return 'Deck ' + name + ' loaded ' + deck.title + '.';
     }
     async function transport(name, action) {
@@ -240,6 +260,12 @@
       if (action === 'play') { deck.requireFile(); await ready(); takeTransport(); deck.play(); }
       else { deck.pause(); if (action === 'stop') { deck.offset = 0; deck.loop = null; rows[name].loopIn = null; } }
       return 'Deck ' + name + (action === 'play' ? ' playing.' : action === 'pause' ? ' paused.' : ' stopped.');
+    }
+    async function sync(name) {
+      const mix = await ready();
+      mix.syncDeck(name);
+      takeTransport();
+      return 'Deck ' + name + ' aligned at ' + (mix.decks[name].grid.bpm * mix.decks[name].rate).toFixed(1) + ' BPM.';
     }
     function disconnectHeadphones() {
       if (!headphones) return;
@@ -358,6 +384,11 @@
       ui.queue.onclick = safe(() => load(name,getCurrent));
       ui.play.onclick = safe(() => transport(name,deck().source ? 'pause' : 'play'));
       ui.stop.onclick = safe(() => transport(name,'stop'));
+      ui.sync.onclick = safe(() => sync(name));
+      ui.mark.onclick = safe(() => {
+        deck().setGrid(ui.bpm.value);
+        return 'Beat marked on deck ' + name + ' at ' + deck().grid.origin.toFixed(2) + ' s.';
+      });
       ui.pfl.onclick = safe(() => pfl(name,!deck().monitorBus));
       ui.seek.onpointerdown = () => { row.scrubbing = true; };
       ui.seek.onpointerup = ui.seek.onpointercancel = ui.seek.onblur = () => { row.scrubbing = false; };
@@ -407,12 +438,24 @@
       const [action, rawDeck, option, value] = args;
       const name = rawDeck?.toUpperCase();
       if (action === 'help') return help;
+      if (action === 'mixxx' && args.length !== 1) throw Error('Use dj mixxx without arguments.');
       show();
-      if (!action) { el('dj-title').focus(); el('dj-title').scrollIntoView({block:'start'}); return 'DJ studio opened.'; }
+      if (!action || action === 'mixxx') {
+        source.focusStudio?.();
+        el('dj-title').focus();
+        el('dj-title').scrollIntoView({block:'start'});
+        if (action === 'mixxx') {
+          const notice = 'Mariana’s two-deck mixer is open here. To launch Mixxx, enter dj mixxx in desktop Mariana on Windows, macOS, or Linux.';
+          message(notice);
+          return notice;
+        }
+        return 'DJ studio opened.';
+      }
       try {
         if (action === 'status') return ['A','B'].map(id => {
           const deck = mixer?.decks[id];
-          return id + ' · ' + (deck?.title || 'empty') + (deck?.buffer ? ' · ' + (deck.source ? 'playing ' : 'paused ') + clock(deck.position()) : '');
+          return id + ' · ' + (deck?.title || 'empty') + (deck?.buffer ? ' · ' + (deck.source ? 'playing ' : 'paused ') + clock(deck.position()) : '') +
+            (deck?.grid ? ' · ' + (deck.grid.bpm * deck.rate).toFixed(1) + ' BPM (' + deck.grid.source + ')' : '');
         }).concat('Crossfader ' + (mixer?.balance ?? 0) + '% · ' + (mixer?.recording ? 'recording' : 'recorder idle')).join('\n');
         if (action === 'record') return await record(rawDeck);
         if (action === 'share') return await share();
@@ -442,7 +485,16 @@
         }
         if (['play','pause','stop'].includes(action)) return await transport(name,action);
         const deck = engine().decks[name];
-        if (action === 'seek') deck.seek(option);
+        if (action === 'sync') {
+          if (args.length !== 2) throw Error('Use dj sync A or dj sync B.');
+          return await sync(name);
+        }
+        if (action === 'grid') {
+          if (args.length < 3 || args.length > 4) throw Error('Use dj grid A|B BPM [BEAT_SECONDS].');
+          deck.setGrid(option,value);
+          rows[name].ui.bpm.value = String(deck.grid.bpm);
+        }
+        else if (action === 'seek') deck.seek(option);
         else if (action === 'gain') deck.setGain(option);
         else if (action === 'rate') deck.setRate(option);
         else if (action === 'cue') {

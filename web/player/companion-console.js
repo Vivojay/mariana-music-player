@@ -68,6 +68,14 @@
     return chunks;
   }
 
+  function advisoryLabel(state) {
+    const value = state?.advisories;
+    if (!value) return '';
+    return [value.explicit === 'explicit' && 'Explicit', value.nsfw === 'flagged' && 'NSFW',
+      Number.isInteger(value.minimum_age) && value.minimum_age > 0 && ('Ages ' + value.minimum_age + '+')]
+      .filter(Boolean).join(' · ');
+  }
+
   function mount(panel) {
     if (!panel) return null;
     const doc = panel.ownerDocument, byId = id => doc.getElementById(id);
@@ -75,7 +83,8 @@
     const pending = byId('native-pending'), actions = byId('disconnect').parentElement;
     const notice = byId('native-browser-notice');
     const viewportElements = [output,pending,form,byId('native-suggestions'),byId('native-assist-status')];
-    const elements = [...viewportElements,notice,actions];
+    const issue = byId('native-command-error'), playbackError = byId('native-playback-error');
+    const elements = [...viewportElements,notice,issue,playbackError,actions];
     const origins = elements.map(node => {
       const marker = doc.createComment('paired terminal origin');
       node.parentNode.insertBefore(marker,node);
@@ -104,7 +113,7 @@
       mode = next;
       panel.hidden = next !== 'console';
       if (next === 'console') {
-        viewport.append(output,pending,notice,context,form,...viewportElements.slice(3));
+        viewport.append(output,pending,notice,issue,playbackError,context,form,...viewportElements.slice(3));
         guide.append(actions);
         bottom();
         focus();
@@ -119,7 +128,7 @@
       const title = typeof state?.title === 'string' ? state.title.replace(/[\r\n]/g, ' ').slice(0,240) : '';
       const playback = typeof state?.display_state === 'string' ? state.display_state : '';
       const description = title ? (playback ? '('+playback+') ' : '') + title : '(Not Playing)';
-      context.textContent = '┏━ ' + description;
+      context.textContent = '┏━ ' + [description,state?.source_label,advisoryLabel(state)].filter(Boolean).join(' · ');
     }
     setPlayback(null);
 
@@ -176,5 +185,5 @@
     return {setMode,setPlayback,appendJob,clear,focus};
   }
 
-  globalThis.MarianaPairedConsole = {mount,styledOutput};
+  globalThis.MarianaPairedConsole = {mount,styledOutput,advisoryLabel};
 })();

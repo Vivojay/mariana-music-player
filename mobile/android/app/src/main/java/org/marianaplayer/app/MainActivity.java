@@ -45,6 +45,10 @@ public final class MainActivity extends Activity {
         ASSETS.put("dj-engine.js","application/javascript");
         ASSETS.put("dj-recorder.js","application/javascript");
         ASSETS.put("clip.css","text/css");
+        ASSETS.put("recording-canvas.js","application/javascript");
+        ASSETS.put("feed-advisories.js","application/javascript");
+        ASSETS.put("forwarding.js","application/javascript");
+        ASSETS.put("release-info.json","application/json");
         ASSETS.put("wall.js","application/javascript");
         ASSETS.put("catalog.js","application/javascript");
         ASSETS.put("player.js","application/javascript");

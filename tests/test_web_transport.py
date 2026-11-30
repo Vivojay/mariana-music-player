@@ -80,3 +80,51 @@ def test_collection_commands_check_the_binding_again_before_dispatch():
     assert session.request("command", token, {"command":"queue remove 2","collectionAction":binding}, [])[0] == 400
     assert session.request("command", token, {"command":"queue jump 2","collectionAction":binding}, [])[0] == 202
     assert session.collection_request == binding
+
+
+def test_paired_source_and_advisory_projection_never_shares_private_provider_values():
+    from mariana.models import MediaRef, MediaSource
+    from mariana.web_transport import playback_fields
+
+    snapshot = SimpleNamespace(session_id="one", playback_rate=1, volume=.5, muted=False)
+    for source, uri, hints, label in [
+        (MediaSource.LOCAL, "private.mp3", {}, "Local file"),
+        (MediaSource.YOUTUBE, "https://youtu.be/recording", {}, "YouTube"),
+        (MediaSource.PODCAST, "https://media.example/file", {"provider_metadata":{"provider":"LibriVox"}},
+         "Audiobook · LibriVox"),
+        (MediaSource.PODCAST, "https://feed.podbean.com/recording?token=private", {"explicit":True},
+         "Podcast · Podbean"),
+        (MediaSource.URL, "https://private.example/secret", {"provider_metadata":{"provider":"/private/secret"}},
+         "Online media"),
+    ]:
+        snapshot.media = MediaRef(source, uri, resolver_data=hints)
+        output = playback_fields(SimpleNamespace(to_dict=dict), snapshot, {})
+        assert output["source_label"] == label and "private" not in str(output)
+        assert output["advisories"]["explicit"] == ("explicit" if "explicit" in hints else "unknown")
+
+
+
+def test_paired_provider_uses_installed_extractor_spelling(monkeypatch):
+    from mariana import web_transport
+    from mariana.models import MediaRef, MediaSource
+
+    monkeypatch.setattr(web_transport, "_dedicated_extractors",
+                        lambda: (SimpleNamespace(ie_key=lambda: "ExampleStream"),))
+    web_transport._installed_provider_names.cache_clear()
+    try:
+        media = MediaRef(MediaSource.URL, "https://example.org/media",
+                         resolver_data={"provider_metadata":{"provider":"examplestream"}})
+        assert web_transport.source_label(media) == "Online media · ExampleStream"
+        media.resolver_data["provider_metadata"]["provider"] = "privateAccount"
+        assert web_transport.source_label(media) == "Online media"
+    finally:
+        web_transport._installed_provider_names.cache_clear()
+
+
+
+def test_paired_playback_error_does_not_export_vendor_diagnostic_text():
+    from mariana.web_transport import playback_fields
+
+    snapshot = SimpleNamespace(media=None, session_id="one", playback_rate=1, volume=.5, muted=False)
+    projection = SimpleNamespace(to_dict=lambda: {"safe_error": "request failed for private-account-123"})
+    assert playback_fields(projection, snapshot, {})["safe_error"] == "Playback failed. See the Mariana terminal for details."

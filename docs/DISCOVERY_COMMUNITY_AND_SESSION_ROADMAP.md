@@ -1,5 +1,7 @@
 # Discovery, community, and session recipe roadmap
 
+[Artist publishing and external services](ARTIST_PLATFORM_AND_SOCIAL_INTEGRATIONS.md) specifies the creator and entitlement roadmap. [Named workspaces](NAMED_WORKSPACES.md) describes durable isolated listening sessions and fresh pairing grants.
+
 This document records the implemented local-first discovery boundary, its first
 visual content expansion, and researched options for later discovery and
 community work. Future sections remain design proposals, not implemented-feature
@@ -36,7 +38,7 @@ cached, and independent from homepage visibility and playback.
 | Homepage images | Validated Bandcamp and release images; each ready image is projected without waiting for slower covers. | Permission for additional imagery. Directory cards use placeholders, not scraped logos or invented event art. |
 | Artist listings, ingest, relay, chat | Design only; no publishing or relay controls are shown. | Paired-device trust, creator permissions, supported protocols, moderation and retention. |
 | Private sharing | Existing portable exports are not recipient-restricted shares. | Pairing and per-recipient permission enforcement. |
-| Session recipes | Versioned bounded recording, validation, inspection, and verified local/public-YouTube flat/nested-queue replay through the existing player. | Other provider adapters, atomic two-source overlap restoration, and native acceptance; see [implemented limits](SESSION_RECIPES.md). |
+| Session recipes | Versioned bounded recording, validation, inspection, and verified local/public-YouTube flat/nested-queue replay through the existing player. | Other provider adapters and packaged/native acceptance. Version-three recipes already support atomic restoration of complete two-source overlap checkpoints; see [implemented limits](SESSION_RECIPES.md). |
 
 The earlier bounded delivery deliberately implemented the homepage/artwork
 foundation while researching providers and designing community/session work.

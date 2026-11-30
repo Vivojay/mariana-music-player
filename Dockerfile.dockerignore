@@ -1,9 +1,15 @@
 **
 !Dockerfile
 !LICENSE
+!version.json
+!package.json
+!package-lock.json
 !tools/
 !tools/build_web_player.py
+!tools/bundle_strudel_web.mjs
 !web/
+!web/strudel-runtime/
+!web/strudel-runtime/**
 !web/player/
 !web/player/**
 !mariana/

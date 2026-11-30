@@ -12,13 +12,15 @@ import threading
 import time
 import unicodedata
 from collections.abc import Callable, Iterable
-from contextlib import redirect_stdout, suppress
+from contextlib import nullcontext, redirect_stdout, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .command_diagnostics import capture_command_failure
 from .command_parser import split_command
+from .install_prompt_context import InstallPrompt, bind_install_prompt
 from .terminal_player import _TERMINAL_CODES, _OutputTail
 from .web_console_style import styled_console_output
 from .web_transport import prepare as prepare_control
@@ -32,7 +34,7 @@ BROWSER_FOCUS = frozenset(("command", "search", "library", "now"))
 PUBLIC_STATE = ("title", "artist", "display_state", "position_seconds", "duration_seconds",
                 "queue_position", "queue_count")
 PLAYBACK_CONTROLS = ("occurrence", "playback_rate", "state", "media_id", "seekable", "live",
-                     "source", "library_index", "favorite", "queue_order", "queue_repeat",
+                     "source", "source_label", "advisories", "safe_error", "library_index", "favorite", "queue_order", "queue_repeat",
                      "buffered_seconds", "region", "volume", "muted")
 FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
          "/command-input.js": ("command-input.js", "text/javascript"),
@@ -130,6 +132,8 @@ class NativeSession:
         self.closed = False
         self.playback = {}
         self.job: dict[str, Any] | None = None
+        self.terminal_revision = 0
+        self.terminal_error = None
         self.wake = threading.Event()
         self.share_library = False
         self.library: Callable[[], Iterable[tuple[str, str, object, object]]] | None = None
@@ -144,6 +148,7 @@ class NativeSession:
         self.controls = False
         self.control_request = None
         self.trusted = trusted
+        self.install_revocations = 0
         self.share_output = trusted and share_output
         self.browser_action = None
         self.browser_result = ""
@@ -160,8 +165,12 @@ class NativeSession:
                 "expirySeconds": max(0, math.ceil(SESSION_LIMIT - (self.clock() - self.started)))}
 
     def _change_policy(self, trusted, share_output=False):
+        if not trusted:
+            self.install_revocations += 1
         self.trusted = trusted
         self.share_output = trusted and share_output
+        if self.terminal_error and not self.share_output:
+            self.terminal_error = {**self.terminal_error, "details": ""}
         return self._policy()
 
     def approve(self, share_output=False):
@@ -305,7 +314,8 @@ class NativeSession:
             if route == "state":
                 self._expire_action()
                 return 200, {"playback": self.playback, "job": self.job, "session": self._policy(),
-                             "browserAction": self.browser_action}
+                             "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
+                             "terminalError": self.terminal_error}
             if route == "revoke":
                 return 200, {"session": self._change_policy(False)}
             if route == "browser-ack":
@@ -397,6 +407,11 @@ class NativeSession:
         content, mime = thumbnail
         return 200, content, mime
 
+    def job_progress(self, message):
+        with self.lock:
+            if self.job is not None and self.job["state"] != "done":
+                self.job = dict(self.job, state="running", progress=message)
+
     def take(self):
         with self.lock:
             if self.expired() or not self.job or self.job["state"] != "queued":
@@ -406,7 +421,15 @@ class NativeSession:
             self.job = dict(self.job, state="running" if auto else "review")
             return self.job["command"]
 
-    def finish(self, text, *, ok=None, styled=""):
+    def terminal_result(self, failure):
+        with self.lock:
+            self.terminal_revision += 1
+            self.terminal_error = None
+            if self.token and failure:
+                self.terminal_error = {"id": self.terminal_revision, "summary": failure.summary,
+                                       "details": failure.details if self.share_output else ""}
+
+    def finish(self, text, *, ok=None, styled="", details=""):
         with self.lock:
             if self.job is None:
                 return
@@ -415,6 +438,8 @@ class NativeSession:
                 self.job["ok"] = ok
             if styled:
                 self.job["ansiOutput"] = styled
+            if details:
+                self.job["details"] = details
 
 
 def make_server(session, assets: Path, catalog, available=lambda: True):
@@ -500,16 +525,19 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
     return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
 
-def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=False, details=None):
+def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=False, details=None, command_editor=None):
     """Read on the owning terminal and return its draft if the prompt yields."""
     from .terminal_io import current_session
 
     host = current_session()
     if host is not None:
-        from prompt_toolkit.key_binding import KeyBindings
-        from prompt_toolkit.layout.containers import HSplit, Window
+        from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
+        from prompt_toolkit.layout.containers import Float, FloatContainer, HSplit, Window
         from prompt_toolkit.layout.controls import FormattedTextControl
+        from prompt_toolkit.layout.menus import CompletionsMenu
         from prompt_toolkit.widgets import TextArea
+
+        from .terminal_prompt import command_key_bindings
 
         def submit(buffer):
             host.close_view((True, buffer.text) if active() else (False, buffer.text))
@@ -520,7 +548,9 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
                 host.close_view((False, editor.text))
             return message
 
-        editor = TextArea(text=draft, multiline=False, height=1, accept_handler=submit)
+        completer, history = command_editor if command_editor else (None, None)
+        editor = TextArea(text=draft, multiline=False, height=1, accept_handler=submit,
+                          completer=completer, history=history, complete_while_typing=bool(completer))
         editor.buffer.cursor_position = len(draft)
         keys = KeyBindings()
 
@@ -532,8 +562,14 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
         contents = [Window(FormattedTextControl(label), wrap_lines=True), editor]
         if details:
             contents.insert(0, Window(FormattedTextControl(details), wrap_lines=True, dont_extend_height=True))
-        container = HSplit(contents)
-        result = host.run_view(container, focus=editor, bindings=keys, refresh_interval=.20)
+        if completer is not None:
+            container = FloatContainer(HSplit(contents), floats=[Float(xcursor=True, ycursor=True,
+                                                                content=CompletionsMenu(max_height=5))])
+            bindings = merge_key_bindings([keys, command_key_bindings(completer)])
+        else:
+            container = HSplit(contents)
+            bindings = keys
+        result = host.run_view(container, focus=editor, bindings=bindings, refresh_interval=.20)
         if isinstance(result, tuple):
             if result[0] is None:
                 raise KeyboardInterrupt
@@ -613,7 +649,7 @@ def terminal_control(session, line, write):
 
 def serve_session(*, assets, catalog, project, dispatch, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
-                  control=None, homepage=None, homepage_image=None, collections=None, similarity=None):
+                  control=None, homepage=None, homepage_image=None, collections=None, similarity=None, value_provider=None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -639,6 +675,37 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
         nonlocal latest_terminal_output
         latest_terminal_output = message
         write(message)
+
+    def host_install_prompt():
+        with session.lock:
+            revision = session.install_revocations
+
+        def active():
+            with session.lock:
+                return session.install_revocations == revision and not session.expired() and running()
+
+        def read_install(message):
+            # Only the owner sees the prompt, folder names, and typed or selected paths.
+            if not active():
+                return None
+            session.job_progress("Review installation options at the Mariana terminal.")
+            try:
+                if read:
+                    answer = read(message)
+                else:
+                    submitted, answer = _read_while(message, active, close_on_interrupt=True)
+                    if not submitted:
+                        return None
+            except (EOFError, KeyboardInterrupt):
+                return None
+            return answer if active() else None
+
+        return InstallPrompt(read_install, install_progress)
+
+    def install_progress(message):
+        # Callers supply fixed, user-facing status text. Installer output stays on the host.
+        session.job_progress(message)
+        report(message)
 
     def details():
         with session.lock:
@@ -670,15 +737,15 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
 
     draft = ""
     if terminal_read is None and read is None:
-        from prompt_toolkit import PromptSession
-
         from .terminal_history import SessionHistory
+        from .terminal_prompt import CommandCompleter, TerminalCommandReader
 
-        prompt = None if host is not None else PromptSession(history=SessionHistory())
+        editor = (CommandCompleter(value_provider), SessionHistory()) if host is not None else None
+        prompt = None if host is not None else TerminalCommandReader(value_provider=value_provider).session
         def read_paired_terminal(active, text):
             return _read_while(
                 "Paired Mariana (web help for browser controls) › ", active, prompt, text,
-                close_on_interrupt=True, details=details if host is not None else None,
+                close_on_interrupt=True, details=details if host is not None else None, command_editor=editor,
             )
 
         terminal_read = read_paired_terminal
@@ -709,15 +776,19 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
                     if submitted:
                         line, draft = draft.strip(), ""
                         if line and connected() and not terminal_control(session, line, report):
-                            if host is None:
-                                if dispatch(line) is False:
-                                    return False
-                            else:
-                                local_output = _OutputTail(2200)
-                                with redirect_stdout(_PublishedOutput(sys.stdout, local_output)):
+                            with capture_command_failure() as failure:
+                                if host is None:
                                     if dispatch(line) is False:
                                         return False
-                                latest_terminal_output = local_output.text() or "Command finished."
+                                else:
+                                    local_output = _OutputTail(2200)
+                                    with redirect_stdout(_PublishedOutput(sys.stdout, local_output)):
+                                        if dispatch(line) is False:
+                                            return False
+                                    latest_terminal_output = local_output.text() or "Command finished."
+                            if failure.summary and not failure.reported:
+                                report(failure.summary)
+                            session.terminal_result(failure if failure.summary else None)
                         next_update = 0.
                     continue
                 review, publish = session.browser_policy(command)
@@ -761,25 +832,35 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
                     break
                 output = _OutputTail(32000)
 
-                def invoke(selected_intent=intent, selected_command=command):
-                    if selected_intent is None:
-                        return dispatch(selected_command)
-                    if control is None:
-                        return "Playback control is unavailable."
-                    response = control(selected_intent)
-                    if not response.get("ok"):
-                        return str(response.get("error", "Playback control failed."))
-                    return None
+                install_prompt = host_install_prompt()
 
+                # Only approved output is shared with the browser.
+                stdout_context = redirect_stdout(_PublishedOutput(sys.stdout, output)) if publish else nullcontext()
+                result: object = None
                 try:
-                    if publish:
-                        # Keep stderr, subprocess output and typed answers on the host terminal.
-                        with redirect_stdout(_PublishedOutput(sys.stdout, output)):
-                            result = invoke()
-                    else:
-                        result = invoke()
+                    with capture_command_failure() as failure, stdout_context:
+                        if intent is None:
+                            with bind_install_prompt(install_prompt):
+                                result = dispatch(command)
+                        elif control is None:
+                            result = "Playback control is unavailable."
+                        else:
+                            response = control(intent)
+                            if not response.get("ok"):
+                                result = str(response.get("error", "Playback control failed."))
                 except (KeyboardInterrupt, EOFError):
                     session.finish("Command cancelled in the terminal.")
+                    continue
+                if install_prompt.result is not None:
+                    receipt, ok = install_prompt.result
+                    session.finish(receipt, ok=ok)
+                    next_update = 0.
+                    continue
+                if failure.summary:
+                    session.finish(failure.summary, ok=False, details=failure.details if publish else "")
+                    if not failure.reported:
+                        report(failure.summary)
+                    next_update = 0.
                     continue
                 if result is False:
                     return False

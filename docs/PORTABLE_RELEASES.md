@@ -1,5 +1,7 @@
 # Building and running Mariana releases
 
+Phone and watch builds read the same canonical release version and build number. Mobile previews package one portable Web build, verify the finished APK/AAB and Apple simulator archives, and record digests and the source revision. The signed desktop workflow assembles all four target outputs, including both Mac update archives, before publishing its verified draft. [Platform delivery ledger](MEDIA_PLATFORM_PLAN.md)
+
 ## Local browser release
 
 `Mariana-Web.pyz` contains the portable web player, scripts, artwork and practice audio. From any working directory, run the following on Windows with Python 3.9 or newer. Use `python3` on Linux or macOS. The player opens in the default browser.

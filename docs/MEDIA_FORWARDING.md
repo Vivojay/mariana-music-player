@@ -1,6 +1,6 @@
-# Native media forwarding
+# Media forwarding
 
-Name an indexed recording or a YouTube video in the active listener profile. The CLI, full-screen TUI, and Electron terminal use the same saved routes.
+Create names for stream requests in the active native listener profile. The terminal, full-screen TUI and Electron terminal use the same graph. An approved local browser session can send native commands to that same host. The standalone browser player supports the same commands in its own device and listener profile. Open **Library → Media forwarding rules** in Flow for the graph. Phones using this player share its behavior. Watch remotes require their own control integration.
 
 ```text
 forward bind acoustic 19
@@ -27,4 +27,9 @@ In this example, `evening -> acoustic` takes one hop. The route through `concert
 | `forward viewgraph [NAME] --visual` | Show the graph as a diagram. Arrows point toward the destination. The selected route has thicker green arrows and outlined nodes. |
 | `forward play NAME` or `play @NAME` | Open the selected destination with the host's existing player. |
 
-The native command opens an offline HTML snapshot in your default browser. Run it again after editing rules.
+The native command opens an offline HTML snapshot in your default browser. Run it again after editing rules. In the standalone player, the same command opens Flow → Library → Media forwarding rules. The panel updates when rules change. Both views include a text listing and support scrolling through large graphs.
+
+Names begin with an ASCII letter and support letters, digits, hyphens and underscores, up to 48 characters. They are case-insensitive. Forwarding continues through nodes with outgoing edges even if those nodes have bindings. A shortest path uses the fewest edges. Equal-length paths are compared alphabetically by the sequence of normalized names. A bound destination that fails at playback time reports a playback error; the graph does not silently switch recordings. Graphs support up to 256 names and 1024 edges. Edits affect subsequent named requests. Ordinary track numbers, URLs, queues, and recorded sessions retain their existing identities.
+
+
+In the standalone player, bind the number from `library list` to keep a reference to an imported file on this device. The browser also accepts canonical HTTPS media file URLs from Internet Archive downloads and Wikimedia Commons uploads. For example, use `forward bind interview https://archive.org/download/ITEM/episode.mp3` with a real public item and filename. These destinations use the browser player and its supported codecs. Native YouTube bindings use the native extractor. Browser edits use Web Locks on a secure origin and are retained in the active browser profile. Use `forward viewgraph START` or enter the starting name in Flow to see the marked path. A missing stored file must be imported and bound again.

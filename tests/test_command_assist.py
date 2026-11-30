@@ -98,7 +98,7 @@ def test_surface_and_flag_value_boundaries():
     assert "mp4" in options("clip export --format ")
     assert "mp4" not in options("clip export --format ", surface="portable")
     assert "mixxx" in options("dj mix")
-    assert "mixxx" not in options("dj mix", surface="portable")
+    assert "mixxx" in options("dj mix", surface="portable")
     line = "tone harmony 220 --chord=ma --level 25"
     value = options(line, cursor=line.index("=ma") + 3)["major"]
     assert value.apply(line)[0] == "tone harmony 220 --chord=major --level 25"
