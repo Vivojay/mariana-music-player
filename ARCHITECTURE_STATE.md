@@ -3,6 +3,8 @@
 
 # Mariana architecture state
 
+The [media catalog and pairing design](docs/CATALOG_DELIVERY_AND_PAIRING.md) and [platform ledger](docs/MEDIA_PLATFORM_PLAN.md) extend this architecture with edition identity, forwarding, paired workspaces and release boundaries.
+
 ## Document purpose
 
 This document describes Mariana's implemented software architecture and design

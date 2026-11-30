@@ -356,25 +356,51 @@ def test_play_vas_media_state_machine(
     assert main.songindex == -1
 
 
-def test_play_vas_media_handles_unresolved_title_and_invalid_type(monkeypatch):
-    player = PlaybackPlayer()
-    logs = []
-    monkeypatch.setattr(main, "stopsong", lambda: None)
-    monkeypatch.setattr(main.vas, "set_media", lambda **_kwargs: "direct")
-    monkeypatch.setattr(main.vas, "media_player", lambda **_kwargs: None)
-    monkeypatch.setattr(main.vas, "player", player)
+@pytest.mark.parametrize(
+    ("supplied_title", "playback_title", "expected_title"),
+    [(None, "Sajjan Raazi", "Sajjan Raazi"), ("Search title", None, "Search title"), (None, None, None)],
+)
+def test_youtube_playback_announcement_uses_current_recording(monkeypatch, supplied_title, playback_title, expected_title):
+    url = "https://www.youtube.com/watch?v=WuHl5dZXuZc"
+    output = []
+    recents = []
+
+    def play(*, action):
+        assert action == "play"
+        assert main.vas.current_media.original_uri == url
+        if playback_title:
+            main.vas.current_media.title = playback_title
+
+    monkeypatch.setattr(main, "visible", True)
+    monkeypatch.setattr(main, "_before_media_selection", lambda: None)
+    monkeypatch.setattr(main.vas, "current_media", MediaRef(MediaSource.YOUTUBE, "old", title="Previous video"))
+    monkeypatch.setattr(main.vas, "media_player", play)
+    monkeypatch.setattr(main.vas, "player", PlaybackPlayer())
     monkeypatch.setattr(main.vas, "wait_until_playing", lambda _timeout: True)
-    monkeypatch.setattr(main.YT_query, "vid_info", lambda _url: (_ for _ in ()).throw(OSError("offline")))
-    monkeypatch.setattr(main, "recents_queue_save", lambda _value: None)
+    monkeypatch.setattr(main.YT_query, "vid_info", lambda *_args: pytest.fail("Redundant YouTube lookup"))
+    monkeypatch.setattr(main.VIDEO, "expect", lambda *_args: None)
+    monkeypatch.setattr(main, "_record_queue_history", lambda _media: None)
+    monkeypatch.setattr(main, "_record_successful_start", lambda _media: None)
+    monkeypatch.setattr(main, "_show_local_copy_hint", lambda _media: None)
+    monkeypatch.setattr(main, "recents_queue_save", recents.append)
     monkeypatch.setattr(main, "save_user_data", lambda: None)
-    monkeypatch.setattr(main, "SAY", lambda **kwargs: logs.append(kwargs))
-    monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
+    monkeypatch.setattr(main, "IPrint", lambda message, **_kwargs: output.append(message))
     monkeypatch.setattr(main, "USER_DATA", playback_user_data())
 
-    main.play_vas_media("youtube", media_type="video")
-    assert main.currentsong[0] == "[VIDEO NAME COULD NOT BE RESOLVED]"
-    assert "youtube" in logs[0]["log_message"]
+    main.play_vas_media(url, media_name=supplied_title, single_video=True)
 
+    assert recents == [main.currentsong] == [(expected_title or "YouTube video", url, url)]
+    assert output[0].startswith("Playing YouTube video")
+    if expected_title:
+        assert expected_title in output[0]
+    else:
+        assert output[0] == "Playing YouTube video"
+    assert url in output[1]
+
+
+def test_play_vas_media_handles_invalid_type(monkeypatch):
+    monkeypatch.setattr(main, "_before_media_selection", lambda: None)
+    monkeypatch.setattr(main, "SAY", lambda **_kwargs: None)
     before = playback_user_data()
     monkeypatch.setattr(main, "USER_DATA", before)
     assert main.play_vas_media("url", media_type="unsupported") is False
@@ -414,6 +440,10 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     player = PlaybackPlayer()
     monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: actions.append(kwargs["action"]))
     monkeypatch.setattr(main.vas, "player", player)
+    media = MediaRef(MediaSource.LOCAL, "track.mp3", title="Track")
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(
+        PlaybackState.PLAYING if main.isplaying else PlaybackState.PAUSED, media=media,
+    ))
     monkeypatch.setattr(main, "voltransition", lambda **kwargs: transitions.append(kwargs))
     monkeypatch.setattr(main, "purge_old_lyrics_if_exist", lambda: actions.append("purge"))
     monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
@@ -431,6 +461,26 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     assert main.currentsong is None
     assert actions[-2:] == ["stop", "purge"]
     assert transitions
+
+
+def test_failed_pause_and_reset_name_the_loaded_track(monkeypatch):
+    media = MediaRef(MediaSource.LOCAL, "fixture.wav", title="Loaded fixture")
+    snapshot = PlaybackSnapshot(PlaybackState.FAILED, media=media)
+    messages, actions = [], []
+    monkeypatch.setattr(main, "currentsong", ("Stale YouTube title", "https://example.test", "stale"))
+    monkeypatch.setattr(main, "isplaying", True)
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: snapshot)
+    monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: actions.append(kwargs))
+    monkeypatch.setattr(main, "reset_playback", lambda **_kwargs: False)
+    monkeypatch.setattr(main, "SAY", lambda **kwargs: messages.append(kwargs["display_message"]))
+
+    main.playpausetoggle()
+    main.process("reset")
+
+    assert not actions
+    assert not main.isplaying
+    assert len(messages) == 2
+    assert all("Loaded fixture" in message and "Stale YouTube title" not in message for message in messages)
 
 
 def test_random_commands_handle_first_item(monkeypatch):
@@ -556,7 +606,8 @@ def test_completed_reset_defaults_paused_while_dot_reset_resumes(monkeypatch):
     monkeypatch.setattr(main.vas.controller, "snapshot", lambda: current["snapshot"])
     monkeypatch.setattr(main, "_library_song_index", lambda _path: 7)
 
-    def seek(value=None, **_kwargs):
+    def seek(value=None, *, respect_region_start):
+        assert not respect_region_start
         seeks.append(value)
         current["snapshot"] = PlaybackSnapshot(
             PlaybackState.PAUSED,
@@ -837,7 +888,7 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
     monkeypatch.setattr(main.vas, "set_media", lambda **kwargs: events.append(("set-media", kwargs)))
     monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: events.append(("play", kwargs)))
     monkeypatch.setattr(main, "notify", lambda **kwargs: events.append(("notify", kwargs)))
-    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(resource=lambda *_parts: startup_sound))
+    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(profile_id="test-profile", workspace_id="a" * 32, resource=lambda *_parts: startup_sound))
     monkeypatch.setattr(main, "save_user_data", lambda: events.append("save"))
     monkeypatch.setattr(main, "showbanner", lambda: events.append("banner"))
     monkeypatch.setattr(main, "mainprompt", lambda: events.append("prompt"))
@@ -861,7 +912,14 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
     assert any(event[0] == "set-media" for event in events if isinstance(event, tuple))
     assert (
         "ready",
-        {"version": main.__version__, "theme": "aurora", "close_button_behavior": "quit"},
+        {
+            "listener_profile_id": "test-profile",
+            "workspace_id": "a" * 32,
+            "version": main.__version__,
+            "theme": "aurora",
+            "theme_colors": {},
+            "close_button_behavior": "quit",
+        },
     ) in events
     assert "banner" in events and "prompt" in events
 
@@ -950,8 +1008,11 @@ def test_help_covers_user_topics_examples_and_legacy_topic_names(monkeypatch):
     monkeypatch.setattr(main, "IPrint", lambda value="", **_kwargs: printed.append(str(value)))
 
     expected_topics = {
+        "Music wall",
+        "Artists",
         "Getting started",
         "Playback",
+        "Private catalog",
         "Seek and fade",
         "Video and captions",
         "Queue",
@@ -961,6 +1022,8 @@ def test_help_covers_user_topics_examples_and_legacy_topic_names(monkeypatch):
         "Playlists",
         "Tags",
         "Composition",
+        "Sound design",
+        "Listener profiles",
         "Session recipes",
         "Paired desktops",
         "Lyrics",
@@ -981,6 +1044,8 @@ def test_help_covers_user_topics_examples_and_legacy_topic_names(monkeypatch):
     assert main.help_command(["queue"])[0][0] == "Queue"
     assert any('queue ys "artist title" 5' in value and "/ysq" in value for value in printed)
 
+    assert main.help_command(["wall"])[0][0] == "Music wall"
+    assert main.help_command(["artist"])[0][0] == "Artists"
     assert main.help_command(["online"])[0][0] == "Search and online sources"
     assert main.help_command(["details"])[0][0] == "Diagnostics"
     assert main.help_command(["app"])[0][0] == "Settings"
@@ -1545,7 +1610,7 @@ def test_managed_tool_migration_handles_complete_declined_success_and_failure(mo
 
     states.clear()
     installed = []
-    incomplete = SimpleNamespace(complete=False)
+    incomplete = SimpleNamespace(complete=False, missing_required=(), missing_optional=("rsgain",))
     complete = SimpleNamespace(complete=True)
     statuses = iter([incomplete, complete])
     monkeypatch.setattr(main, "discover_media_tools", lambda _settings: next(statuses))
@@ -1553,7 +1618,7 @@ def test_managed_tool_migration_handles_complete_declined_success_and_failure(mo
     monkeypatch.setattr(
         main,
         "TOOLCHAIN",
-        SimpleNamespace(install_recommended=lambda **_kwargs: installed.append("install")),
+        SimpleNamespace(install_missing=lambda names, **_kwargs: installed.append("install") or {name: name for name in names}),
     )
     monkeypatch.setattr(main, "persist_media_tools", lambda *_args, **_kwargs: installed.append("persist"))
     monkeypatch.setattr(main, "refresh_runtime_configuration", lambda **_kwargs: installed.append("refresh"))
@@ -1566,9 +1631,24 @@ def test_managed_tool_migration_handles_complete_declined_success_and_failure(mo
         main,
         "TOOLCHAIN",
         SimpleNamespace(
-            install_recommended=lambda **_kwargs: (_ for _ in ()).throw(main.ToolchainError("offline"))
+            install_missing=lambda names, **_kwargs: (_ for _ in ()).throw(main.ToolchainError("offline"))
         ),
     )
     assert main.ensure_managed_tool_migration() is incomplete
     assert "failed" in messages[-1].casefold()
     assert "managed_tool_prompt_version" not in states
+
+def test_unrecognized_forms_offer_edits_and_keep_real_actions_explicit(monkeypatch):
+    messages, played = [], []
+    monkeypatch.setattr(main, "IPrint", lambda message, **_kwargs: messages.append(message))
+    monkeypatch.setattr(main, "SAY", lambda **kwargs: messages.append(kwargs["display_message"]))
+    monkeypatch.setattr(main, "local_play_commands", lambda **kwargs: played.append(kwargs["commandslist"]))
+    main.process('pllay "Mixed Case 歌"')
+    assert not played and "Did you mean play" in messages[-1]
+    main.process('play "Mixed Case 歌"')
+    assert played == [["play", "Mixed Case 歌"]]
+    def reject(_args):
+        raise ValueError("Unknown room operation")
+    monkeypatch.setattr(main, "jam_command", reject)
+    main.process("jam cuue !Room:server")
+    assert "Unknown room operation" in messages[-1] and "Did you mean cue" in messages[-1]

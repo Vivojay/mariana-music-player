@@ -1,3 +1,5 @@
+Historical idea list. For current implementation, release status and outstanding proposals see the [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) and [product roadmap](PRODUCT_ROADMAP.md).
+
 ```
 Easter Eggs (Fun stuff)
 Make into an executable release -> Host on GitHub

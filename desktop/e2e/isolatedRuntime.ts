@@ -11,7 +11,7 @@ export async function createIsolatedRuntime(prefix = 'mariana-native-runtime-') 
   const dependencyLink = path.join(directory, 'node_modules')
   const cleanup = () => {
     // Remove the junction itself first; never traverse installed dependencies.
-    fs.rmSync(dependencyLink, { force: true })
+    if (fs.lstatSync(dependencyLink, { throwIfNoEntry: false })) fs.unlinkSync(dependencyLink)
     fs.rmSync(directory, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   }
   try {
@@ -40,6 +40,9 @@ export async function createIsolatedRuntime(prefix = 'mariana-native-runtime-') 
     await build({ configFile: path.join(repository, 'vite.config.ts'), logLevel: 'error',
       build: { outDir: path.join(directory, 'dist'), emptyOutDir: true },
     })
+    // discoveryProjection imports this JSON relative to the compiled host.
+    fs.mkdirSync(path.join(directory, 'desktop'))
+    fs.copyFileSync(path.join(repository, 'desktop', 'culture_sources.json'), path.join(directory, 'desktop', 'culture_sources.json'))
     fs.mkdirSync(path.join(directory, 'res'))
     fs.copyFileSync(path.join(repository, 'res', 'welcome_banner.png'), path.join(directory, 'res', 'welcome_banner.png'))
     // One actual backend per isolated application, using original resources.

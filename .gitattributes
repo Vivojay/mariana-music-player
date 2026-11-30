@@ -12,6 +12,6 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 settings/settings.yml.default text eol=lf
-"Future Ideas and Issues to Address.md" -text
+"Future Ideas and Issues to Address.md" -text whitespace=cr-at-eol
 requirements*.in text eol=lf
 requirements*.txt text eol=lf

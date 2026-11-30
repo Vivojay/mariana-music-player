@@ -1,5 +1,9 @@
 # Mariana Product Roadmap
 
+The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) maps current implementations to the next artist, catalog, studio and device milestones. Current commands and unshipped product proposals are identified individually.
+
+Implementation and outstanding product, device and distribution work for the player expansion are tracked in the [Studio Workbench ledger](docs/STUDIO_WORKBENCH.md).
+
 ## Status vocabulary
 
 - Done: implemented and verified in source; packaged-release status is tracked separately.

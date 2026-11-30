@@ -3,13 +3,23 @@
 from __future__ import annotations
 
 import math
+import queue
+import re
+import threading
+import time
+from collections import OrderedDict
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import lru_cache
 from typing import Any, cast
+from urllib.parse import parse_qs, urlsplit
 
+from beta import extractor_fallback
 from mariana.chapters import normalize_chapters
+from mariana.extractor_urls import youtube_recording_id
 from mariana.media_details import normalized_provider_metadata
+from mariana.models import MediaSource, canonical_uri
 from mariana.toolchain import find_javascript_runtime
 from mariana.video_sources import VideoTracks
 
@@ -50,6 +60,9 @@ def youtube_error_message(error: BaseException, browser_profile: str | None = No
             "login required",
             "requires authorization",
             "requires a signed-in",
+            "age-restricted",
+            "confirm your age",
+            "private video",
             "rejected browser profile",
         )
     ):
@@ -125,6 +138,187 @@ def _extract(query: str, **options: Any) -> Mapping[str, Any]:
         raise YouTubeError(str(exc)) from exc
 
 
+# A socket timeout alone cannot bound a provider making several requests, DNS
+# or reading the browser profile. A stalled in-process lookup may finish late.
+# Keep those workers bounded and discard the results once the caller has left.
+_PYTHON_BUDGET = 10.0
+_YOUTUBE_AUDIO_BUDGET = 45.0
+_LOOKUPS = threading.BoundedSemaphore(4)
+
+
+class _LookupDeadline(TimeoutError):
+    def __init__(self):
+        super().__init__("The playback metadata lookup timed out.")
+
+
+def _start_playback_lookup(url: str, options: dict) -> queue.Queue:
+    if not _LOOKUPS.acquire(blocking=False):
+        raise YouTubeError("Other playback lookups are still finishing. Try again shortly.")
+    done = queue.Queue(maxsize=1)
+
+    def lookup():
+        try:
+            done.put((True, _extract(url, **options)))
+        except Exception as error:
+            done.put((False, error))
+        finally:
+            _LOOKUPS.release()
+
+    try:
+        threading.Thread(target=lookup, name="mariana-playback-resolve", daemon=True).start()
+    except RuntimeError:
+        _LOOKUPS.release()
+        raise
+    return done
+
+
+def _read_playback_lookup(done: queue.Queue, timeout: float) -> Mapping[str, Any]:
+    try:
+        ok, result = done.get(timeout=timeout)
+    except queue.Empty:
+        raise _LookupDeadline() from None
+    if not ok:
+        raise result
+    return result
+
+
+def _transport_expiry(info: Mapping[str, Any], selected: list[Mapping[str, Any]] | None = None) -> float | None:
+    """Earliest known expiry of the selected transport, expressed as Unix seconds."""
+    values = []
+    rows = selected if selected is not None else info.get("requested_formats")
+    for row in [info, *(rows if isinstance(rows, (list, tuple)) else ())]:
+        if not isinstance(row, Mapping):
+            continue
+        values.extend((row.get("url_expiry"), row.get("expires")))
+        uri = row.get("url")
+        if not isinstance(uri, str):
+            continue
+        try:
+            parsed = urlsplit(uri)
+            if parsed.scheme == "https" and (parsed.hostname or "").endswith(".googlevideo.com"):
+                # This CDN embeds the transport expiry in its URL.
+                values.extend(parse_qs(parsed.query, max_num_fields=256).get("expire", []))
+        except ValueError:
+            continue
+    timestamps = []
+    for value in values:
+        if type(value) in {int, float} or (isinstance(value, str) and value.isascii() and value.isdigit()):
+            try:
+                timestamp = float(value)
+            except (ValueError, OverflowError):
+                continue
+            if math.isfinite(timestamp):
+                timestamps.append(timestamp)
+    return min(timestamps, default=None)
+
+
+def _stale_transport(info: Mapping[str, Any]) -> bool:
+    expiry = _transport_expiry(info)
+    return expiry is not None and expiry <= time.time() + 15
+
+
+def _playback_extract(
+    url: str, *, format: str, browser_profile: str | None, youtube_audio: bool = False,
+) -> Mapping[str, Any]:
+    options = {"format": format, "browser_profile": browser_profile, "socket_timeout": 8,
+               "retries": 0, "extractor_retries": 0, "geo_bypass": False}
+    stale_message = "The provider returned an expired media link. Select the recording again later."
+    deadline = time.monotonic() + _YOUTUBE_AUDIO_BUDGET if youtube_audio else None
+    first = _start_playback_lookup(url, options)
+    try:
+        result = _read_playback_lookup(first, _PYTHON_BUDGET)
+    except (YouTubeError, OSError, ModuleNotFoundError) as error:
+        if not extractor_fallback.retryable(error):
+            raise
+        alternate = extractor_fallback.external_info(url, format, browser_profile)
+        if alternate is not None:
+            if _stale_transport(alternate):
+                raise YouTubeError(stale_message) from None
+            return alternate
+        if isinstance(error, ModuleNotFoundError):
+            raise YouTubeError("Install yt-dlp in Mariana or configure MARIANA_YTDLP_BINARY. Anonymous public videos may also use MARIANA_YOUTUBE_DL_BINARY.") from error
+        if deadline is not None and isinstance(error, _LookupDeadline):
+            # A longer wait for the first worker does not consume a second lookup.
+            result = _read_playback_lookup(first, max(0.0, deadline - time.monotonic()))
+        else:
+            result = None
+    if result is not None:
+        if not _stale_transport(result):
+            return result
+        # A positive expiry signal permits one refresh of the original public
+        # recording with the same extractor and profile. Never retry a denial.
+        age = result.get("age_limit")
+        selected = result.get("requested_formats")
+        selected_drm = isinstance(selected, (list, tuple)) and any(
+            isinstance(row, Mapping) and row.get("has_drm") for row in selected
+        )
+        if (selected_drm or result.get("availability") not in (None, "public", "unlisted")
+                or result.get("is_private") or result.get("has_drm") or result.get("geo_restricted")
+                or result.get("is_live") or result.get("live_status") in {"is_live", "is_upcoming"}
+                or (age is not None and (type(age) not in (int, float) or age >= 18))):
+            raise YouTubeError(stale_message)
+    timeout = _PYTHON_BUDGET if deadline is None else max(0.0, deadline - time.monotonic())
+    if timeout == 0.0:
+        raise _LookupDeadline()
+    refresh = _start_playback_lookup(url, options)
+    result = _read_playback_lookup(refresh, timeout)
+    if _stale_transport(result):
+        raise YouTubeError(stale_message)
+    return result
+
+
+_picture_hints: OrderedDict[tuple[str, str | None], tuple[float, VideoTracks]] = OrderedDict()
+_hint_lock = threading.Lock()
+
+
+def _picture_key(url: str, profile: str | None) -> tuple[str, str | None] | None:
+    identity = canonical_uri(MediaSource.YOUTUBE, url)
+    match = re.fullmatch(r"https://www\.youtube\.com/watch\?v=([A-Za-z0-9_-]{11})", identity)
+    return (match[1], profile) if match else None
+
+
+def _remember_available_picture(url, profile, info):
+    key = _picture_key(url, profile)
+    if (key is None or info.get("id") != key[0] or info.get("has_drm") or info.get("is_live")
+            or info.get("live_status") in {"is_live", "is_upcoming"}):
+        return
+    # yt-dlp sorts formats from least to most preferable for this extraction.
+    # Keep only the chosen metadata. No video bytes are fetched during audio playback.
+    formats = info.get("formats")
+    if not isinstance(formats, list):
+        return
+    for row in reversed(formats):
+        if (not isinstance(row, Mapping) or row.get("protocol") != "https" or row.get("has_drm")
+                or row.get("ext") not in {"mp4", "webm"} or row.get("acodec") != "none"
+                or not str(row.get("vcodec", "")).startswith(("avc1", "av01", "vp9", "vp09"))
+                or not str(row.get("url", "")).startswith("https://")):
+            continue
+        try:
+            tracks = replace(_selected_video_tracks(info, [row], native=True), from_audio_selection=True)
+        except (TypeError, ValueError, OverflowError):
+            return  # Unexpected optional picture metadata cannot block audio.
+        with _hint_lock:
+            _picture_hints[key] = (time.monotonic() + 120, tracks)
+            _picture_hints.move_to_end(key)
+            while len(_picture_hints) > 8:
+                _picture_hints.popitem(last=False)
+        return
+
+
+def _take_available_picture(url, profile):
+    key = _picture_key(url, profile)
+    with _hint_lock:
+        now = time.monotonic()
+        for stale in [entry for entry, (deadline, _) in _picture_hints.items() if deadline <= now]:
+            del _picture_hints[stale]
+        hint = _picture_hints.pop(key, None) if key else None
+    if hint:
+        tracks = hint[1]
+        if tracks.expires_at is None or tracks.expires_at > time.time() + 30:
+            return tracks
+    return None
+
+
 def _webpage_url(entry: Mapping[str, Any]) -> str:
     if entry.get("webpage_url"):
         return str(entry["webpage_url"])
@@ -178,6 +372,9 @@ def provider_metadata(info: Mapping[str, Any]) -> dict[str, str | int]:
             "reposts": info.get("repost_count"),
             "followers": info.get("channel_follower_count"),
             "concurrent_viewers": info.get("concurrent_view_count"),
+            "content_advisory": info.get("is_explicit"),
+            "nsfw_advisory": info.get("is_nsfw"),
+            "minimum_age": info.get("age_limit"),
         }
     )
 
@@ -262,7 +459,8 @@ def media_info(
     *,
     browser_profile: str | None = None,
 ) -> dict[str, Any]:
-    info = _extract(url, browser_profile=browser_profile)
+    info = _playback_extract(url, format="bestvideo*+bestaudio/best", browser_profile=browser_profile)
+    _remember_available_picture(url, browser_profile, info)
     stream_options = {"browser_profile": browser_profile} if browser_profile else {}
     normalized: dict[str, Any] = {
         "title": info.get("title") or "[Untitled YouTube media]",
@@ -299,7 +497,8 @@ def stream_url(
     browser_profile: str | None = None,
 ) -> str:
     format_selector = "bestaudio/best" if audio_only else "best[acodec!=none][vcodec!=none]/best"
-    info = _extract(url, format=format_selector, browser_profile=browser_profile)
+    info = _playback_extract(url, format=format_selector, browser_profile=browser_profile)
+    _remember_available_picture(url, browser_profile, info)
     direct_url = info.get("url")
     if not direct_url:
         requested = info.get("requested_formats") or []
@@ -318,7 +517,11 @@ def resolve_stream(
 ) -> dict[str, Any]:
     """Return transient stream information without persisting credentials."""
     format_selector = "bestaudio/best" if audio_only else "best[acodec!=none][vcodec!=none]/best"
-    info = _extract(url, format=format_selector, browser_profile=browser_profile)
+    info = _playback_extract(
+        url, format=format_selector, browser_profile=browser_profile,
+        youtube_audio=audio_only and youtube_recording_id(url) is not None,
+    )
+    _remember_available_picture(url, browser_profile, info)
     direct_url = info.get("url")
     if not direct_url:
         requested = info.get("requested_formats") or []
@@ -328,12 +531,6 @@ def resolve_stream(
         )
     if not direct_url:
         raise YouTubeError("yt-dlp could not resolve a playable stream URL")
-    expires_at = None
-    expiry = info.get("url_expiry") or info.get("expires")
-    if isinstance(expiry, (int, float)) or (isinstance(expiry, str) and expiry.isdigit()):
-        expires_at = float(expiry)
-    if expires_at and expires_at < 10_000_000_000:
-        expires_at = datetime.fromtimestamp(expires_at, tz=UTC).timestamp()
     return {
         "url": str(direct_url),
         "http_headers": {
@@ -341,7 +538,7 @@ def resolve_stream(
             for key, value in (info.get("http_headers") or {}).items()
             if value is not None
         },
-        "expires_at": expires_at,
+        "expires_at": _transport_expiry(info),
         "is_live": bool(info.get("is_live") or info.get("live_status") == "is_live"),
         "title": info.get("title"),
         "artist": info.get("artist") or info.get("uploader"),
@@ -359,10 +556,9 @@ def resolve_video_tracks(
     url: str, *, browser_profile: str | None = None, native: bool = False,
 ) -> VideoTracks:
     """Select finite HTTP file tracks without collapsing separate audio/video."""
-    from mariana.provider_captions import provider_caption_tracks
-    from mariana.video_sources import VideoSourceError, VideoTrack
-
-    info = _extract(
+    if native and (hint := _take_available_picture(url, browser_profile)) is not None:
+        return hint
+    info = _playback_extract(
         url,
         format=(
             'bestvideo[protocol=https][vcodec~="^(avc1|av01|vp0?9)"]'
@@ -370,11 +566,16 @@ def resolve_video_tracks(
             "bestvideo[height<=720][protocol=https]+bestaudio[protocol=https]/best[height<=720][protocol=https]"
         ),
         browser_profile=browser_profile,
-        **({"socket_timeout": 10, "retries": 1} if native else {}),
     )
+    return _selected_video_tracks(info, info.get("requested_formats") or [info], native=native)
+
+
+def _selected_video_tracks(info, selected, *, native: bool) -> VideoTracks:
+    from mariana.provider_captions import provider_caption_tracks
+    from mariana.video_sources import VideoSourceError, VideoTrack
+
     if info.get("is_live") or info.get("live_status") == "is_live" or info.get("has_drm"):
         raise VideoSourceError("Live or protected video is not supported by this transport")
-    selected = info.get("requested_formats") or [info]
     rows = [row for row in selected if isinstance(row, Mapping)]
     picture = next((row for row in rows if row.get("vcodec") not in {None, "none"}), None)
     audio = next((row for row in rows if row.get("acodec") not in {None, "none"}), None)
@@ -397,18 +598,18 @@ def resolve_video_tracks(
         )
 
     duration = info.get("duration")
-    expiry = info.get("url_expiry") or info.get("expires")
     return VideoTracks(
         track(picture), track(audio) if audio is not None else None,
         float(duration) if isinstance(duration, (int, float)) else None,
-        float(expiry) if isinstance(expiry, (int, float)) else None,
+        _transport_expiry(info, rows),
         provider_caption_tracks(info),
     )
 
 
 def is_resolvable(url: str, *, browser_profile: str | None = None) -> bool:
     try:
-        _extract(url, browser_profile=browser_profile)
-    except YouTubeError:
+        info = _playback_extract(url, format="bestaudio/best", browser_profile=browser_profile)
+        _remember_available_picture(url, browser_profile, info)
+    except (YouTubeError, ValueError, OSError):
         return False
     return True

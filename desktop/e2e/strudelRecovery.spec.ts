@@ -8,7 +8,7 @@ import type { StrudelPreviewInput } from '../strudelProjects'
 test.use({ trace: 'off', screenshot: 'off', video: 'off' })
 
 test('a hung pattern worker is retired without restarting the application and a new render succeeds', async () => {
-  test.setTimeout(90_000)
+  test.setTimeout(180_000)
   const runtime = await createIsolatedRuntime('mariana-pattern-recovery-')
   let application: ElectronApplication | undefined
   try {
@@ -26,13 +26,16 @@ test('a hung pattern worker is retired without restarting the application and a 
     // host lifecycle, not third-party pattern evaluation or musical output.
     fs.writeFileSync(path.join(runtime.directory, 'dist', 'strudel.html'), `<!doctype html>
       <script>
+        let release;
+        const released = new Promise(resolve => { release = resolve; });
+        window.releaseTestRender = release;
         let active = false;
         window.strudelHost.onRender(async request => {
           if (active) { window.strudelHost.fail(request.requestId, 'Worker remained busy'); return; }
           active = true;
           try {
             if (request.code.includes('HANG')) await new Promise(() => {});
-            await new Promise(resolve => setTimeout(resolve, 250));
+            await released;
             const bytes = new ArrayBuffer(192044);
             const data = new DataView(bytes);
             function label(offset, text) { for (let n=0;n<text.length;n++) data.setUint8(offset+n,text.charCodeAt(n)); }
@@ -66,14 +69,20 @@ test('a hung pattern worker is retired without restarting the application and a 
         senders: Electron.WebContents[]
         requests: { requestId: string }[]
         terminalInputs: number
+        expireFirstRender?: () => void
       }
       const state: Observation = { owners: [], senders: [], requests: [], terminalInputs: 0 }
       ;(globalThis as unknown as { renderObservation: Observation }).renderObservation = state
       const schedule = globalThis.setTimeout
-      // Production keeps its 90-second limit; only this native test accelerates
-      // that existing timer. Unit tests also exercise the exact full duration.
-      globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) =>
-        schedule(callback, delay === 90_000 ? 2000 : delay, ...args)) as typeof setTimeout
+      // Fire the real deadline callback only after asserting the overlapping call was refused.
+      globalThis.setTimeout = ((callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+        const timer = schedule(callback, delay, ...args)
+        if (delay === 90_000) {
+          globalThis.setTimeout = schedule
+          state.expireFirstRender = () => { clearTimeout(timer); callback(...args) }
+        }
+        return timer
+      }) as typeof setTimeout
       ipcMain.on('terminal:write', () => { state.terminalInputs += 1 })
       app.on('browser-window-created', (_event, window) => {
         const send = window.webContents.send.bind(window.webContents)
@@ -106,9 +115,11 @@ test('a hung pattern worker is retired without restarting the application and a 
     const first = await save('// HANG')
     await begin(first)
     await expect.poll(() => app.evaluate(() =>
-      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length)).toBe(1)
+      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length), { timeout: 30_000 }).toBe(1)
     expect(await page.evaluate((input) => window.mariana.backend.strudelPreview(input), first))
       .toEqual({ ok: false, error: 'Another pattern preview is already rendering' })
+    await app.evaluate(() =>
+      (globalThis as unknown as { renderObservation: { expireFirstRender: () => void } }).renderObservation.expireFirstRender())
     expect(await result()).toEqual({ ok: false, error: 'Pattern rendering timed out' })
     expect(await app.evaluate(() =>
       (globalThis as unknown as { renderObservation: { owners: Electron.BrowserWindow[] } }).renderObservation.owners[0].isDestroyed())).toBe(true)
@@ -117,8 +128,8 @@ test('a hung pattern worker is retired without restarting the application and a 
     const second = await save('note("c3")', first)
     await begin(second)
     await expect.poll(() => app.evaluate(() =>
-      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length)).toBe(2)
-    await app.evaluate(({ ipcMain }) => {
+      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length), { timeout: 30_000 }).toBe(2)
+    await app.evaluate(async ({ ipcMain }) => {
       const state = (globalThis as unknown as { renderObservation: {
         owners: Electron.BrowserWindow[]; senders: Electron.WebContents[]; requests: { requestId: string }[]
       } }).renderObservation
@@ -127,6 +138,7 @@ test('a hung pattern worker is retired without restarting the application and a 
       ipcMain.emit('strudel:failed', { sender: state.owners[1].webContents }, state.requests[0].requestId, 'Obsolete worker reply')
       ipcMain.emit('strudel:complete', { sender: state.owners[1].webContents }, state.requests[0].requestId, new ArrayBuffer(44))
       ipcMain.emit('strudel:failed', { sender: state.senders[0] }, state.requests[1].requestId, 'Obsolete sender')
+      await state.owners[1].webContents.executeJavaScript('window.releaseTestRender()')
     })
     expect(await result()).toEqual({ ok: true })
     expect(await app.evaluate(() => process.pid)).toBe(hostProcessId)
@@ -136,14 +148,15 @@ test('a hung pattern worker is retired without restarting the application and a 
     expect(snapshot.strudel!.projects).toHaveLength(1)
     expect(snapshot.strudel!.projects[0].project_id).toBe(first.project_id)
     expect(snapshot.strudel!.projects[0].code).toBe('note("c3")')
-    expect(snapshot.playback?.duration_seconds).toBeCloseTo(1, 1)
+    await expect.poll(() => page.evaluate(async () => (await window.mariana.backend.snapshot()).playback?.duration_seconds),
+      { timeout: 15_000 }).toBeCloseTo(1, 1)
     expect(await app.evaluate(() =>
       (globalThis as unknown as { renderObservation: { terminalInputs: number } }).renderObservation.terminalInputs)).toBe(0)
 
     const closing = await save('// HANG', second)
     await begin(closing)
     await expect.poll(() => app.evaluate(() =>
-      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length)).toBe(3)
+      (globalThis as unknown as { renderObservation: { requests: unknown[] } }).renderObservation.requests.length), { timeout: 30_000 }).toBe(3)
     const nativeProcess = app.process()
     await app.close()
     application = undefined

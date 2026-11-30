@@ -3,6 +3,8 @@
 
 # Mariana project state
 
+The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) records the subsequent PR #88 source, accepted Windows playback scenarios, new source changes and pending release qualifications. The dated release record below refers to the published Windows preview.
+
 ## Document purpose
 
 This document records the published dev.6 release state and the post-release
@@ -11,6 +13,10 @@ Discord Rich Presence source milestone through commit
 design is documented in [ARCHITECTURE_STATE.md](ARCHITECTURE_STATE.md).
 Detailed test evidence remains in
 [docs/verification/2026-07-17.md](docs/verification/2026-07-17.md).
+
+## Local development patch
+
+The [studio follow-up](docs/STUDIO_NEXT.md) tracks browser library access, video, DJ, plug-ins, speech drafts and release work. The [Studio Workbench ledger](docs/STUDIO_WORKBENCH.md) describes the expansion and its verification against the dev-6 patch stack. The [release matrix](docs/PORTABLE_RELEASES.md) identifies portable artifacts and the remaining signed-release gates.
 
 ## Project overview
 

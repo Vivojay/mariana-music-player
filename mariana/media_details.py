@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlparse, urlunparse
 
+from .content_advisories import declared_metadata
+
 YOUTUBE_ID = re.compile(r"(?<![A-Za-z0-9_-])([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
 INVALID_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 RESERVED_NAMES = {
@@ -231,7 +233,7 @@ def normalized_provider_metadata(value: object) -> dict[str, str | int]:
     """Allowlist provider facts that are safe to expose through media inspection."""
     if not isinstance(value, Mapping):
         return {}
-    result: dict[str, str | int] = {}
+    result = declared_metadata(value.get("content_advisory"), value.get("nsfw_advisory"), value.get("minimum_age"))
     for key in PROVIDER_METADATA_KEYS:
         item = value.get(key)
         if key in _PROVIDER_COUNT_KEYS:

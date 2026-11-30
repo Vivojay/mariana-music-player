@@ -16,6 +16,7 @@ from array import array
 from collections import deque
 from collections.abc import Callable, Sequence
 from contextlib import suppress
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol, cast
@@ -107,6 +108,9 @@ def probe_media(
     ffprobe_bin: str | None = None,
     timeout: float = 20,
 ) -> MediaRef:
+    if media.source == MediaSource.CATALOG:
+        # Catalog admission already verified PCM, duration and playback permissions.
+        return media
     ffprobe = find_executable("ffprobe", ffprobe_bin)
     source = source or resolve_input(media)
     command = [
@@ -114,7 +118,7 @@ def probe_media(
         "-v",
         "error",
         "-show_entries",
-        "format=duration,format_name,tags:stream=codec_type,codec_name,duration,tags",
+        "format=duration,format_name,tags:stream=codec_type,codec_name,duration,tags:stream_disposition=attached_pic",
         "-of",
         "json",
     ]
@@ -139,7 +143,9 @@ def probe_media(
     format_info = payload.get("format") or {}
     streams = payload.get("streams") or []
     audio_stream = next((stream for stream in streams if stream.get("codec_type") == "audio"), {})
-    duration_value = format_info.get("duration") or audio_stream.get("duration")
+    video_stream = next((stream for stream in streams if stream.get("codec_type") == "video"
+                         and not (stream.get("disposition") or {}).get("attached_pic")), {})
+    duration_value = format_info.get("duration") or audio_stream.get("duration") or video_stream.get("duration")
     try:
         duration = float(duration_value) if duration_value not in (None, "N/A") else None
     except (TypeError, ValueError):
@@ -147,6 +153,11 @@ def probe_media(
     tags = {str(key).lower(): value for key, value in (format_info.get("tags") or {}).items()}
     tags.update({str(key).lower(): value for key, value in (audio_stream.get("tags") or {}).items()})
     is_live = media.capabilities.live or media.source == MediaSource.RADIO
+    if media.source == MediaSource.LOCAL:
+        media.resolver_data["has_video_track"] = bool(video_stream)
+        media.resolver_data["video_clock_only"] = bool(
+            video_stream and not audio_stream and duration is not None and math.isfinite(duration) and duration > 0
+        )
     media.duration = duration
     media.title = media.title or tags.get("title")
     media.artist = media.artist or tags.get("artist")
@@ -162,7 +173,7 @@ def probe_media(
         finite=not is_live,
         live=is_live,
         seekable=media.capabilities.seekable and not is_live,
-        fingerprintable=True,
+        fingerprintable=not media.resolver_data.get("video_clock_only", False),
         downloadable=media.source != MediaSource.RADIO,
         metadata_available=bool(tags),
     )
@@ -256,12 +267,13 @@ class DecoderSession:
         self.job: WindowsJob | None = None
         self._buffer = bytearray()
         self._fingerprint = bytearray()
-        self._fingerprint_limit = FINGERPRINT_SECONDS * SAMPLE_RATE * BYTES_PER_FRAME
+        self._fingerprint_limit = FINGERPRINT_SECONDS * SAMPLE_RATE * BYTES_PER_FRAME if media.capabilities.fingerprintable else 0
         self._condition = threading.Condition()
         self._stop = threading.Event()
         self._reader: threading.Thread | None = None
         self._stderr: deque[str] = deque(maxlen=30)
         self.eof = False
+        self.rate = 1.0
         self.frames_emitted = 0
         self.on_metadata: Callable[[str], None] | None = None
         self._last_stream_title: str | None = None
@@ -269,7 +281,7 @@ class DecoderSession:
 
     @property
     def position(self) -> float:
-        return self.start_at + self.frames_emitted / SAMPLE_RATE
+        return self.start_at + self.frames_emitted * self.rate / SAMPLE_RATE
 
     @property
     def buffered_seconds(self) -> float:
@@ -311,6 +323,11 @@ class DecoderSession:
             source = self._auth_tunnel.start()
         log_level = "info" if self.media.capabilities.live else "warning"
         command = [self.ffmpeg, "-hide_banner", "-loglevel", log_level, "-nostdin"]
+        media_duration = self.media.duration
+        clock_only = (not self.input_sources and self.media.source == MediaSource.LOCAL
+                      and self.media.resolver_data.get("video_clock_only") is True
+                      and media_duration is not None and math.isfinite(media_duration)
+                      and media_duration > 0)
         if self.input_sources:
             for stem_source in self.input_sources:
                 if self.start_at:
@@ -326,7 +343,7 @@ class DecoderSession:
                     "-map",
                     "[stem]",
                 ]
-        else:
+        elif not clock_only:
             if self.start_at and self.media.capabilities.seekable:
                 command += ["-ss", f"{self.start_at:.3f}"]
         if not self.input_sources and source.startswith(("http://", "https://")):
@@ -358,15 +375,21 @@ class DecoderSession:
                 command += ["-icy", "1"]
         if self.resolved and self.resolved.headers:
             command += ["-headers", "".join(f"{key}: {value}\r\n" for key, value in self.resolved.headers.items())]
-        if not self.input_sources:
+        if clock_only and media_duration is not None:
+            duration = max(1 / SAMPLE_RATE, media_duration - self.start_at)
+            command += ["-f", "lavfi", "-i", f"anullsrc=r={SAMPLE_RATE}:cl=stereo:d={duration:.9f}"]
+        elif not self.input_sources:
             command += ["-i", source, "-map", "0:a:0"]
         command += [
             "-vn",
             "-sn",
             "-dn",
         ]
-        if self.audio_filter:
-            command += ["-af", self.audio_filter]
+        filters = [self.audio_filter] if self.audio_filter else []
+        if self.rate != 1.0:
+            filters.append(f"atempo={self.rate:.9g}")
+        if filters:
+            command += ["-af", ",".join(filters)]
         command += [
             "-ac",
             str(CHANNELS),
@@ -419,6 +442,10 @@ class DecoderSession:
         assert self.process and self.process.stderr
         for raw in iter(self.process.stderr.readline, b""):
             line = raw.decode("utf-8", errors="replace").strip()
+            if self.media.source == MediaSource.CATALOG:
+                # Decoder diagnostics can include the transient loopback capability URL.
+                self._stderr.append("The private catalog decoder reported a playback problem.")
+                continue
             self._stderr.append(line)
             title = parse_icy_title(line)
             if title and title != self._last_stream_title:
@@ -525,6 +552,52 @@ def _equal_power_crossfade_gains(fraction: float) -> tuple[float, float]:
     return math.cos(angle), math.sin(angle)
 
 
+def _ramp(frames: int, elapsed: int, total: int):
+    # Frame total is the first incoming-only sample, independent of block size.
+    angle = np.arange(elapsed, elapsed + frames, dtype=np.float64) * (math.pi / (2 * total))
+    return np.cos(angle)[:, None], np.sin(angle)[:, None]
+
+
+def _available_frames(session, region, maximum):
+    end = region.end_seconds if region and region.end_seconds is not None else session.media.duration
+    if end is not None:
+        maximum = min(maximum, max(0, round((end - session.position) * SAMPLE_RATE / getattr(session, "rate", 1.0))))
+    if session.eof:
+        maximum = min(maximum, round(session.buffered_seconds * SAMPLE_RATE))
+    return maximum
+
+
+@dataclass
+class _OutgoingFade:
+    session: DecoderSession
+    total: int
+    elapsed: int = 0
+    previous: _OutgoingFade | None = None
+    session_id: str | None = None
+
+    def sessions(self):
+        fade: _OutgoingFade | None = self
+        while fade is not None:
+            yield fade.session
+            fade = fade.previous
+
+    def render(self, incoming, retire):
+        count = min(len(incoming), self.total - self.elapsed)
+        data = self.session.read(count)
+        outgoing = np.zeros((count, CHANNELS), dtype=np.float32)
+        decoded = np.frombuffer(data, dtype=np.float32).reshape(-1, CHANNELS)
+        outgoing[:len(decoded)] = decoded * getattr(self.session, "program_gain", 1.0)
+        if self.previous is not None:
+            self.previous = self.previous.render(outgoing, retire)
+        down, up = _ramp(count, self.elapsed, self.total)
+        incoming[:count] = outgoing * down + incoming[:count] * up
+        self.elapsed += count
+        if self.elapsed == self.total:
+            retire(*self.sessions())
+            return None
+        return self
+
+
 class PlaybackController:
     def __init__(
         self,
@@ -576,6 +649,11 @@ class PlaybackController:
         self._active_media_publish_lock = threading.RLock()
         self._active: DecoderSession | None = None
         self._next: DecoderSession | None = None
+        self._fade: _OutgoingFade | None = None
+        self._pending_selection: int | None = None
+        self._staged_selection: tuple[int, MediaRef, ResolvedMedia] | None = None
+        self._prefetch_generation = 0
+        self._auto_fade: tuple[int, int] | None = None
         self._active_region: PlayRegion | None = None
         self._next_region: PlayRegion | None = None
         self._stream: OutputStream | None = None
@@ -583,6 +661,7 @@ class PlaybackController:
         self._output_interrupted = False
         self._state = PlaybackState.IDLE
         self._volume = 1.0
+        self.monitor_effect = None
         self.equalizer = EqualizerProcessor(SAMPLE_RATE)
         self._automation_gain = 1.0
         self._muted = False
@@ -626,20 +705,22 @@ class PlaybackController:
     def _program_snapshot_locked(self, *, action: str = "snapshot", origin: str = "system",
                                  play_kind: str | None = None) -> CommittedProgramEvent:
         active, incoming = self._active, self._next
+        session_id = self._playback_session_id
         overlap = None
-        if active is not None and incoming is not None and active.media.duration is not None:
-            remaining = active.media.duration - active.position
-            window = min(self.crossfade_seconds, active.media.duration - active.start_at,
-                         max(0, (incoming.media.duration or 0) - incoming.start_at))
-            if window > 0 and 0 < remaining <= window:
-                total = max(1, round(window * SAMPLE_RATE))
-                overlap = CommittedOverlap(
-                    incoming.media.stable_id, incoming.position, total,
-                    min(total - 1, max(0, round((window - remaining) * SAMPLE_RATE))),
-                    active.program_gain_db, incoming.program_gain_db,
-                )
+        phase = self._auto_fade
+        fade = self._fade
+        if fade is not None:
+            if fade.previous or phase is not None or getattr(fade.session, "rate", 1.0) != 1.0:
+                return CommittedProgramEvent("unsupported", None, None, 0, None, False)
+            active, incoming = fade.session, self._active
+            session_id = fade.session_id
+            phase = fade.total, fade.elapsed
+        if phase is not None and active is not None and incoming is not None:
+            total, elapsed = phase
+            overlap = CommittedOverlap(incoming.media.stable_id, incoming.position, total, min(total - 1, elapsed),
+                                       active.program_gain_db, incoming.program_gain_db)
         return CommittedProgramEvent(
-            action, active.media.stable_id if active is not None else None, self._playback_session_id,
+            action, active.media.stable_id if active is not None else None, session_id,
             active.position if active is not None else 0,
             active.program_gain_db if active is not None else None,
             self._state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}, origin, play_kind, overlap,
@@ -664,11 +745,21 @@ class PlaybackController:
     ) -> None:
         """Queue the initial state before any later committed action can follow it."""
         with self._lock:
+            if getattr(self._active, "rate", 1.0) != 1.0:
+                raise UnsupportedAction("Set speed 1 before recording a session recipe")
             snapshot = self._program_snapshot_locked()
+            if snapshot.action == "unsupported":
+                raise UnsupportedAction("Wait for the current mix to finish before recording a session recipe")
             initialize(snapshot)
             self._recipe_capture_sink = sink
             self._captured_transition = (self._active, self._next) if snapshot.overlap is not None \
                 and self._active is not None and self._next is not None else None
+
+    def end_recipe_capture(self, sink) -> None:
+        with self._lock:
+            if self._recipe_capture_sink == sink:
+                self._recipe_capture_sink = None
+                self._captured_transition = None
 
     def _capture_program_event(self, event: CommittedProgramEvent) -> None:
         sink = self._recipe_capture_sink
@@ -808,8 +899,11 @@ class PlaybackController:
                 prepared.acknowledged.set()
                 return
             old_mix = self._recipe_mix
-            retired = (self._active, self._next, old_mix.promoted if old_mix is not None else None)
+            tails = tuple(self._fade.sessions()) if self._fade else ()
+            self._fade = None
+            retired = (self._active, self._next, *tails, old_mix.promoted if old_mix is not None else None)
             prepared.retired = tuple(dict.fromkeys(session for session in retired if session is not None))
+            self._auto_fade = None
             self._active, self._next = prepared.outgoing, prepared.incoming
             self._prepared, self._resolved = prepared.outgoing.media, prepared.outgoing.resolved
             self._active_region = self._next_region = None
@@ -874,12 +968,15 @@ class PlaybackController:
         with self._lock:
             current_media = media or (self._active.media if self._active else None)
             current_session_id = session_id or self._playback_session_id
-            program_event = self._safe_program_snapshot_locked(action=action, origin=origin, play_kind=play_kind) \
+            manual_overlap = (self._fade is not None and self._active is not None and current_media is self._active.media
+                              and current_session_id == self._playback_session_id)
+            recording_action = "transition" if manual_overlap and play_kind == "start" else action
+            program_event = self._safe_program_snapshot_locked(action=recording_action, origin=origin, play_kind=play_kind) \
                 if self._recipe_capture_sink is not None else None
         if current_media is None or current_session_id is None:
             return
-        if (program_event is not None and program_event.stable_id == current_media.stable_id
-                and program_event.session_id == current_session_id):
+        if (program_event is not None and (manual_overlap or (program_event.stable_id == current_media.stable_id
+                and program_event.session_id == current_session_id))):
             self._capture_program_event(program_event)
         elif self._recipe_capture_sink is not None:
             self._capture_program_event(CommittedProgramEvent('unsupported', None, None, 0, None, False))
@@ -929,6 +1026,7 @@ class PlaybackController:
             resolved=self._resolved,
             ffmpeg_bin=self.ffmpeg_bin,
             start_at=start_at,
+            max_buffer_seconds=max(DEFAULT_BUFFER_SECONDS, self.crossfade_seconds),
             audio_filter=self._live_filter(media),
             program_gain_db=self._program_gain_db(media),
         )
@@ -940,6 +1038,8 @@ class PlaybackController:
             resolved = self._resolved
             if active is None or active.media.stable_id != media_id:
                 raise UnsupportedAction("Current media changed; prepare stems again")
+            if active.media.source == MediaSource.CATALOG:
+                raise UnsupportedAction("This catalog playback grant does not include stem preparation")
             if active.media.capabilities.live or not active.media.capabilities.finite:
                 raise UnsupportedAction("Stem preparation requires finite media")
             if active.media.source == MediaSource.LOCAL:
@@ -993,6 +1093,8 @@ class PlaybackController:
                 raise UnsupportedAction("Stem monitoring requires playing or paused finite media")
             if active.media.capabilities.live or not active.media.capabilities.finite:
                 raise UnsupportedAction("Live media cannot use prepared stem monitoring")
+            if normalized and getattr(active, "rate", 1.0) != 1.0:
+                raise UnsupportedAction("Set speed 1 before enabling prepared stem monitoring")
             if normalized == self._stem_sources and self._stem_media_id == media_id:
                 return
             retired_transition = self._stem_previous
@@ -1102,6 +1204,17 @@ class PlaybackController:
     @operation("prepare", priority=4)
     def prepare(self, media: MediaRef, *, probe: bool = True, resolved: ResolvedMedia | None = None) -> MediaRef:
         generation = self._begin_media_request()
+        with self._lock:
+            stage = self._active is not None and self.crossfade_seconds > 0
+        if stage:
+            if resolved is not None:
+                self._validate_resolved_input(media, resolved)
+            media, transport = self._resolve_for_play(media, resolved, probe, generation)
+            with self._lock:
+                if self._request_generation != generation:
+                    raise PlaybackError("Playback attempt was replaced")
+                self._staged_selection = generation, media, transport
+            return media
         return self._prepare_media(media, probe=probe, resolved=resolved, generation=generation)
 
     def _begin_media_request(self) -> int:
@@ -1148,50 +1261,7 @@ class PlaybackController:
             self._completed_duration = None
             self._completed_region = None
         try:
-            resolved = resolved if resolved is not None else self.resolvers.resolve(media)
-            with self._lock:
-                if generation != self._request_generation:
-                    raise PlaybackError("Playback attempt was replaced")
-            media.capabilities = resolved.capabilities
-            if probe and media.source != MediaSource.YOUTUBE:
-                media = probe_media(
-                    media,
-                    source=resolved.playback_uri,
-                    headers=resolved.headers,
-                    ffprobe_bin=self.ffprobe_bin,
-                )
-            with self._lock:
-                if generation != self._request_generation:
-                    raise PlaybackError("Playback attempt was replaced")
-            for field in ("title", "artist", "album", "duration"):
-                if getattr(media, field) is None and resolved.metadata.get(field) is not None:
-                    setattr(media, field, resolved.metadata[field])
-            if not media.chapters:
-                from .models import MediaChapter
-
-                media.chapters = [
-                    MediaChapter.from_dict(item)
-                    for item in (resolved.metadata.get("chapters") or [])
-                    if isinstance(item, dict)
-                ]
-            provider_metadata = normalized_provider_metadata(resolved.metadata.get("provider_metadata"))
-            if provider_metadata:
-                # Engagement counts are inspection facts, not durable identity.
-                # Keep them with this resolved playback without persisting any
-                # extractor response, headers, or temporary stream references.
-                media.resolver_data["provider_metadata"] = provider_metadata
-            if media.source == MediaSource.YOUTUBE:
-                categories = [str(item) for item in (resolved.metadata.get("categories") or [])]
-                media.resolver_data.update(
-                    {
-                        "youtube": True,
-                        "categories": categories,
-                        "track": resolved.metadata.get("track"),
-                        "is_music": bool(resolved.metadata.get("track") and resolved.metadata.get("artist"))
-                        or any(item.casefold() == "music" for item in categories),
-                    }
-                )
-            resolved.capabilities = media.capabilities
+            media, resolved = self._resolve_for_play(media, resolved, probe, generation)
             with self._lock:
                 if generation != self._request_generation:
                     raise PlaybackError("Playback attempt was replaced")
@@ -1205,6 +1275,150 @@ class PlaybackController:
                     self._state = PlaybackState.FAILED
                     self._error = str(error)
             raise
+
+    def _resolve_for_play(
+        self, media: MediaRef, resolved: ResolvedMedia | None, probe: bool, generation: int,
+    ) -> tuple[MediaRef, ResolvedMedia]:
+        resolved = resolved if resolved is not None else self.resolvers.resolve(media)
+        with self._lock:
+            if generation != self._request_generation:
+                raise PlaybackError("Playback attempt was replaced")
+        media.capabilities = resolved.capabilities
+        if probe and media.source != MediaSource.YOUTUBE:
+            media = probe_media(
+                media,
+                source=resolved.playback_uri,
+                headers=resolved.headers,
+                ffprobe_bin=self.ffprobe_bin,
+            )
+        with self._lock:
+            if generation != self._request_generation:
+                raise PlaybackError("Playback attempt was replaced")
+        for field in ("title", "artist", "album", "duration"):
+            if getattr(media, field) is None and resolved.metadata.get(field) is not None:
+                setattr(media, field, resolved.metadata[field])
+        if not media.chapters:
+            from .models import MediaChapter
+
+            media.chapters = [
+                MediaChapter.from_dict(item)
+                for item in (resolved.metadata.get("chapters") or [])
+                if isinstance(item, dict)
+            ]
+        provider_metadata = normalized_provider_metadata(resolved.metadata.get("provider_metadata"))
+        if provider_metadata:
+            # Engagement counts are inspection facts, not durable identity.
+            # Keep them with this resolved playback without persisting any
+            # extractor response, headers, or temporary stream references.
+            media.resolver_data["provider_metadata"] = provider_metadata
+        if media.source == MediaSource.YOUTUBE:
+            categories = [str(item) for item in (resolved.metadata.get("categories") or [])]
+            media.resolver_data.update(
+                {
+                    "youtube": True,
+                    "categories": categories,
+                    "track": resolved.metadata.get("track"),
+                    "is_music": bool(resolved.metadata.get("track") and resolved.metadata.get("artist"))
+                    or any(item.casefold() == "music" for item in categories),
+                }
+            )
+        resolved.capabilities = media.capabilities
+        return media, resolved
+
+    def _wait_for_transition_audio(self, session, region, seconds):
+        # A finite incoming file can decode ahead. A live stream can only
+        # supply audio as it arrives and must keep its normal startup latency.
+        frames = round(seconds * SAMPLE_RATE)
+        if session.media.capabilities.live or not session.media.capabilities.finite:
+            frames = 0
+        with self._lock:
+            if self._active is not None:
+                frames = _available_frames(self._active, self._active_region, frames)
+        required = max(0.15, _available_frames(session, region, frames) / SAMPLE_RATE)
+        return session.wait_for_buffer(minimum_seconds=required, timeout=max(10, required + 5))
+
+    def _replace_audible(
+        self, media: MediaRef, resolved: ResolvedMedia | None, probe: bool, generation: int,
+        start_at: float, origin: str,
+    ) -> MediaRef:
+        session = None
+        committed = False
+        try:
+            if resolved is not None:
+                self._validate_resolved_input(media, resolved)
+            media, resolved = self._resolve_for_play(media, resolved, probe, generation)
+            region = self._play_region(media)
+            if region is not None:
+                start_at = max(start_at, region.start_seconds or 0)
+                if region.end_seconds is not None:
+                    start_at = min(start_at, region.end_seconds)
+            seconds = self.crossfade_seconds
+            session = DecoderSession(
+                media, resolved=resolved, ffmpeg_bin=self.ffmpeg_bin, start_at=start_at,
+                audio_filter=self._live_filter(media), program_gain_db=self._program_gain_db(media),
+                max_buffer_seconds=max(DEFAULT_BUFFER_SECONDS, seconds),
+            )
+            session.on_metadata = lambda title, source=session: self._handle_stream_metadata(source, title)
+            session.start()
+            if not self._wait_for_transition_audio(session, region, seconds):
+                raise PlaybackError(session.error or "FFmpeg produced no playable audio")
+            with self._audio_block_lock, self._lock:
+                if generation != self._request_generation:
+                    raise PlaybackError("Playback attempt was replaced")
+                old = self._active
+                total = round(self.crossfade_seconds * SAMPLE_RATE)
+                queued, phase = self._next, self._auto_fade
+                retire = list(self._clear_stem_monitor())
+                old_region = self._active_region
+                if old is not None and queued is not None and phase is not None:
+                    # A manual selection can interrupt an automatic blend. Use
+                    # the audible composite as the outgoing side of the new ramp.
+                    length, elapsed = phase
+                    if elapsed < length:
+                        self._fade = _OutgoingFade(old, length, elapsed, previous=self._fade)
+                    else:
+                        retire.append(old)
+                        if self._fade:
+                            retire.extend(self._fade.sessions())
+                        self._fade = None
+                    old, old_region = queued, self._next_region
+                else:
+                    retire.append(queued)
+                if old is not None:
+                    total = _available_frames(old, old_region, total)
+                total = _available_frames(session, region, total)
+                if old is not None and total > 0 and self._state != PlaybackState.PAUSED:
+                    self._fade = _OutgoingFade(old, total, previous=self._fade, session_id=self._playback_session_id)
+                else:
+                    retire.append(old)
+                    if self._fade:
+                        retire.extend(self._fade.sessions())
+                    self._fade = None
+                self._next = None
+                self._auto_fade = None
+                self._next_region = None
+                self._active, self._active_region = session, region
+                self._prepared, self._resolved = media, resolved
+                self._stream_metadata = dict(resolved.metadata.get("icy") or {})
+                self._error = None
+                self._captured_transition = None
+                self._playback_session_id = uuid.uuid4().hex
+                if self._state != PlaybackState.PAUSED:
+                    self._state = PlaybackState.CROSSFADING if self._fade else PlaybackState.PLAYING
+                committed = True
+                self._capture_playback_event("play", origin=origin, position_seconds=start_at, media=media,
+                                             session_id=self._playback_session_id, play_kind="start")
+            self._stop_stem_sessions_async(*retire)
+            self._publish_active_media_for_session(session, media, resolved)
+            self._publish_metadata(" - ".join(value for value in (media.artist, media.title) if value) or media.title,
+                                   session=session)
+            return media
+        finally:
+            if session is not None and not committed:
+                session.stop()
+            with self._lock:
+                if self._pending_selection == generation:
+                    self._pending_selection = None
 
     @operation("play")
     def play(
@@ -1228,6 +1442,25 @@ class PlaybackController:
             generation = request_generation
         else:
             generation = self._begin_media_request()
+        with self._lock:
+            if generation != self._request_generation:
+                raise PlaybackError("Playback attempt was replaced")
+            staged, self._staged_selection = self._staged_selection, None
+            if media is None and staged is not None and staged[0] + 1 == generation:
+                media, resolved = staged[1], staged[2]
+                if resolved.expired:
+                    resolved = None
+                else:
+                    probe = False
+            audible = (self.crossfade_seconds > 0 and self._active is not None and not start_paused
+                       and self._recipe_mix is None and self._pending_recipe_mix is None
+                       and self._state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING})
+            if audible and media is None:
+                media, resolved, probe = self._prepared, self._resolved, False
+            if audible and media is not None:
+                self._pending_selection = generation
+        if audible and media is not None:
+            return self._replace_audible(media, resolved, probe, generation, start_at, origin)
         if media is not None:
             self._prepare_media(media, probe=probe, resolved=resolved, generation=generation)
         with self._lock:
@@ -1334,8 +1567,66 @@ class PlaybackController:
         )
         return media
 
+    def set_playback_rate(self, rate: float) -> None:
+        """Prepare a pitch-preserving decoder, then switch on the same audio occurrence."""
+        if isinstance(rate, bool) or not math.isfinite(rate) or not 0.5 <= rate <= 2.0:
+            raise ValueError("Speed must be a number from 0.5 to 2")
+        def available() -> DecoderSession:
+            active = self._active
+            if self._state not in {PlaybackState.PLAYING, PlaybackState.PAUSED} or active is None or self._fade:
+                raise UnsupportedAction("Adjust speed on a playing or paused recording, outside a crossfade")
+            if self._recipe_capture_sink is not None or any(x is not None for x in
+                    (self._recipe_mix, self._pending_recipe_mix, self._prepared_recipe_mix, self._stem_session, self._stem_previous)):
+                raise UnsupportedAction("Finish the session recipe or stem monitor before changing speed")
+            return active
+
+        with self._lock:
+            active = available()
+            media = active.media
+            if not media.capabilities.seekable or not media.capabilities.finite or media.capabilities.live:
+                raise UnsupportedAction("Speed requires a finite seekable recording")
+            if getattr(active, "rate", 1.0) == rate:
+                return
+            generation = self._request_generation
+            replacement = DecoderSession(media, resolved=active.resolved, ffmpeg_bin=self.ffmpeg_bin,
+                                         start_at=active.position, program_gain_db=active.program_gain_db)
+            replacement.rate = rate
+            replacement.on_metadata = lambda title: self._handle_stream_metadata(replacement, title)
+
+        # The original decoder keeps playing while FFmpeg starts. Its position may
+        # advance during preparation. Discard just that many source seconds from
+        # the new decoder before committing the switch at an audio-block boundary.
+        try:
+            replacement.start()
+            if not replacement.wait_for_buffer(timeout=6):
+                raise PlaybackError("Could not buffer audio at the requested speed")
+            deadline = time.monotonic() + 4
+            while True:
+                with self._audio_block_lock, self._lock:
+                    if self._active is not active or generation != self._request_generation:
+                        raise UnsupportedAction("The active recording changed while preparing speed")
+                    available()
+                    skip = max(0, round((active.position - replacement.position) * SAMPLE_RATE / rate))
+                    buffered = round(replacement.buffered_seconds * SAMPLE_RATE)
+                    if buffered > skip:
+                        replacement.read(skip)
+                        self._active = replacement
+                        break
+                if replacement.eof or time.monotonic() >= deadline:
+                    raise PlaybackError("Could not synchronize the requested speed with this recording")
+                time.sleep(.01)
+        except BaseException:
+            replacement.stop()
+            raise
+        active.stop()
+
     @operation("prefetch", priority=4)
     def prefetch(self, media: MediaRef, *, probe: bool = True) -> MediaRef:
+        with self._lock:
+            self._prefetch_generation += 1
+            ticket = self._prefetch_generation
+            active = self._active
+            generation = self._request_generation
         resolved = self.resolvers.resolve(media)
         media.capabilities = resolved.capabilities
         media = (
@@ -1349,32 +1640,41 @@ class PlaybackController:
             else media
         )
         region = self._play_region(media)
+        seconds = self.crossfade_seconds
         session = DecoderSession(
             media,
             resolved=resolved,
             ffmpeg_bin=self.ffmpeg_bin,
             start_at=region.start_seconds if region and region.start_seconds is not None else 0.0,
+            max_buffer_seconds=max(DEFAULT_BUFFER_SECONDS, seconds),
             audio_filter=self._live_filter(media),
             program_gain_db=self._program_gain_db(media),
         )
         session.on_metadata = lambda title, source=session: self._handle_stream_metadata(source, title)
         session.start()
-        if not session.wait_for_buffer(timeout=10):
+        if not self._wait_for_transition_audio(session, region, seconds):
             error = session.error or "FFmpeg could not prefetch this media"
             session.stop()
             raise PlaybackError(error)
         with self._lock:
-            if self._next:
-                self._next.stop()
-            self._next = session
-            self._next_region = region
+            if ticket == self._prefetch_generation and active is self._active and generation == self._request_generation:
+                retired = self._next
+                self._next = session
+                self._auto_fade = None
+                self._next_region = region
+            else:
+                retired = session
+        if retired is not None:
+            retired.stop()
         return media
 
     def clear_prefetch(self) -> None:
         """Discard a queued decoder without disturbing the active item."""
         with self._lock:
+            self._prefetch_generation += 1
             session = self._next
             self._next = None
+            self._auto_fade = None
             self._next_region = None
         if session:
             session.stop()
@@ -1567,6 +1867,7 @@ class PlaybackController:
             mix = self._recipe_mix
             if mix is None:
                 return False
+            outgoing, incoming = mix.outgoing, mix.incoming
             if self._state == PlaybackState.PAUSED or self._output_interrupted:
                 samples = np.zeros((frames, CHANNELS), dtype=np.float32)
             else:
@@ -1583,6 +1884,10 @@ class PlaybackController:
                     self._state = PlaybackState.CROSSFADING if mix.incoming else PlaybackState.PLAYING
             local_gain = 0 if self._muted else self._volume * self._automation_gain
         self._publish_program(samples, frames)
+        samples = self._spoken_samples(samples, outgoing, incoming)
+        effect = self.monitor_effect
+        if effect is not None and outgoing is not None and self._state != PlaybackState.PAUSED:
+            samples = effect.render(samples, (id(outgoing), self.equalizer.reset_serial))
         processed = self.equalizer.process(samples)
         processed = np.clip(processed * local_gain, -1, 1)
         if isinstance(outdata, np.ndarray):
@@ -1591,11 +1896,22 @@ class PlaybackController:
             outdata[:] = processed.astype(np.float32).tobytes()
         return True
 
+    def _spoken_samples(self, samples, outgoing, incoming):
+        processor = self.equalizer.deesser
+        if processor is None:
+            return samples
+        # Never apply the voice setting to a music track, including a mixed overlap.
+        spoken = (outgoing is not None and outgoing.media.source == MediaSource.PODCAST
+                  and (incoming is None or incoming.media.source == MediaSource.PODCAST))
+        return processor.process(samples, id(outgoing) if spoken else None)
+
     def _render_ordinary_audio(self, outdata, frames, _time_info, _status) -> None:
         size = frames * BYTES_PER_FRAME
         with self._lock:
             active = self._active
+            fade = self._fade
             next_session = self._next
+            auto_phase = self._auto_fade
             state = self._state
             active_region = self._active_region
             next_region = self._next_region
@@ -1617,15 +1933,23 @@ class PlaybackController:
                 outdata[:] = b"\0" * size
             self._publish_program(outdata, frames)
             return
+        rate = getattr(active, "rate", 1.0)
         crossfade = False
-        fraction = 0.0
+        fade_total = fade_offset = fade_elapsed = 0
         region_end = active_region.end_seconds if active_region else None
         effective_end = region_end if region_end is not None else active.media.duration
         read_frames = frames
+        if effective_end is None and active.eof and active.media.capabilities.finite:
+            effective_end = active.position + active.buffered_seconds * rate
         if region_end is not None:
-            remaining_frames = max(0, math.ceil((region_end - active.position) * SAMPLE_RATE))
+            remaining_frames = max(0, math.ceil((region_end - active.position) * SAMPLE_RATE / rate))
             read_frames = min(frames, remaining_frames)
             if read_frames == 0:
+                if next_session is not None and self._pending_selection != self._request_generation:
+                    self._finish_active(active)
+                    if self._active is next_session:
+                        self._render_ordinary_audio(outdata, frames, _time_info, None)
+                        return
                 if numpy_output:
                     outdata.fill(0)
                 else:
@@ -1633,7 +1957,7 @@ class PlaybackController:
                 self._publish_program(outdata, frames)
                 self._finish_active(active)
                 return
-        crossfade_window = crossfade_seconds
+        crossfade_window = crossfade_seconds * rate
         if crossfade_window > 0 and effective_end is not None:
             crossfade_window = min(
                 crossfade_window,
@@ -1644,21 +1968,25 @@ class PlaybackController:
                 else next_session.media.duration
             crossfade_window = min(
                 crossfade_window,
-                max(0.0, next_end - float(getattr(next_session, "start_at", 0.0))),
+                max(0.0, next_end - float(getattr(next_session, "start_at", 0.0))) * rate / getattr(next_session, "rate", 1.0),
             )
-        if (
-            next_session
-            and crossfade_window > 0
-            and effective_end is not None
-            and active.media.capabilities.finite
-            and not active.media.capabilities.live
-            and next_session.media.capabilities.finite
-            and not next_session.media.capabilities.live
-            and effective_end - active.position <= crossfade_window
-        ):
-            crossfade = True
-            fraction = min(1.0, max(0.0, 1 - (effective_end - active.position) / crossfade_window))
-        outgoing_gain, incoming_gain = _equal_power_crossfade_gains(fraction) if crossfade else (1.0, 0.0)
+        if (next_session and crossfade_window > 0 and effective_end is not None
+                and active.media.capabilities.finite and not active.media.capabilities.live):
+            fade_total = round(crossfade_window * SAMPLE_RATE / rate)
+            until_end = max(0, round((effective_end - active.position) * SAMPLE_RATE / rate))
+            if auto_phase is None:
+                fade_offset = max(0, until_end - fade_total)
+                fade_total = min(fade_total, until_end)
+            else:
+                fade_total, fade_elapsed = auto_phase
+            crossfade = fade_total > 0 and fade_offset < frames
+        if crossfade and fade_offset and self._recipe_capture_sink is not None and active.buffered_seconds >= fade_offset / SAMPLE_RATE:
+            # Capture the exact media position at the first mixed sample.
+            view = outdata if numpy_output else memoryview(outdata)
+            cut = fade_offset if numpy_output else fade_offset * BYTES_PER_FRAME
+            self._render_ordinary_audio(view[:cut], fade_offset, _time_info, None)
+            self._render_ordinary_audio(view[cut:], frames - fade_offset, _time_info, None)
+            return
         capture_start_position = active.position
         incoming_start_position = next_session.position if crossfade and next_session is not None else 0.0
         transition_event = None
@@ -1666,46 +1994,44 @@ class PlaybackController:
                 and self._captured_transition != (active, next_session):
             with self._lock:
                 if self._active is active and self._next is next_session:
+                    self._auto_fade = (fade_total, fade_elapsed)
                     transition_event = self._safe_program_snapshot_locked(action='transition', origin='automatic')
         first = active.read(read_frames)
         decoded_frames = len(first) // BYTES_PER_FRAME
-        if numpy_output:
-            outdata.fill(0)
-            first_samples = np.frombuffer(first, dtype=np.float32).reshape(-1, CHANNELS)
-            count = min(frames, first_samples.shape[0])
-            if count:
-                np.multiply(
-                    first_samples[:count],
-                    getattr(active, "program_gain", 1.0) * outgoing_gain,
-                    out=outdata[:count],
-                )
-            if crossfade and next_session:
-                second = next_session.read(frames)
-                second_samples = np.frombuffer(second, dtype=np.float32).reshape(-1, CHANNELS)
-                second_count = min(frames, second_samples.shape[0])
-                if second_count:
-                    outdata[:second_count] += (
-                        second_samples[:second_count]
-                        * getattr(next_session, "program_gain", 1.0)
-                        * incoming_gain
-                    )
-                np.clip(outdata, -1.0, 1.0, out=outdata)
-        elif crossfade and next_session:
-            second = next_session.read(frames)
-            payload = _mix_pcm(
-                first,
-                second,
-                getattr(active, "program_gain", 1.0) * outgoing_gain,
-                getattr(next_session, "program_gain", 1.0) * incoming_gain,
-                size,
-            )
+        program = outdata if numpy_output else np.empty((frames, CHANNELS), dtype=np.float32)
+        program.fill(0)
+        first_samples = np.frombuffer(first, dtype=np.float32).reshape(-1, CHANNELS)
+        program[:decoded_frames] = first_samples * getattr(active, "program_gain", 1.0)
+        if fade is not None:
+            remaining = fade.render(program, self._stop_stem_sessions_async)
+            np.clip(program, -1.0, 1.0, out=program)
             with self._lock:
-                self._state = PlaybackState.CROSSFADING
-        else:
-            payload = _scale_pcm(first, getattr(active, "program_gain", 1.0)).ljust(size, b"\0")
+                if self._fade is fade:
+                    self._fade = remaining
+                    if remaining is None and self._state == PlaybackState.CROSSFADING:
+                        self._state = PlaybackState.PLAYING
+                        if self._recipe_capture_sink is not None:
+                            self._capture_program_event(self._safe_program_snapshot_locked(
+                                action="play", origin="automatic", play_kind="start",
+                            ))
+        second = b""
+        if crossfade and next_session:
+            second = next_session.read(frames - fade_offset)
+            samples = np.frombuffer(second, dtype=np.float32).reshape(-1, CHANNELS)
+            incoming = np.zeros((frames - fade_offset, CHANNELS), dtype=np.float32)
+            incoming[:len(samples)] = samples * getattr(next_session, "program_gain", 1.0)
+            count = min(len(incoming), fade_total - fade_elapsed)
+            down, up = _ramp(count, fade_elapsed, fade_total)
+            overlap = program[fade_offset:fade_offset + count]
+            overlap[:] = overlap * down + incoming[:count] * up
+            program[fade_offset + count:] = incoming[count:]
+            np.clip(program, -1.0, 1.0, out=program)
         if crossfade:
             with self._lock:
-                self._state = PlaybackState.CROSSFADING
+                if self._next is next_session and self._active is active:
+                    self._auto_fade = (fade_total, min(fade_total, fade_elapsed + frames - fade_offset))
+                    if self._state != PlaybackState.PAUSED:
+                        self._state = PlaybackState.CROSSFADING
             expected_outgoing = min(read_frames, max(0, round(
                 ((effective_end or capture_start_position) - capture_start_position) * SAMPLE_RATE,
             )))
@@ -1725,12 +2051,11 @@ class PlaybackController:
                     self._capture_program_event(transition_event)
                 else:
                     self._capture_program_event(CommittedProgramEvent('unsupported', None, None, 0, None, False))
-        elif state == PlaybackState.CROSSFADING:
+        elif state == PlaybackState.CROSSFADING and fade is None:
             with self._lock:
                 if self._active is active and self._state == PlaybackState.CROSSFADING:
                     self._state = PlaybackState.PLAYING
-        program = outdata if numpy_output else np.frombuffer(payload, dtype=np.float32).reshape(-1, CHANNELS)
-        if decoded_frames and playback_session_id:
+        if decoded_frames and playback_session_id and rate == 1.0:
             self._publish_identification_pcm(
                 program,
                 decoded_frames,
@@ -1738,9 +2063,9 @@ class PlaybackController:
                 playback_session_id,
                 f"decoder-{id(active):x}",
                 capture_start_position,
-                crossfade,
+                crossfade or fade is not None,
             )
-        self._publish_program(outdata if numpy_output else payload, frames)
+        self._publish_program(program if numpy_output else program.tobytes(), frames)
         if crossfade and (stem_session is not None or stem_previous is not None):
             active_stem, previous_stem = self._clear_stem_monitor()
             self._stop_stem_sessions_async(active_stem, previous_stem)
@@ -1753,6 +2078,11 @@ class PlaybackController:
             stem_previous,
             stem_transition_frames,
         )
+        mixed_with = fade.session if fade else next_session if crossfade else None
+        local_samples = self._spoken_samples(local_samples, active, mixed_with)
+        effect = self.monitor_effect
+        if effect is not None:
+            local_samples = effect.render(local_samples, (id(active), self.equalizer.reset_serial))
         if numpy_output:
             if local_samples is not outdata:
                 outdata[:] = local_samples
@@ -1764,12 +2094,18 @@ class PlaybackController:
             payload = processed.astype(np.float32).tobytes()
             payload = _scale_pcm(payload, local_gain)
             outdata[:] = payload[:size]
-        if (region_end is not None and active.position >= region_end) or (
-            active.eof and active.buffered_seconds == 0
-        ):
+        fade_complete = crossfade and fade_elapsed + frames - fade_offset >= fade_total
+        region_complete = region_end is not None and active.position >= region_end
+        if fade_complete or region_complete or (active.eof and active.buffered_seconds == 0):
             self._finish_active(active)
 
     def _finish_active(self, active: DecoderSession) -> None:
+        with self._lock:
+            if active is not self._active or self._pending_selection == self._request_generation:
+                return
+            if self._fade is not None:
+                self._stop_stem_sessions_async(*self._fade.sessions())
+                self._fade = None
         if getattr(active, "failed", False):
             failure = MediaFailure(
                 FailureCode.DECODE,
@@ -1820,8 +2156,10 @@ class PlaybackController:
             self._stem_transition_frames = 0
             if self._next:
                 self._active = self._next
+                self._prepared, self._resolved = self._active.media, getattr(self._active, "resolved", None)
                 promoted = self._active
                 self._next = None
+                self._auto_fade = None
                 self._active_region = self._next_region
                 self._next_region = None
                 self._state = PlaybackState.PLAYING
@@ -1880,7 +2218,7 @@ class PlaybackController:
             with self._lock:
                 active = self._active
                 region = self._active_region
-                if self._recipe_mix is not None:
+                if self._recipe_mix is not None or self._pending_selection == self._request_generation:
                     continue
             if active is None:
                 return
@@ -1908,7 +2246,7 @@ class PlaybackController:
         with self._lock:
             if self._state != PlaybackState.PAUSED:
                 raise UnsupportedAction("Playback is not paused")
-            self._state = PlaybackState.PLAYING
+            self._state = PlaybackState.CROSSFADING if self._fade or self._auto_fade else PlaybackState.PLAYING
             media = self._active.media if self._active else None
             position = self._active.position if self._active else 0.0
             session_id = self._playback_session_id
@@ -1928,17 +2266,21 @@ class PlaybackController:
             self.pause(origin=origin)
 
     @operation("seek")
-    def seek(self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None) -> None:
+    def seek(
+        self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None,
+        start_playing: bool = False, respect_region_start: bool = True,
+    ) -> None:
         retained: list[StemResourceLease] = []
         try:
-            self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained)
+            self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained,
+                       start_playing=start_playing, respect_region_start=respect_region_start)
         finally:
             for lease in retained:
                 lease.release()
 
     def _seek(
         self, seconds: float, *, origin: str, resolved: ResolvedMedia | None,
-        retained_stem_leases: list[StemResourceLease],
+        retained_stem_leases: list[StemResourceLease], start_playing: bool, respect_region_start: bool,
     ) -> None:
         record(4, "seek.target", seconds=seconds)
         stem_sources: tuple[str, ...] = ()
@@ -1969,7 +2311,7 @@ class PlaybackController:
             if media.duration is not None:
                 target = min(target, media.duration)
             region = self._active_region if active else self._completed_region
-            if region and region.start_seconds is not None:
+            if respect_region_start and region and region.start_seconds is not None:
                 target = max(target, region.start_seconds)
             if region and region.end_seconds is not None and target >= region.end_seconds:
                 if active:
@@ -1986,8 +2328,11 @@ class PlaybackController:
                     seek_to_seconds=target,
                 )
                 return
-            was_paused = active is None or self._state == PlaybackState.PAUSED
+            was_paused = active is None or self._state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
             generation = self._begin_media_request()
+            if self._fade:
+                self._stop_stem_sessions_async(*self._fade.sessions())
+                self._fade = None
             if active is not None and self._stem_media_id == media.stable_id:
                 stem_sources = self._stem_sources
                 stem_active, stem_previous = self._stem_session, self._stem_previous
@@ -2004,10 +2349,13 @@ class PlaybackController:
             self.equalizer.reset()
             if resolved is not None:
                 self._prepared, self._resolved = media, resolved
-            self._state = PlaybackState.SEEKING
+            replacement = self._new_session(media, start_at=target)
             if active:
                 active.stop()
-            replacement = self._new_session(media, start_at=target)
+            self._state = PlaybackState.SEEKING
+            self._error = None
+            if active is not None and getattr(active, "rate", 1.0) != 1.0:
+                replacement.rate = active.rate
             replacement.on_metadata = lambda title, source=replacement: self._handle_stream_metadata(source, title)
             self._active = replacement
             self._active_region = region
@@ -2016,7 +2364,13 @@ class PlaybackController:
             self._completed_position = 0.0
             self._completed_duration = None
             self._completed_region = None
-            replacement.start()
+            try:
+                replacement.start()
+            except Exception:
+                self._state = PlaybackState.FAILED
+                self._error = "Could not start the rewind or seek. Select the track again."
+                replacement.stop()
+                raise
         self._stop_stem_sessions_async(stem_active, stem_previous)
         try:
             buffered = replacement.wait_for_buffer()
@@ -2037,8 +2391,12 @@ class PlaybackController:
                         )
                         return
                     raise PlaybackError(replacement.error or "Seek produced no audio")
-                self._state = PlaybackState.PAUSED if was_paused else PlaybackState.PLAYING
+                self._state = PlaybackState.PAUSED if was_paused and not start_playing else PlaybackState.PLAYING
         except Exception:
+            with self._lock:
+                if self._active is replacement and generation == self._request_generation:
+                    self._state = PlaybackState.FAILED
+                    self._error = "Could not rewind or seek. Select the track again."
             replacement.stop()
             raise
         if stem_sources:
@@ -2056,6 +2414,11 @@ class PlaybackController:
             seek_from_seconds=seek_from,
             seek_to_seconds=target,
         )
+        if start_playing and was_paused:
+            self._capture_playback_event(
+                "play", origin=origin, position_seconds=target, media=media, session_id=session_id,
+                play_kind="start" if completed is not None else "resume",
+            )
 
     @staticmethod
     def _seek_reached_clean_end(session: DecoderSession, target: float) -> bool:
@@ -2106,10 +2469,15 @@ class PlaybackController:
 
     @operation("crossfade")
     def set_crossfade_seconds(self, value: float) -> float:
-        """Update automatic finite-media overlap without replacing either decoder."""
+        """Set the duration for track selections and queue transitions."""
         seconds = _validated_crossfade_seconds(value)
-        with self._lock:
+        with self._audio_block_lock, self._lock:
             self.crossfade_seconds = seconds
+            if seconds == 0:
+                self._auto_fade = None
+            if seconds == 0 and self._fade:
+                self._stop_stem_sessions_async(*self._fade.sessions())
+                self._fade = None
             if seconds == 0 and self._state == PlaybackState.CROSSFADING:
                 self._state = PlaybackState.PLAYING
         return seconds
@@ -2294,6 +2662,8 @@ class PlaybackController:
                 raise UnsupportedAction("Nothing is currently playing")
             if self._state != PlaybackState.PLAYING:
                 raise UnsupportedAction("Start time-specific identification while media is playing")
+            if getattr(self._active, "rate", 1.0) != 1.0:
+                raise UnsupportedAction("Set speed 1 before identifying a playback capture")
             if not self._active.media.capabilities.fingerprintable:
                 raise UnsupportedAction("The current source cannot be fingerprinted")
             return (
@@ -2317,7 +2687,7 @@ class PlaybackController:
         with self._lock:
             if media_id is not None and (self._active is None or self._active.media.stable_id != media_id):
                 raise UnsupportedAction("Active media changed before fingerprint capture; retry the command")
-            return self._active.fingerprint_pcm if self._active else b""
+            return self._active.fingerprint_pcm if self._active and getattr(self._active, "rate", 1.0) == 1.0 else b""
 
     def notify_metadata_boundary(self, title: str | None = None) -> int:
         """Start a fresh live fingerprint window and invalidate stale identification work."""
@@ -2351,7 +2721,10 @@ class PlaybackController:
                 return False
             generation = self._request_generation
             self._watch_stop.set()
+            self._staged_selection = None
             self.equalizer.reset()
+            tails = tuple(self._fade.sessions()) if self._fade else ()
+            self._fade = None
             active, next_session = self._active, self._next
             recipe_mix, self._recipe_mix = self._recipe_mix, None
             preparation = self._prepared_recipe_mix
@@ -2361,6 +2734,7 @@ class PlaybackController:
             stem_active, stem_previous = self._stem_session, self._stem_previous
             self._active = None
             self._next = None
+            self._auto_fade = None
             self._stem_session = None
             self._stem_previous = None
             self._stem_media_id = None
@@ -2381,7 +2755,7 @@ class PlaybackController:
         for prepared in (preparation, pending):
             if prepared is not None:
                 self.discard_recipe_mix(prepared)
-        for session in (active, next_session, stem_active, stem_previous,
+        for session in (active, next_session, *tails, stem_active, stem_previous,
                         recipe_mix.promoted if recipe_mix is not None else None):
             if session:
                 session.stop()
@@ -2410,6 +2784,8 @@ class PlaybackController:
                 self._stream = None
                 self._output_device = None
             self._close_output_stream(stream)
+        if isinstance(self.resolvers, ResolverRegistry):
+            self.resolvers.close()
 
     @operation("output_recovery")
     def recover_output(self, device: OutputDeviceInfo | None = None) -> None:
@@ -2441,7 +2817,8 @@ class PlaybackController:
                 ) else self._state,
                 position=position,
                 duration=active.media.duration if active else self._completed_duration,
-                buffered_seconds=active.buffered_seconds if active else 0.0,
+                buffered_seconds=active.buffered_seconds * getattr(active, "rate", 1.0) if active else 0.0,
+                playback_rate=getattr(active, "rate", 1.0),
                 volume=self._volume,
                 muted=self._muted,
                 error=self._error,

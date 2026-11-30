@@ -1,5 +1,7 @@
 # Known limitations
 
+The [workbench acceptance ledger](STUDIO_WORKBENCH.md) tracks audio device latency, third-party plug-in compatibility, provider startup, listener isolation and the platform release gates for this update.
+
 - Online album discovery depends on MusicBrainz and YouTube availability. A
   release may therefore remain partial; Mariana reports unresolved tracks and
   requires `--allow-partial` instead of silently substituting a different
@@ -75,9 +77,7 @@
   nonseekable, blocked, transitional, and backend-unavailable states remain
   noninteractive, and preferred-region bounds clamp the submitted source-time
   target.
-- Playlist delete/clear are revision-bound, but add/remove/move/order still do
-  not use compare-and-swap revisions for concurrent writers. Revision restore
-  should be exposed before claiming full concurrent-edit recovery.
+- Playlist add/remove/move/order and revision restore use the revision read by the editor. Conflicting writers must reload and retry. See `playlist revisions` and `playlist restore` in [command help](../help.md).
 - `library clean --missing` is confirmed as a global operation but currently
   evaluates the missing-record set at execution time rather than binding the
   exact tombstone IDs displayed before confirmation.

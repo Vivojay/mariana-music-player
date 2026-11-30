@@ -281,6 +281,7 @@ def test_media_link_recovery_keeps_canonical_identity_in_playback_and_recents(mo
     recents, played, checked = [], [], []
     state = {"media": None}
     monkeypatch.setattr(main.vas, "controller", SimpleNamespace(
+        crossfade_seconds=0,
         resolvers=registry, snapshot=lambda: PlaybackSnapshot(PlaybackState.PLAYING, media=state["media"]),
     ))
     monkeypatch.setattr(main.vas, "current_media", None)

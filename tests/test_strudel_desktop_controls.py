@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import wave
+from unittest.mock import Mock
 
 import main
 from mariana.paths import RuntimePaths
@@ -80,22 +81,43 @@ def test_rendered_strudel_preview_is_verified_then_uses_ephemeral_local_playback
     artifact.parent.mkdir(parents=True)
     artifact.write_bytes(content)
     played = []
-    monkeypatch.setattr(
-        main,
-        "play_local_default_player",
-        lambda path, _songindex, **kwargs: played.append((path, kwargs)),
-    )
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            main,
+            "play_local_default_player",
+            lambda path, _songindex, **kwargs: played.append((path, kwargs)),
+        )
 
-    result = main._desktop_control_request(
-        "strudel.preview",
-        {"project_id": project.project_id, "revision": project.revision, "artifact_name": artifact_name},
-    )
+        result = main._desktop_control_request(
+            "strudel.preview",
+            {"project_id": project.project_id, "revision": project.revision, "artifact_name": artifact_name},
+        )
 
     assert result == {"ok": True}
     assert played[0][0] == str(artifact)
     assert played[0][1]["ephemeral"] is True
     assert played[0][1]["media"].title == "Preview"
     assert played[0][1]["media"].provenance == "strudel-render"
+    assert played[0][1]["verified_duration"] == 1.0
+
+    # Exercise the real playback helper with a decoder startup failure.
+    failure = main.MediaFailure(main.FailureCode.OUTPUT_DEVICE, main.MediaSource.LOCAL, "Audio output is unavailable")
+    supervisor = Mock()
+    supervisor.play.side_effect = failure
+    monkeypatch.setattr(main.vas, "supervisor", supervisor)
+    monkeypatch.setattr(main, "_queued_local_item", lambda _path: (None, None))
+    monkeypatch.setattr(main, "_indexed_local_playback_media", lambda media: media)
+    monkeypatch.setattr(main, "_ensure_media_playable", lambda _media: None)
+    monkeypatch.setattr(main.vas, "set_media", lambda **_kwargs: None)
+    monkeypatch.setattr(main.vas, "current_media", None)
+    monkeypatch.setattr(main.VIDEO, "expect", lambda *_args: None)
+    rejected = main._desktop_control_request(
+        "strudel.preview",
+        {"project_id": project.project_id, "revision": project.revision, "artifact_name": artifact_name},
+    )
+    assert rejected == {"ok": False, "error": "Strudel preview playback failed (output_device): Audio output is unavailable"}
+    supervisor.play.assert_called_once()
+    assert supervisor.play.call_args.kwargs == {"probe": False, "origin": "cli"}
 
 
 def test_rendered_strudel_preview_rejects_stale_or_unverified_artifacts(monkeypatch, tmp_path):

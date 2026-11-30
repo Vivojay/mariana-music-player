@@ -71,6 +71,7 @@ class PlaybackState(StrEnum):
 
 class MediaSource(StrEnum):
     LOCAL = "local"
+    CATALOG = "catalog"
     YOUTUBE = "youtube"
     URL = "url"
     PODCAST = "podcast"
@@ -303,6 +304,7 @@ class PlaybackSnapshot:
     # Internal occurrence identity for asynchronous presentation consumers.
     # Public status projections continue to expose only the media identity.
     session_id: str | None = None
+    playback_rate: float = 1.0
 
 
 @dataclass(slots=True)
