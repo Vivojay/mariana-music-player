@@ -173,10 +173,14 @@ def test_restart_uses_authoritative_completed_media_when_legacy_duration_is_stal
     monkeypatch.setattr(main, "PLAY_REGIONS", SimpleNamespace(get=lambda _media: None))
     monkeypatch.setattr(main, "_sync_legacy_playback_state", lambda: None)
     seeks = []
-    monkeypatch.setattr(main, "song_seek", lambda *, timeval: seeks.append(timeval) or True)
 
+    def seek(*, timeval, start_playing=False):
+        seeks.append((timeval, start_playing))
+        return True
+
+    monkeypatch.setattr(main, "song_seek", seek)
     assert main.restart_command([]) == 0
-    assert seeks == [0.0]
+    assert seeks == [(0.0, False)]
 
 
 @pytest.mark.parametrize("operation", ["reset", "restart"])
