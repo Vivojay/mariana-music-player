@@ -7,7 +7,7 @@ datas = [
     (str(root / "desktop" / "culture_sources.json"), "desktop"),
     *[(str(root / "web" / "player" / name), "web/player")
       for name in ("command-input.js", "command-input.css", "effect-studio.js", "effect-worklet.js", "strudel-pattern.js", "companion.html", "companion.js", "companion.css", "companion-flow.js",
-                   "companion-console.js", "companion-console.css", "companion-home.js", "companion-home.css",
+                   "forward-graph.js", "companion-console.js", "companion-console.css", "companion-home.js", "companion-home.css",
                    "companion-collections.js", "companion-collections.css", "companion-similar.js", "companion-similar.css", "platform.js", "player.css", "share-link.html", "snap-share.html", "public-share.js")],
     (str(root / "version.json"), "."),
     *[(str(root / "mariana" / name), "mariana")

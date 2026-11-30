@@ -46,7 +46,10 @@ Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-op
 | `v`, `vol`, `volume [0-100]` | Show or set Mariana playback volume |
 | `mv`, `mvol`, `mvolume [0-100]` | Show or set host master volume when supported |
 | `autonext [on|off|status]`, `autoplay [on|off|status]` | Continue through queue/library order after a track ends |
-| `reset` | Seek the current finite item to its beginning |
+| `reset` | Seek the current finite item to zero while preserving play or pause |
+| `restart` | Seek to the saved region start (or zero) while preserving play or pause |
+| `..` | Play the current or just-finished track from its saved region start (or zero) |
+| `play @name`, `forward help` | Play a named recording or inspect its [forwarding rules](docs/MEDIA_FORWARDING.md) |
 | `open [number|path]` | Reveal local media, or open the active online source in a browser |
 | `path [number]` | Show the active or selected local path |
 
