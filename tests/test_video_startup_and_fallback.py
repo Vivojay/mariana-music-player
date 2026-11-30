@@ -294,7 +294,8 @@ def test_ytdlp_priority_and_no_cascade_to_legacy_on_secondary_denial(tmp_path, m
     assert not touched.exists()
 
 
-def test_hung_extractor_attempts_do_not_hold_playback_caller(monkeypatch):
+@pytest.mark.parametrize(("url", "attempts"), [(URL, 1), ("https://vimeo.com/123456", 2)])
+def test_hung_extractor_attempts_do_not_hold_playback_caller(monkeypatch, url, attempts):
     gate = threading.Event()
     calls = []
     def stuck(*args, **kwargs):
@@ -303,12 +304,37 @@ def test_hung_extractor_attempts_do_not_hold_playback_caller(monkeypatch):
         return {"url":"late"}
     monkeypatch.setattr(youtube_media, "_extract", stuck)
     monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .05)
+    monkeypatch.setattr(youtube_media, "_YOUTUBE_AUDIO_BUDGET", .15)
     monkeypatch.delenv("MARIANA_YTDLP_BINARY", raising=False)
     monkeypatch.delenv("MARIANA_YOUTUBE_DL_BINARY", raising=False)
     try:
         start = time.monotonic()
         with pytest.raises(TimeoutError, match="timed out"):
-            youtube_media.resolve_stream(URL)
-        assert time.monotonic()-start < 1 and len(calls)==2
+            youtube_media.resolve_stream(url)
+        assert time.monotonic() - start < 1 and len(calls) == attempts
     finally:
         gate.set()
+
+
+def test_slow_youtube_audio_uses_result_from_original_lookup(monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def slow(url, **options):
+        calls.append((url, options["browser_profile"]))
+        assert release.wait(3)
+        return {"url": "https://cdn.example/audio", "title": "Sajjan Raazi"}
+
+    def no_alternate(url, selector, profile):
+        release.set()
+        return None
+
+    monkeypatch.setattr(youtube_media, "_extract", slow)
+    monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .02)
+    monkeypatch.setattr(extractor_fallback, "external_info", no_alternate)
+    try:
+        result = youtube_media.resolve_stream(URL, browser_profile="firefox:work")
+        assert result["title"] == "Sajjan Raazi"
+        assert calls == [(URL, "firefox:work")]
+    finally:
+        release.set()
