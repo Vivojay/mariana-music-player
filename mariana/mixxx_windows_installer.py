@@ -45,7 +45,7 @@ def _system_installer() -> Path | None:
     architecture = os.environ.get("PROCESSOR_ARCHITEW6432") or platform.machine()
     if architecture.casefold() not in {"amd64", "x86_64"}:
         return None
-    system_root = Path(os.environ.get("SystemRoot", ""))
+    system_root = Path(os.environ.get("SYSTEMROOT", ""))
     executable = system_root / "System32" / "msiexec.exe"
     return executable if system_root.is_absolute() and executable.is_file() else None
 

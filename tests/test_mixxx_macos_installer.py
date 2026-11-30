@@ -154,9 +154,11 @@ class MacInstallTest(unittest.TestCase):
         self.assertFalse((self.apps / "Mixxx.app").exists())
 
     def test_only_network_errors_offer_an_alternative(self):
-        with patch.object(mac.subprocess, "run", return_value=subprocess.CompletedProcess([], 22)) as curl:
-            with self.assertRaises(mac.DmgDownloadUnavailable):
-                mac._download(self.root / "partial", self.name)
+        with (
+            patch.object(mac.subprocess, "run", return_value=subprocess.CompletedProcess([], 22)) as curl,
+            self.assertRaises(mac.DmgDownloadUnavailable),
+        ):
+            mac._download(self.root / "partial", self.name)
         argv = curl.call_args.args[0]
         self.assertEqual(argv[0:2], ("/usr/bin/curl", "--disable"))
         self.assertIn("--max-filesize", argv)

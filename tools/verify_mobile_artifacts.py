@@ -10,14 +10,22 @@ import subprocess
 import xml.etree.ElementTree as ET
 from collections import Counter
 from pathlib import Path
+from typing import IO
 from zipfile import BadZipFile, ZipFile
 
 from tools.build_web_player import ROOT, release_versions
 
 
+def _stream_sha256(stream: IO[bytes]) -> str:
+    digest = hashlib.sha256()
+    while block := stream.read(1024 * 1024):
+        digest.update(block)
+    return digest.hexdigest()
+
+
 def sha256(path: Path) -> str:
     with path.open('rb') as file:
-        return hashlib.file_digest(file, 'sha256').hexdigest()
+        return _stream_sha256(file)
 
 
 def android_manifest(path: Path, aapt2: Path, bundletool: Path):
@@ -46,7 +54,7 @@ def verify_payload(package: ZipFile, prefix: str, inputs: dict[str, Path], relea
         if counts[member] != 1:
             raise ValueError(f'{package.filename}: expected one {member} resource')
         with package.open(member) as handle:
-            if hashlib.file_digest(handle, 'sha256').hexdigest() != sha256(source):
+            if _stream_sha256(handle) != sha256(source):
                 raise ValueError(f'{package.filename}: {member} differs from the build input')
     metadata = json.loads(package.read(prefix + 'release-info.json'))
     if (not isinstance(metadata, dict) or type(metadata.get('mobile_build')) is not int

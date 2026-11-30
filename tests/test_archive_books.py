@@ -81,7 +81,7 @@ def test_unplayable_and_dark_items_stay_out_of_the_queue():
 
 
 def test_track_page_range_is_checked():
-    with pytest.raises(ValueError, match="choose|Choose"):
+    with pytest.raises(ValueError, match=r"[Cc]hoose"):
         archivebook_command(["chapters", KEY, "2"], None, fetch=lambda _: DETAIL)
 
 

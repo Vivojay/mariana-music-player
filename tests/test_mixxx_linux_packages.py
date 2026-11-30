@@ -4,8 +4,9 @@ import unittest
 from pathlib import Path, PurePosixPath
 from unittest.mock import Mock, patch
 
-from mariana import external_app_setup as setup
-from mariana import mixxx_flatpak, mixxx_linux_packages as linux
+import mariana.external_app_setup as setup
+import mariana.mixxx_linux_packages as linux
+from mariana import mixxx_flatpak
 
 
 class MixxxLinuxPackages(unittest.TestCase):

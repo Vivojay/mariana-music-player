@@ -161,10 +161,10 @@ class MixxxWindowsInstallerTests(unittest.TestCase):
 
     def test_system_installer_requires_native_x64_and_absolute_system_root(self):
         with (patch.object(installer.sys, "platform", "win32"),
-              patch.dict(installer.os.environ, {"SystemRoot": self.directory.name, "PROCESSOR_ARCHITEW6432": "AMD64"}),
+              patch.dict(installer.os.environ, {"SYSTEMROOT": self.directory.name, "PROCESSOR_ARCHITEW6432": "AMD64"}),
               patch.object(installer.platform, "machine", return_value="x86")):
             self.assertEqual(installer._system_installer(), self.msiexec)
             with patch.dict(installer.os.environ, {"PROCESSOR_ARCHITEW6432": "ARM64"}):
                 self.assertFalse(installer.supports_windows_msi())
-            with patch.dict(installer.os.environ, {"SystemRoot": "."}):
+            with patch.dict(installer.os.environ, {"SYSTEMROOT": "."}):
                 self.assertFalse(installer.supports_windows_msi())

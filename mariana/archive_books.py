@@ -109,7 +109,8 @@ def _book(key, fetch):
     data = fetch(f"{_ROOT}/metadata/{key}")
     record = data.get("metadata") if isinstance(data, dict) else None
     licence = _licence(record)
-    if not licence or not isinstance(data, dict) or _restricted(data) or record.get("identifier") != key:
+    if (not isinstance(record, dict) or not licence or not isinstance(data, dict)
+            or _restricted(data) or record.get("identifier") != key):
         raise ValueError("This item has no eligible public audiobook or public-domain licence declaration.")
     files = data.get("files")
     if not isinstance(files, list):

@@ -161,7 +161,7 @@ def test_embedded_metadata_cannot_override_canonical_version(build):
     root, release = build
     (root / 'build/web-player/release-info.json').write_text('{"version":"old","mobile_build":true}', encoding='utf-8')
     make_apple(root, release)
-    with pytest.raises(ValueError, match='metadata differs from version.json'):
+    with pytest.raises(ValueError, match=r'metadata differs from version\.json'):
         verify.verify_apple(root, release)
 
 
@@ -178,6 +178,6 @@ def test_bundle_manifest_resolves_android_namespace(build, monkeypatch):
         return output
 
     monkeypatch.setattr(verify.subprocess, 'run', altered)
-    with pytest.raises(ValueError, match='app-release.aab'):
+    with pytest.raises(ValueError, match=r'app-release\.aab'):
         verify.verify_android(root, release, Path('aapt2'), Path('bundletool.jar'))
     assert len(reader) == 2

@@ -106,7 +106,6 @@ def test_cli_forwards_canonical_media_and_keeps_queries_out_of_storage(database,
 
 def test_cli_forwards_indexed_recording_after_library_order_changes(database, tmp_path, monkeypatch):
     import main
-
     from mariana.models import MediaRef, MediaSource
 
     audio = tmp_path / "song.mp3"

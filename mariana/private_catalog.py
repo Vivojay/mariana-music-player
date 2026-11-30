@@ -12,8 +12,9 @@ import wave
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from io import BufferedReader
 from pathlib import Path
-from typing import BinaryIO
+from typing import IO, BinaryIO
 
 from mariana.catalog_manifest import MANIFEST_LIMIT, SHA256, CatalogAsset, ManifestError, parse_manifest
 
@@ -51,7 +52,7 @@ _SCHEMA = """
 """.strip()
 
 
-def _regular(path: Path) -> BinaryIO:
+def _regular(path: Path) -> BufferedReader:
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
     if not stat.S_ISREG(path.lstat().st_mode):
         raise CatalogError("A regular catalog file is required.")
@@ -59,13 +60,13 @@ def _regular(path: Path) -> BinaryIO:
     try:
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise CatalogError("A regular catalog file is required.")
-        return os.fdopen(fd, "rb")
+        return open(fd, "rb")
     except BaseException:
         os.close(fd)
         raise
 
 
-def _verify_wav(stream: BinaryIO, asset: CatalogAsset) -> tuple[int, int, int]:
+def _verify_wav(stream: IO[bytes], asset: CatalogAsset) -> tuple[int, int, int]:
     stream.seek(0)
     with wave.open(stream, "rb") as audio:
         rate, channels, width = audio.getframerate(), audio.getnchannels(), audio.getsampwidth()
@@ -86,7 +87,7 @@ def _verify_wav(stream: BinaryIO, asset: CatalogAsset) -> tuple[int, int, int]:
     return rate, channels, width
 
 
-def _copy_master(source: Path, output: BinaryIO, asset: CatalogAsset) -> tuple[int, int, int]:
+def _copy_master(source: Path, output: IO[bytes], asset: CatalogAsset) -> tuple[int, int, int]:
     digest = hashlib.sha256()
     with _regular(source) as incoming:
         remaining = asset.byte_length

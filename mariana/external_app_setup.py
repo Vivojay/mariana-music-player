@@ -66,7 +66,7 @@ def _windows_registered_app() -> Iterator[Path]:
     for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
         with suppress(OSError):
             with winreg.OpenKey(hive, r"Software\Microsoft\Windows\CurrentVersion\App Paths\mixxx.exe") as key:
-                executable, _ = winreg.QueryValueEx(key, None)
+                executable, _ = winreg.QueryValueEx(key, "")
             if isinstance(executable, str):
                 yield Path(os.path.expandvars(executable.strip('"')))
         location = (r"Environment" if hive == winreg.HKEY_CURRENT_USER
@@ -476,6 +476,8 @@ def install_external_app(plan: InstallPlan, progress: Callable[[str], None], *,
                 raise ExternalAppError(str(error)) from None
         else:
             try:
+                if not command:
+                    raise ExternalAppError("The selected installer has no command. Run setup again.")
                 env = {**os.environ, "LC_ALL": "C"} if manager_name in {"APT", "DNF", "pacman"} else None
                 if manager_name == "Homebrew":
                     if download_dir is not None:

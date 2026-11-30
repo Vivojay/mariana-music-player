@@ -834,7 +834,7 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
 
                 install_prompt = host_install_prompt()
 
-                def invoke(selected_intent=intent, selected_command=command, setup=install_prompt):
+                def invoke(selected_intent=intent, selected_command=command, setup=install_prompt) -> object:
                     if selected_intent is None:
                         with bind_install_prompt(setup):
                             return dispatch(selected_command)
