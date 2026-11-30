@@ -362,7 +362,9 @@ class ExtractorPageResolver(BaseResolver):
                 "This media page is unavailable in the current region",
                 cause=error,
             )
-        if any(marker in text for marker in ("sign in", "login", "private", "authentication", "authorization")):
+        if re.search(r"\b(?:401|403)\b", text) or any(
+            marker in text for marker in ("sign in", "login", "private", "authentication", "authorization")
+        ):
             return MediaFailure(
                 FailureCode.AUTH_REQUIRED,
                 media.source,
@@ -374,15 +376,13 @@ class ExtractorPageResolver(BaseResolver):
                 FailureCode.RATE_LIMITED,
                 media.source,
                 "The media provider rate-limited Mariana; retry later",
-                retryable=True,
                 cause=error,
             )
         if "timed out" in text or "timeout" in text:
             return MediaFailure(
                 FailureCode.TIMEOUT,
                 media.source,
-                "The media page timed out",
-                retryable=True,
+                "The media page timed out after its playback lookup attempts",
                 cause=error,
             )
         return MediaFailure(
@@ -443,7 +443,7 @@ class YouTubeResolver(BaseResolver):
             return MediaFailure(FailureCode.DRM, media.source, "DRM-protected media is not supported", cause=error)
         if any(token in text for token in ("geo-block", "geo restrict", "geo-restrict", "country", "in your region")):
             return MediaFailure(FailureCode.GEO_BLOCKED, media.source, "This media is unavailable in the current region", cause=error)
-        if any(
+        if re.search(r"\b(?:401|403)\b", text) or any(
             marker in text
             for marker in (
                 "sign in",
@@ -463,6 +463,9 @@ class YouTubeResolver(BaseResolver):
             return MediaFailure(FailureCode.AUTH_REQUIRED, media.source, message, cause=error)
         if any(token in text for token in ("429", "rate limit", "too many requests", "quota")):
             return MediaFailure(FailureCode.RATE_LIMITED, media.source, "YouTube rate-limited Mariana; retry later", retryable=False, cause=error)
+        if isinstance(error, TimeoutError):
+            return MediaFailure(FailureCode.TIMEOUT, media.source,
+                                "YouTube took too long to open this recording. Try playing it again.", cause=error)
         if any(token in text for token in ("timed out", "timeout", "connection reset", "connection refused", "proxy error")):
             return MediaFailure(FailureCode.TIMEOUT, media.source, "YouTube connection failed after the configured attempts. Check the network or proxy, then retry.", cause=error)
         return super().classify_failure(error, media)

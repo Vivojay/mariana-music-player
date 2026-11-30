@@ -10147,33 +10147,13 @@ def play_vas_media(media_url, single_video = None, media_name = None,
     songindex = -1
 
     # VAS Media Load/Set
+    youtube_identity = None
     if media_type == 'video':
-        YT_aud_url = vas.set_media(_type='yt_video', vidurl=media_url)
+        audio_url = vas.set_media(_type='yt_video', vidurl=media_url)
+        youtube_identity = (media_url, audio_url)
         prepared_media = vas.current_media if vas.current_media is not previous_media else None
         if prepared_media is not None and media_name and not prepared_media.title:
             prepared_media.title = media_name
-        current_media_type = 0
-
-        if not media_name:
-            try:
-                vid_info = YT_query.vid_info(media_url)
-                media_name = vid_info['title']
-            except Exception:
-                media_name = '[VIDEO NAME COULD NOT BE RESOLVED]'
-                SAY(visible=visible,
-                    display_message = '',
-                    log_message = f'video name could not be resolved for:: {media_url}',
-                    log_priority = 2)
-
-        currentsong = (media_name, media_url, YT_aud_url)
-        recents_queue_save(currentsong)
-
-        if print_now_playing and visible:
-            if single_video:
-                IPrint(f"Playing YouTube search result:: {colored.fg('plum_1')}{media_name}{colored.attr('reset')}", visible=visible)
-            else:
-                IPrint(f"Chosen YouTube video:: {colored.fg('plum_1')}{media_name}{colored.attr('reset')}", visible=visible)
-            IPrint(f"{colored.fg('light_red')}@ {colored.fg('orange_1')}{media_url}{colored.attr('reset')}", visible=visible)
 
     elif media_type == 'general':
         vas.set_media(_type='audio', audurl=media_url,
@@ -10217,6 +10197,16 @@ def play_vas_media(media_url, single_video = None, media_name = None,
         if prepared_media is not None:
             VIDEO.expect(prepared_media, presentation)
         vas.media_player(action='play')
+        if youtube_identity is not None:
+            # Playback resolution populates the title on this request's MediaRef.
+            title = (prepared_media.title if prepared_media is not None else None) or media_name
+            current_media_type = 0
+            currentsong = (title or 'YouTube video', *youtube_identity)
+            recents_queue_save(currentsong)
+            if print_now_playing and visible:
+                suffix = f" — {colored.fg('plum_1')}{title}{colored.attr('reset')}" if title else ''
+                IPrint(f"Playing YouTube video{suffix}", visible=visible)
+                IPrint(f"{colored.fg('light_red')}@ {colored.fg('orange_1')}{media_url}{colored.attr('reset')}", visible=visible)
         if presentation in {'video', 'audio'}:
             _finish_cli_video_request(prepared_media or vas.controller.snapshot().media, presentation)
         vas.player.audio_set_volume(int(cached_volume*100))
