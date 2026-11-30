@@ -180,8 +180,8 @@ COMMAND_CATALOG = (
           risk=CommandRisk.STATE_CHANGING, forms=_forms(arguments=("from", "to"))),
     _spec("forward.resolve", "forward resolve", CommandCategory.PLAYBACK, "Explain the shortest path to a bound destination",
           forms=_forms(arguments=("name",))),
-    _spec("forward.viewgraph", "forward viewgraph", CommandCategory.PLAYBACK, "Show the graph and highlight an optional route",
-          forms=_forms(arguments=("name",))),
+    _spec("forward.viewgraph", "forward viewgraph", CommandCategory.PLAYBACK, "Show forwarding rules as text or a diagram",
+          forms=_forms(arguments=("name",), flags=("--visual",))),
     _spec("forward.play", "forward play", CommandCategory.PLAYBACK, "Play the destination of a named request",
           risk=CommandRisk.EXTERNAL_ACTION, forms=_forms(arguments=("name",))),
     _spec("playback.pause", "pause", CommandCategory.PLAYBACK, "Pause playback", risk=CommandRisk.STATE_CHANGING, availability=("current-media",)),
@@ -455,6 +455,7 @@ COMMAND_CATALOG = (
     _spec("playback.loop", "loop", CommandCategory.PLAYBACK, "Loop current finite media once or indefinitely", risk=CommandRisk.STATE_CHANGING, forms=_forms("status", "once", "infinite", "off", "1", "on", "forever"), availability=("current-media",)),
     _spec("playback.reset", "reset", CommandCategory.PLAYBACK, "Rewind finite media while preserving active play/pause state", risk=CommandRisk.STATE_CHANGING, availability=("finite-media",)),
     _spec("playback.reset-immediate", ".reset", CommandCategory.PLAYBACK, "Rewind finite media and play immediately", risk=CommandRisk.STATE_CHANGING, availability=("finite-media",)),
+    _spec("playback.restart-immediate", "..", CommandCategory.PLAYBACK, "Play the current or just-finished track from its preferred start, or zero if unset", risk=CommandRisk.STATE_CHANGING, availability=("finite-media",)),
     _spec("playback.restart", "restart", CommandCategory.PLAYBACK, "Return to the preferred-region start, or absolute zero when no start is set", risk=CommandRisk.STATE_CHANGING, availability=("finite-media",)),
 )
 

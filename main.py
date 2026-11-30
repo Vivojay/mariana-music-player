@@ -5850,7 +5850,7 @@ def recycle_library_media(arguments):
 
 HELP_GROUPS = (
     ('Getting started', 'help <topic>, tui, web session, all, ls, <number>, now, progress'),
-    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart'),
+    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, ..'),
     ('Private catalog', 'catalog play <recording-id>/<edition-id>'),
     ('Seek and fade', 'seek <time>, fade in/out, fade to <volume>, fade from <v1> to <v2>'),
     ('Video and captions', 'play <number|path|current> --audio|--video|--auto, captions status/tracks/select/auto/language/load/replace/on/off/clear/offset/shift, avsync status/set/shift/reset, chapters list/current/show/find/goto/next/prev/first/last/restart/help'),
@@ -5888,7 +5888,7 @@ HELP_EXAMPLES = {
     'Sound design': ('fx preset choir', 'soundbank play glass-opal 330', 'speed 0.8'),
     'Listener profiles': ('profile list', 'accounts setup karaoke'),
     'Getting started': ('all', '1', 'now', 'help playback', 'web session'),
-    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart'),
+    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..'),
     'Session recipes': ('session record evening', 'session stop', 'session inspect evening',
                         'session play evening', 'session seek 01:30'),
     'Music wall': ('wall help', 'wall add track "Artist" "Title"', 'fanroom help'),
@@ -6362,10 +6362,10 @@ def catalog_command(arguments):
     IPrint(f'Playing Mariana catalog edition {media.original_uri}', visible=visible)
 
 
-def restart_command(arguments):
-    """Seek to the persisted preferred start without changing play/pause state."""
+def restart_command(arguments, *, start_playing=False):
+    """Seek to the preferred start and optionally play immediately."""
     if arguments:
-        raise ValueError('Usage: restart')
+        raise ValueError('Usage: ..' if start_playing else 'Usage: restart')
     snapshot = vas.controller.snapshot()
     if snapshot.media is None:
         if not currentsong_length or currentsong_length == -1:
@@ -6377,7 +6377,7 @@ def restart_command(arguments):
         raise ValueError('No finite audio is available to restart')
     region = PLAY_REGIONS.get(snapshot.media) if snapshot.media is not None else None
     target = region.start_seconds if region is not None and region.start_seconds is not None else 0.0
-    if not song_seek(timeval=target):
+    if not song_seek(timeval=target, start_playing=start_playing):
         raise ValueError('The current source rejected the restart seek')
     _sync_legacy_playback_state()
     return target
@@ -10173,13 +10173,16 @@ def reset_playback(*, start_playing=False):
     return True
 
 
-def song_seek(timeval=None, rel_val=None):
+def song_seek(timeval=None, rel_val=None, *, start_playing=False):
     global currentsong
 
     if timeval is not None:
         try:
             target = float(timeval)
-            vas.player.set_time(int(target * 1000))
+            if start_playing:
+                vas.controller.seek(target, origin='cli', start_playing=True)
+            else:
+                vas.player.set_time(int(target * 1000))
             media = vas.controller.snapshot().media
             if media:
                 RECOMMENDER.record_event(media, 'seek', context={'target': target})
@@ -10854,7 +10857,7 @@ def forward_command(arguments):
     from mariana.forwarding import ForwardGraph, describe_route, edit_graph
 
     usage = ('forward bind <name> <library-number|YouTube-URL> | add/remove <from> <to> | '
-             'unbind <name> | resolve/play <name> | viewgraph [name]')
+             'unbind <name> | resolve/play <name> | viewgraph [name] [--visual]')
     action = arguments[0].casefold() if arguments else 'help'
     if action == 'help' and len(arguments) <= 1:
         IPrint(usage, visible=visible)
@@ -10876,8 +10879,28 @@ def forward_command(arguments):
         edit_graph(DATABASE, action, arguments[1], arguments[2])
     elif action == 'unbind' and len(arguments) == 2:
         edit_graph(DATABASE, action, arguments[1])
-    elif action == 'viewgraph' and len(arguments) in {1, 2}:
-        IPrint(ForwardGraph.load(DATABASE).view(arguments[1] if len(arguments) == 2 else None), visible=visible)
+    elif action == 'viewgraph':
+        visual = arguments[-1:] == ['--visual']
+        names = arguments[1:-1] if visual else arguments[1:]
+        if len(names) > 1 or any(name.startswith('--') for name in names):
+            raise ValueError(usage)
+        start = names[0] if names else None
+        graph = ForwardGraph.load(DATABASE)
+        if visual:
+            from mariana.forward_diagram import write_diagram
+
+            asset = RUNTIME_PATHS.resource('web', 'player', 'forward-graph.js')
+            if not asset.is_file():
+                asset = Path(getattr(sys, '_MEIPASS', CURDIR)) / 'web/player/forward-graph.js'
+            if not asset.is_file():
+                raise ValueError('The forwarding diagram viewer is missing from this installation.')
+            page = write_diagram(graph, start, asset, RUNTIME_PATHS.temporary)
+            if not webbrowser.open(page.resolve().as_uri()):
+                IPrint(f'Open the forwarding diagram in your browser: {page}', visible=visible)
+            else:
+                IPrint('Forwarding diagram opened in your browser.', visible=visible)
+        else:
+            IPrint(graph.view(start), visible=visible)
         return
     elif action in {'play', 'resolve'} and len(arguments) == 2:
         path, target = ForwardGraph.load(DATABASE).resolve(arguments[1])
@@ -11161,6 +11184,7 @@ def process(command):
             'catalog': catalog_command,
             'loop': loop_command,
             'restart': restart_command,
+            '..': lambda values: restart_command(values, start_playing=True),
             'discord': discord_command,
             'desktop': desktop_command,
             'theme': theme_command,

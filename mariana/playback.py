@@ -2266,17 +2266,21 @@ class PlaybackController:
             self.pause(origin=origin)
 
     @operation("seek")
-    def seek(self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None) -> None:
+    def seek(
+        self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None,
+        start_playing: bool = False,
+    ) -> None:
         retained: list[StemResourceLease] = []
         try:
-            self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained)
+            self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained,
+                       start_playing=start_playing)
         finally:
             for lease in retained:
                 lease.release()
 
     def _seek(
         self, seconds: float, *, origin: str, resolved: ResolvedMedia | None,
-        retained_stem_leases: list[StemResourceLease],
+        retained_stem_leases: list[StemResourceLease], start_playing: bool,
     ) -> None:
         record(4, "seek.target", seconds=seconds)
         stem_sources: tuple[str, ...] = ()
@@ -2387,7 +2391,7 @@ class PlaybackController:
                         )
                         return
                     raise PlaybackError(replacement.error or "Seek produced no audio")
-                self._state = PlaybackState.PAUSED if was_paused else PlaybackState.PLAYING
+                self._state = PlaybackState.PAUSED if was_paused and not start_playing else PlaybackState.PLAYING
         except Exception:
             with self._lock:
                 if self._active is replacement and generation == self._request_generation:
@@ -2410,6 +2414,11 @@ class PlaybackController:
             seek_from_seconds=seek_from,
             seek_to_seconds=target,
         )
+        if start_playing and was_paused:
+            self._capture_playback_event(
+                "play", origin=origin, position_seconds=target, media=media, session_id=session_id,
+                play_kind="start" if completed is not None else "resume",
+            )
 
     @staticmethod
     def _seek_reached_clean_end(session: DecoderSession, target: float) -> bool:

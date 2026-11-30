@@ -1,6 +1,7 @@
 """Named forwarding resolves real graph snapshots before handing off playback."""
 
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 
 import pytest
 
@@ -135,3 +136,26 @@ def test_cli_forwards_indexed_recording_after_library_order_changes(database, tm
     main.process("play @intro")
     assert len(plays) == 1
     assert str(tmp_path) not in ForwardGraph.load(database).view()
+
+
+def test_visual_viewgraph_uses_same_route_and_replaces_snapshot(database, tmp_path, monkeypatch):
+    import main
+
+    monkeypatch.setattr(main, "DATABASE", database)
+    monkeypatch.setattr(main, "RUNTIME_PATHS", replace(main.RUNTIME_PATHS, data=tmp_path))
+    pages = []
+    monkeypatch.setattr(main.webbrowser, "open", lambda url: pages.append(url) or True)
+    edit_graph(database, "bind", "end", VIDEO)
+    edit_graph(database, "add", "show", "end")
+    main.forward_command(["viewgraph", "show"])
+    assert pages == []
+    main.forward_command(["viewgraph", "show", "--visual"])
+    page = main.RUNTIME_PATHS.temporary / "media-forwarding.html"
+    assert pages == [page.as_uri()]
+    assert "@show -&gt; @end [youtube:abcdefghijk]" in page.read_text(encoding="utf-8")
+    edit_graph(database, "remove", "show", "end")
+    with pytest.raises(ValueError, match="No bound terminal"):
+        main.forward_command(["viewgraph", "show", "--visual"])
+    assert len(pages) == 1
+    main.forward_command(["viewgraph", "--visual"])
+    assert "@show" not in page.read_text(encoding="utf-8")

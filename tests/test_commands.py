@@ -17,6 +17,9 @@ from mariana.commands import (
 def test_legacy_aliases_normalize_without_changing_arguments():
     assert normalize_command(".") == "now"
     assert normalize_command(".*") == "now*"
+    assert normalize_command(" .. ") == ".."
+    assert normalize_command(".. 2") == ".. 2"
+    assert normalize_command(r"..\song.wav") == r"..\song.wav"
     assert normalize_command("+ 2") == "next 2"
     assert normalize_command(".-") == ".prev"
     assert normalize_command("mute") == "m"

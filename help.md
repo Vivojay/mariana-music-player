@@ -18,7 +18,7 @@ Arguments in angle brackets are required. Items in square brackets are
 optional. A vertical bar separates alternatives. Quote names and paths that
 contain spaces.
 
-Named stream requests use `play @name`. Define routes with `forward` and inspect the selected path with `forward viewgraph name`. [Media forwarding](docs/MEDIA_FORWARDING.md)
+Named stream requests use `play @name`. Define routes with `forward` and inspect the selected path with `forward viewgraph name`. Add `--visual` to open the diagram. [Media forwarding](docs/MEDIA_FORWARDING.md)
 
 ## Getting started
 
@@ -57,7 +57,9 @@ Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-op
 | `v`, `vol`, `volume [0-100]` | Show or set Mariana playback volume |
 | `mv`, `mvol`, `mvolume [0-100]` | Show or set host master volume when supported |
 | `autonext [on|off|status]`, `autoplay [on|off|status]` | Continue through queue/library order after a track ends |
-| `reset` | Seek the current finite item to its beginning |
+| `reset` | Seek to the beginning of the current finite item, even with a saved region start |
+| `restart` | Seek to the saved region start (or 0:00 if unset) and keep the current play/pause state |
+| `..` | Play the current or just-finished track from its saved region start (or 0:00 if unset), even when paused |
 | `open [number|path]` | Reveal local media, or open the active online source in a browser |
 | `path [number]` | Show the active or selected local path |
 

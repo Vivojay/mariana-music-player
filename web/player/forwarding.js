@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-  const usage = 'forward bind NAME LIBRARY_NUMBER|PUBLIC_MEDIA_URL · add/remove FROM TO · unbind/resolve/play NAME · viewgraph [NAME]';
+  const usage = 'forward bind NAME LIBRARY_NUMBER|PUBLIC_MEDIA_URL · add/remove FROM TO · unbind/resolve/play NAME · viewgraph [NAME] [--visual]';
   function name(value) {
     if (typeof value !== 'string' || !/^@?[A-Za-z][A-Za-z0-9_-]{0,47}$/.test(value)) throw Error('Use a route name beginning with a letter and up to 47 more letters, digits, hyphens or underscores.');
     return value.replace(/^@/, '').toLowerCase();
@@ -79,8 +79,7 @@
       }
       throw Error('No bound terminal is reachable from @' + start + '. Use forward bind on a destination.');
     }
-    view(start) {
-      const result = start ? this.resolve(start) : null;
+    view(result) {
       const lines = result ? [result.text] : [];
       const selected = new Map(result?.path.slice(1).map((node,i) => [result.path[i], node]));
       for (const node of this.nodes()) {
@@ -93,16 +92,29 @@
       return lines.join('\n') || 'No media forwarding rules or bindings.';
     }
   }
-  function create({key, storage, locks, library, play, announce}) {
+  function create({key, storage, locks, library, play, announce, showDiagram}) {
     function read() {
       const text = storage().getItem(key);
       if (text !== null && text.length > 1024 * 1024) throw Error('Invalid stored forwarding graph.');
       return new Graph(text === null ? null : JSON.parse(text));
     }
+    function diagram(start) {
+      const graph = read();
+      const result = start ? graph.resolve(name(start)) : null;
+      return {...graph.serialize(), path:result?.path || [], text:graph.view(result)};
+    }
     async function command([action = 'help', ...args]) {
       action = action.toLowerCase();
       if (action === 'help' && !args.length) return usage;
-      if (action === 'viewgraph' && args.length <= 1) return read().view(args.length ? name(args[0]) : null);
+      if (action === 'viewgraph') {
+        const visual = args.at(-1) === '--visual';
+        const names = visual ? args.slice(0, -1) : args;
+        if (names.length > 1) throw Error(usage);
+        const start = names.length ? name(names[0]) : null;
+        const model = diagram(start);
+        if (visual) showDiagram(start, model);
+        return model.text;
+      }
       if (['resolve', 'play'].includes(action) && args.length === 1) {
         const result = read().resolve(name(args[0]));
         if (action === 'resolve') return result.text;
@@ -143,7 +155,7 @@
     function names() {
       try { return read().nodes(); } catch { return []; }
     }
-    return {command, key, names};
+    return {command, diagram, key, names};
   }
   function history(tokens, raw) {
     if (tokens[0]?.toLowerCase() !== 'forward' || tokens[1]?.toLowerCase() !== 'bind') return raw;

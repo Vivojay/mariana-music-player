@@ -83,7 +83,7 @@ def build(destination):
     coefficients = {name: bank['spectrum'](name) for name in bank['names']()}
     assets['soundbank-data.js'] = ('globalThis.MarianaTableBank = ' + json.dumps(coefficients, separators=(',', ':')) + ';\n').encode()
     assets['soundbank.js'] = (source / 'soundbank.js').read_bytes()
-    for name in ('feed-advisories.js', 'forwarding.js', 'recording-canvas.js'):
+    for name in ('feed-advisories.js', 'forwarding.js', 'forward-graph.js', 'recording-canvas.js'):
         assets[name] = (source / name).read_bytes()
     directory = (ROOT / 'desktop/culture_sources.json').read_bytes()
     providers = json.loads((ROOT / 'mariana/connection_providers.json').read_bytes())

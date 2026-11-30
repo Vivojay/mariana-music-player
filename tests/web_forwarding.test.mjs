@@ -11,8 +11,8 @@ function setup() {
   vm.runInContext(script, box);
   const entries = new Map(), pending = new Map(), plays = [], output = [];
   const rows = [{id:'a'.repeat(32), title:'First'}, {id:'b'.repeat(32), title:'Second'}];
-  const mount = (key = 'listener') => box.MarianaForwarding.create({
-    key, storage:() => ({getItem:k => entries.get(k) ?? null, setItem:(k,v) => entries.set(k,v)}),
+  const mount = (key = 'listener', showDiagram) => box.MarianaForwarding.create({
+    key, showDiagram, storage:() => ({getItem:k => entries.get(k) ?? null, setItem:(k,v) => entries.set(k,v)}),
     locks:{request(k, callback) {
       const task = Promise.resolve(pending.get(k)).catch(() => {}).then(callback);
       pending.set(k,task); return task;
@@ -82,4 +82,24 @@ test('graphs enforce the node cap and fail explicitly when a bound local destina
   entries.set('listener',JSON.stringify({bindings:[],edges}));
   await assert.rejects(graph.command(['add','x255','x256']),/256 names/);
   assert.equal(JSON.parse(entries.get('listener')).edges.length,255);
+});
+
+test('visual inspection highlights the resolved route without starting playback', async () => {
+  const {mount, plays} = setup();
+  const views = [];
+  const ctl = mount('listener', (name, model) => views.push({name, model}));
+  await ctl.command(['bind', 'end', '1']);
+  await ctl.command(['add', 'show', 'end']);
+  await ctl.command(['add', 'show', 'unused']);
+  const text = await ctl.command(['viewgraph', 'show']);
+  assert.equal(views.length, 0);
+  assert.equal(await ctl.command(['viewgraph', '@Show', '--visual']), text);
+  assert.equal(views[0].name, 'show');
+  assert.deepEqual(Array.from(views[0].model.path), ['show', 'end']);
+  assert.equal(views[0].model.edges.length, 2);
+  await ctl.command(['viewgraph', '--visual']);
+  assert.equal(views[1].model.path.length, 0);
+  await assert.rejects(ctl.command(['viewgraph', 'unused', '--visual']), /No bound terminal/);
+  assert.equal(views.length, 2);
+  assert.deepEqual(plays, []);
 });

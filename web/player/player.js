@@ -364,6 +364,14 @@ async function useLibraryItem(item, playNow) {
 const forwarding = globalThis.MarianaForwarding.create({
   key:window.MarianaProfiles?.key('mariana.forwarding.v1') ?? 'mariana.forwarding.v1',
   storage:()=>localStorage, locks:navigator.locks, library:()=>library.rows, announce:transcript,
+  showDiagram(start, model) {
+    mode('flow');
+    workspace.open('library');
+    el('forward-start').value = start || '';
+    el('forward-panel').open = true;
+    renderForwardGraph(model);
+    el('forward-diagram').focus();
+  },
   async play(target) {
     if (target.startsWith('library:')) {
       const item = library.rows.find(row => row.id === target.slice(8));
@@ -376,10 +384,17 @@ const forwarding = globalThis.MarianaForwarding.create({
     await select(queue.find(row => row.url === target), true);
   },
 });
-async function drawForwardGraph() {
-  const start = el('forward-start').value.trim();
-  try { el('forward-graph').textContent = await forwarding.command(start ? ['viewgraph', start] : ['viewgraph']); }
-  catch (error) { el('forward-graph').textContent = error.message; }
+function renderForwardGraph(model) {
+  globalThis.MarianaForwardGraph.render(el('forward-diagram'), model);
+  el('forward-graph').textContent = model.text;
+}
+function drawForwardGraph() {
+  try {
+    renderForwardGraph(forwarding.diagram(el('forward-start').value.trim()));
+  } catch (error) {
+    el('forward-diagram').replaceChildren();
+    el('forward-graph').textContent = error.message;
+  }
 }
 el('forward-view').onsubmit = event => { event.preventDefault(); void drawForwardGraph(); };
 el('forward-panel').ontoggle = () => { if (el('forward-panel').open) void drawForwardGraph(); };
@@ -588,7 +603,7 @@ async function command(text) {
     case 'add': case 'feed': return addLink(arg, cmd.toLowerCase()==='feed');
     case 'forward': {
       const result = await forwarding.command(args);
-      if (el('forward-panel').open) await drawForwardGraph();
+      if (el('forward-panel').open && args[0]?.toLowerCase() !== 'viewgraph') drawForwardGraph();
       return result;
     }
     case 'queue': return queue.map((x,i)=>(i+1)+'. '+x.title).join('\n') || 'Queue empty.';

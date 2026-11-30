@@ -25,4 +25,13 @@ test('an imported recording plays from a named route after reload and Flow highl
   await page.locator('#forward-start').fill('show');
   await page.locator('#forward-view button').click();
   await expect(page.locator('#forward-graph')).toContainText('* @show -> @practice');
+  await expect(page.locator('#forward-diagram [data-from="show"][data-to="practice"]')).toHaveAttribute('data-selected', 'true');
+  await page.locator('#forward-start').fill('unknown');
+  await page.locator('#forward-view button').click();
+  await expect(page.locator('#forward-diagram svg')).toHaveCount(0);
+  await expect(page.locator('#forward-graph')).toContainText('No bound terminal');
+  await page.locator('nav [data-mode=console]').click();
+  await run('forward viewgraph show --visual');
+  await expect(page.locator('#forward-diagram [data-node="practice"]')).toBeVisible();
+  await expect(page.locator('#forward-start')).toHaveValue('show');
 });

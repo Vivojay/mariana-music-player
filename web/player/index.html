@@ -17,6 +17,7 @@
 
 <script defer src="strudel-pattern.js"></script><script defer src="strudel.js"></script>
 <script defer src="meeting-config.js"></script><script defer src="voice.js"></script>
+<script defer src="forward-graph.js"></script>
 <script defer src="forwarding.js"></script>
 <script defer src="feed-advisories.js"></script>
 <script defer src="companion.js"></script><script defer src="themes.js"></script><script defer src="soundbank-data.js"></script><script defer src="soundbank.js"></script><script defer src="tone-bank.js"></script><script defer src="tone-procedures.js"></script><script defer src="tone.js"></script><script defer src="speech-dsp.js"></script><script defer src="effect-studio.js"></script><script defer src="speech-capture.js"></script><script defer src="karaoke-invite.js"></script><script defer src="karaoke-mix.js"></script><script defer src="karaoke-ttml.js"></script><script defer src="karaoke.js"></script><script defer src="transcripts.js"></script><script defer src="workspace.js"></script><script defer src="player.js"></script><script defer src="directory-data.js"></script><script defer src="account-config.js"></script><script defer src="jams.js"></script><script defer src="accounts.js"></script><script defer src="directory.js"></script><script defer src="catalog.js"></script><script defer src="wall.js"></script>
@@ -150,6 +151,7 @@
 <section class="library playback-queue" data-flow-area="library" aria-labelledby="queue-heading"><div class="section-head"><h2 id="queue-heading">Play queue</h2></div>
 <details id="forward-panel"><summary>Media forwarding rules</summary>
 <form id="forward-view"><label>Starting name <input id="forward-start" placeholder="All rules" maxlength="49"></label><button>Show graph</button></form>
+<div id="forward-diagram" tabindex="0" aria-label="Scrollable forwarding graph" style="overflow:auto;max-width:100%;max-height:65vh"></div>
 <pre id="forward-graph" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></pre></details>
 <ol id="queue"></ol><p id="empty">Your queue is empty.</p>
 <details><summary>Add a stream or feed</summary>

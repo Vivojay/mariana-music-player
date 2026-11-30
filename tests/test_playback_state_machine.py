@@ -1083,6 +1083,36 @@ def test_preferred_region_clamps_seek_and_completes_at_end(controller):
     assert snapshot.region_end_seconds == 8.0
 
 
+@pytest.mark.parametrize("initial", ["playing", "paused", "finished"])
+@pytest.mark.parametrize("start", [None, 182.0])
+def test_replay_seek_starts_same_track(controller, initial, start):
+    media = finite(duration=240)
+    region = PlayRegion(media.stable_id, start, 220.0) if start is not None else None
+    controller.play_region_provider = lambda _media: region
+    controller.play(media, probe=False)
+    controller._active.position = 200
+    if initial == "paused":
+        controller.pause()
+    elif initial == "finished":
+        controller._finish_active(controller._active)
+        assert controller.snapshot().state == PlaybackState.IDLE
+
+    events = []
+    controller._playback_event_sink = lambda **event: events.append(event) or True
+    controller.seek(start or 0.0, origin="cli", start_playing=True)
+    snapshot = controller.snapshot()
+    assert snapshot.state == PlaybackState.PLAYING
+    assert snapshot.media is media
+    assert snapshot.position == (start or 0.0)
+    assert snapshot.region_end_seconds == (220.0 if region else None)
+    assert [event["action"] for event in events] == (["seek"] if initial == "playing" else ["seek", "play"])
+    if initial != "playing":
+        assert events[-1]["play_kind"] == ("start" if initial == "finished" else "resume")
+    controller._audio_callback(bytearray(480 * playback.BYTES_PER_FRAME), 480, None, None)
+    assert controller.snapshot().position > snapshot.position
+    controller.close()
+
+
 def test_start_only_region_and_absent_region_provider_paths(controller):
     media = finite(duration=10)
     media.stable_id = "start-only"

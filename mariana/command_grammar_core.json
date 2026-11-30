@@ -13,6 +13,7 @@
     {"template": ".PATH", "pattern": "^\\.(?:[a-zA-Z]:[\\\\/]|[\\\\/]).+$", "canonical": "", "description": "A literal path after a dot is reserved for local file handling"}
   ],
   "commands": [
+    {"path": "..", "description": "Play the current or just-finished track from its preferred start, or zero if unset", "surface": "native"},
     {"path": ".fav", "description": "Play a saved favourite by its one-based number", "arguments": ["favorite-index"], "surface": "native"},
     {"path": ".find", "description": "Play the first matching search result", "aliases": [".f"], "arguments": ["query"], "flags": ["--in", "--regex", "--re"], "flagValues": {"--in": ["catalogue", "catalog", "library", "lib", "favorites", "favourites", "favs", "blocked", "blacklist", "queue", "playlist"]}, "surface": "native"},
     {"path": ".lfind", "description": "Play the first matching search result", "aliases": [".lf"], "arguments": ["query"], "flags": ["--in", "--regex", "--re"], "flagValues": {"--in": ["catalogue", "catalog", "library", "lib", "favorites", "favourites", "favs", "blocked", "blacklist", "queue", "playlist"]}, "surface": "native"},
@@ -465,7 +466,7 @@
     {"path": "forward remove", "description": "Remove one forwarding edge", "surface": "both", "arguments": ["route-name", "route-name"]},
     {"path": "forward resolve", "description": "Show the shortest route to the final source", "surface": "both", "arguments": ["route-name"]},
     {"path": "forward unbind", "description": "Remove a destination binding", "surface": "both", "arguments": ["route-name"]},
-    {"path": "forward viewgraph", "description": "Show forwarding edges and highlight an optional path", "surface": "both", "arguments": ["route-name"]},
+    {"path": "forward viewgraph", "flags": ["--visual"], "description": "Show forwarding edges and highlight an optional path in text or a diagram", "surface": "both", "arguments": ["route-name"]},
     {"path": "play", "description": "Play an indexed item", "arguments": ["media"], "flags": ["--audio", "--video", "--auto"], "surface": "native"},
     {"path": "play + <count>", "flags": ["--in"], "flagValues": {"--in": ["auto", "current", "library", "lib", "queue", "q", "favorites", "favourites", "favs", "fav", "playlist", "playlists", "results", "result"]}, "description": "play + <count>", "surface": "native"},
     {"path": "play - <count>", "flags": ["--in"], "flagValues": {"--in": ["auto", "current", "library", "lib", "queue", "q", "favorites", "favourites", "favs", "fav", "playlist", "playlists", "results", "result"]}, "description": "play - <count>", "surface": "native"},

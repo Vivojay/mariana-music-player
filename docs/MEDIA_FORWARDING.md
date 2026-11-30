@@ -23,7 +23,10 @@ In this example, `evening -> acoustic` takes one hop. The route through `concert
 | `forward unbind NAME` | Remove a destination binding while retaining its incoming and outgoing rules. |
 | `forward resolve NAME` | Show the shortest route to a bound terminal node. An unbound dead end is ignored. |
 | `forward viewgraph [NAME]` | List directed edges and terminal bindings. Supply a start name to mark the selected edges with an asterisk. |
+| `forward viewgraph [NAME] --visual` | Show the graph as a diagram. Arrows point toward the destination. The selected route has thicker green arrows and outlined nodes. |
 | `forward play NAME` or `play @NAME` | Open the selected destination with the host's existing player. |
+
+The native command opens an offline HTML snapshot in your default browser. Run it again after editing rules. In the standalone player, the same command opens Flow → Library → Media forwarding rules. The panel updates when rules change. Both views include a text listing and support scrolling through large graphs.
 
 Names begin with an ASCII letter and support letters, digits, hyphens and underscores, up to 48 characters. They are case-insensitive. Forwarding continues through nodes with outgoing edges even if those nodes have bindings. A shortest path uses the fewest edges. Equal-length paths are compared alphabetically by the sequence of normalized names. A bound destination that fails at playback time reports a playback error; the graph does not silently switch recordings. Graphs support up to 256 names and 1024 edges. Edits affect subsequent named requests. Ordinary track numbers, URLs, queues, and recorded sessions retain their existing identities.
 
