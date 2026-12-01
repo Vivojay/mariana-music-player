@@ -12,11 +12,30 @@ import time
 import unittest
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import Mock, patch
 
+from mariana import video_window
 from mariana.video_window import Clock, Decoder, PictureBudget, _input_protocols, _size
 
 
 class VideoClockTests(unittest.TestCase):
+    def test_coalesced_audio_blocks_and_seek_after_a_heartbeat_gap(self):
+        block = 1024 / 48_000  # DecoderSession.position advances on the output callback.
+        for rate in (.8, 1., 2.):
+            previous = Clock(6, 100, rate)
+            for elapsed in (.098, .211, .867, 1.521, 1.627):
+                position = 6 + int(elapsed / block) * block * rate
+                clock = Clock(position, 100 + elapsed, rate)
+                self.assertFalse(clock.jumped(previous), (rate, elapsed))
+                self.assertAlmostEqual(clock.at(200), position + .4 * rate)
+                previous = clock
+
+            # After a lost heartbeat, even a seek back to the held display
+            # position is a discontinuity relative to the advancing audio.
+            when = previous.sampled_at + 1
+            self.assertTrue(Clock(previous.at(when), when, rate).jumped(previous))
+            self.assertTrue(Clock(previous.position + rate + .25, when, rate).jumped(previous))
+
     def test_pause_seek_and_delayed_heartbeat(self):
         clock = Clock.read({"state": "playing", "position": 6, "rate": 1.5, "sampled_at": 100}, 100.1)
         self.assertAlmostEqual(clock.at(100.2), 6.3)
@@ -28,6 +47,17 @@ class VideoClockTests(unittest.TestCase):
         self.assertTrue(seek.jumped(pause))
         with self.assertRaises(ValueError):
             Clock.read({"state": "paused", "position": math.inf}, 100)
+
+    def test_only_continuous_windows_may_keep_a_recent_frame(self):
+        from mariana.video_window import _handoff_shift
+
+        old = {"state": "playing", "media_id": "one", "revision": 2, "source": "a", "window_start": 0.0}
+        new = dict(old, source="b", window_start=4.0)
+        before, after = Clock(5.6, 10.0, 1), Clock(1.7, 10.1, 1)
+        self.assertEqual(_handoff_shift(old, new, before, after), -4.0)
+        for changes in ({"media_id": "two"}, {"revision": 3}, {"state": "paused"}, {"window_start": None}):
+            self.assertIsNone(_handoff_shift(old, dict(new, **changes), before, after))
+        self.assertIsNone(_handoff_shift(old, new, before, Clock(4.7, 10.1, 1)))
 
     def test_persistent_lag_reduces_frame_size_while_transient_lag_recovers(self):
         budget = PictureBudget()
@@ -47,6 +77,63 @@ class VideoClockTests(unittest.TestCase):
                 _input_protocols(source)
         self.assertEqual(_size(1920, 1080), (1280, 720))
         self.assertEqual(_size(801, 453), (800, 452))
+
+
+class PictureRenderTests(unittest.TestCase):
+    def test_slow_frames_seek_and_eof_through_window_ticks(self):
+        # Drive the callbacks registered by main without a display or wall-clock sleeps.
+        tk = Mock()
+        root = tk.Tk.return_value
+        canvas = tk.Canvas.return_value
+        canvas.winfo_width.return_value = canvas.winfo_height.return_value = 2
+        canvas.create_image.return_value = "picture"
+        canvas.create_text.return_value = "notice"
+        inbox = Mock(ended=threading.Event())
+        timer = Mock()
+        decoder = Mock(size=(2, 2), error=False, exhausted=False)
+        raw = bytes(2 * 2 * 3)
+        packet = None
+
+        def advance(target):
+            decoder.target = target
+            return packet
+
+        decoder.advance.side_effect = advance
+
+        def tick(now, position, stamp, notice):
+            nonlocal packet
+            timer.monotonic.return_value = now
+            inbox.latest = {"source": "fixture", "state": "playing", "position": position, "sampled_at": now}
+            packet = None if stamp is None else (stamp, raw)
+            canvas.itemconfigure.reset_mock()
+            callback = root.after.call_args.args[1] if root.after.called else root.after_idle.call_args.args[0]
+            callback()
+            canvas.itemconfigure.assert_any_call("notice", text=notice, width=100)
+
+        def playback():
+            tick(0, 10, 10, "")
+            tick(.75, 10.74, 10.50, "")  # Late, still inside the 300 ms limit.
+            launch.assert_called_once()
+            tick(.85, 10.85, 10.53, "Synchronizing…")
+            canvas.itemconfigure.assert_any_call("picture", image="")
+            tick(.95, 10.94, 10.70, "")
+            tick(1.05, 3, None, "Synchronizing…")  # A real seek clears the old image immediately.
+            self.assertEqual(launch.call_count, 2)
+            canvas.itemconfigure.assert_any_call("picture", image="")
+            tick(1.15, 3.1, 3.08, "")
+            decoder.exhausted = True
+            tick(1.46, 3.41, None, "Synchronizing…")
+            canvas.itemconfigure.assert_any_call("picture", image="")
+            tick(1.48, 3.36, None, "")  # A clock correction brings the final frame back within range.
+            tick(5.48, 7.36, None, "Synchronizing…")
+            launch.assert_called_with("ffmpeg", "fixture", 7.36, (2, 2))
+
+        root.mainloop.side_effect = playback
+        with (patch.dict(sys.modules, {"tkinter": tk}), patch("PIL.ImageTk", create=True),
+              patch.object(video_window, "Inbox", return_value=inbox),
+              patch.object(video_window, "Decoder", return_value=decoder) as launch,
+              patch.object(video_window, "time", timer), patch.object(video_window, "_event")):
+            self.assertEqual(video_window.main(["--ffmpeg", "ffmpeg"]), 0)
 
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "Needs an FFmpeg executable")

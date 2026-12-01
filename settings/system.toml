@@ -22,6 +22,7 @@ max_wait_limit_to_get_song_length = 15
 supported_file_types = [
     ".wav",
     ".mp3",
+    ".mp4",
     ".mka",
     ".mkv",
     ".mpeg",

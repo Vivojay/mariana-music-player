@@ -16,7 +16,7 @@ braceexpand==0.1.7
     # via
     #   laion-clap
     #   webdataset
-certifi==2026.6.17
+certifi==2026.10.23
     # via
     #   httpcore
     #   httpx

@@ -770,7 +770,7 @@ def _capture_session_queue():
         service.mark_unsupported()
 
 
-LOCAL_MATCHER = LocalMediaMatcher(DATABASE)
+LOCAL_MATCHER = LocalMediaMatcher(DATABASE, display_paths=lambda: _sound_files)
 _LOCAL_COPY_HINTED_MEDIA_IDS: set[str] = set()
 _LOCAL_COPY_HINT_LOCK = threading.Lock()
 PREFERENCES = MediaPreferences(DATABASE)
@@ -919,6 +919,7 @@ VIDEO = LocalVideo(
     RUNTIME_PATHS.state('cache', 'video'), lambda: vas.controller.snapshot(),
     _publish_video_state,
     resolve_video=lambda media, resolved: vas.controller.resolvers.resolve_video(media, resolved),
+    download_folder=lambda: _download_destination(),
     enabled=lambda: DESKTOP_CONTROL.enabled or CLI_VIDEO.is_open,
     executable=_video_executable,
     youtube_cache_settings=SETTINGS.get('youtube video cache') if isinstance(SETTINGS.get('youtube video cache'), dict) else None,
@@ -1857,7 +1858,7 @@ def _library_media(index):
     return media
 
 
-def _indexed_local_playback_media(media):
+def _indexed_local_playback_media(media, *, queued=False):
     """Attach trusted library metadata for local playback presentation only."""
     if media is None or media.source != MediaSource.LOCAL:
         return media
@@ -1882,7 +1883,7 @@ def _indexed_local_playback_media(media):
         MediaChapter.from_dict(item)
         for item in normalize_chapters(metadata.get('chapters'), media.duration or metadata.get('duration'))
     ]
-    return MediaRef(
+    indexed = MediaRef(
         MediaSource.LOCAL,
         canonical_path,
         stable_id=library_id,
@@ -1895,6 +1896,9 @@ def _indexed_local_playback_media(media):
         capabilities=media.capabilities,
         chapters=chapters,
     )
+    if queued and indexed.stable_id != media.stable_id:
+        QUEUE.bind_indexed_local(media, indexed)
+    return indexed
 
 
 def _media_for_local_match(media):
@@ -1940,23 +1944,23 @@ def _show_local_copy_hint(media):
         result = LOCAL_MATCHER.match(candidate)
     except Exception:
         return None
-    if result.status != LocalMatchStatus.MATCHED or result.library_index is None:
+    if result.status != LocalMatchStatus.MATCHED:
         return result
     with _LOCAL_COPY_HINT_LOCK:
         if media_id in _LOCAL_COPY_HINTED_MEDIA_IDS:
             return result
         _LOCAL_COPY_HINTED_MEDIA_IDS.add(media_id)
+    item = f': library item {result.library_index}' if result.library_index is not None else ''
     IPrint(
-        f'Local copy available: library item {result.library_index}. '
-        'Run "media local-match current".',
+        f'Local copy available{item}. Run "media local-match current".',
         visible=visible,
     )
     return result
 
 
-def _play_queue_item(item):
-    global currentsong, current_media_type, isplaying, currentsong_length
-    media = item.media
+def _start_queue_item(item):
+    media = _indexed_local_playback_media(item.media, queued=True)
+    item.media = media
     _ensure_media_playable(media)
     items = QUEUE.items()
     position = next((index for index, queued in enumerate(items) if queued.queue_id == item.queue_id), -1)
@@ -1972,29 +1976,40 @@ def _play_queue_item(item):
         and media.album
         and any(neighbor.album == media.album and neighbor.artist == media.artist for neighbor in neighbors)
     )
-    try:
-        if media.source == MediaSource.LOCAL:
-            play_local_default_player(media.original_uri, _songindex=None, is_queue=True, media=media)
-        else:
-            vas.supervisor.play(media, origin='automatic')
-            _set_current_media_state(media)
-            _record_queue_history(media)
-            _show_local_copy_hint(media)
-    except Exception:
-        playback_diagnostics.record(2, 'queue.play_failed')
-        RECOMMENDER.record_event(media, 'failure')
-        action = QUEUE.mark_failure(item.queue_id)
-        if action == 'retry':
-            playback_diagnostics.record(2, 'queue.retry')
-            return _play_queue_item(item)
-        if action == 'skip':
-            playback_diagnostics.record(2, 'queue.skip_failed')
-            next_item = _advance_queue_to_playable()
-            if next_item:
-                return _play_queue_item(next_item)
-        raise
-    _record_successful_start(media)
-    _prefetch_after(item)
+    if media.source == MediaSource.LOCAL:
+        play_local_default_player(media.original_uri, _songindex=None, is_queue=True, media=media)
+    else:
+        vas.supervisor.play(media, origin='automatic')
+        _set_current_media_state(media)
+        _record_queue_history(media)
+        _show_local_copy_hint(media)
+
+
+def _play_queue_item(item):
+    skipped = set()
+    while True:
+        try:
+            _start_queue_item(item)
+        except PlaybackBlockedError:
+            raise
+        except Exception:
+            playback_diagnostics.record(2, 'queue.play_failed')
+            RECOMMENDER.record_event(item.media, 'failure')
+            action = QUEUE.mark_failure(item.queue_id)
+            if action == 'retry':
+                playback_diagnostics.record(2, 'queue.retry')
+                continue
+            if action == 'skip':
+                playback_diagnostics.record(2, 'queue.skip_failed')
+                skipped.add(item.queue_id)
+                next_item = _advance_queue_to_playable()
+                if next_item is not None and next_item.queue_id not in skipped:
+                    item = next_item
+                    continue
+            raise
+        _record_successful_start(item.media)
+        _prefetch_after(item)
+        return
 
 
 def _set_current_media_state(media):
@@ -2036,7 +2051,7 @@ def _prefetch_after(item):
             _autofill_preview = (item.queue_id, media.stable_id)
         else:
             return
-        vas.controller.prefetch(_indexed_local_playback_media(media) or media)
+        vas.controller.prefetch(_indexed_local_playback_media(media, queued=candidate is not None) or media)
     except Exception:
         playback_diagnostics.record(3, 'queue.prefetch_unavailable')
 
@@ -2564,9 +2579,10 @@ def _step_queue_playback(operation, count=1):
         STATION.mark_played(snapshot.media)
     item = None
     for _ in range(count):
-        item = _advance_queue_to_playable(previous=operation == 'previous')
-        if item is None:
+        candidate = _advance_queue_to_playable(previous=operation == 'previous')
+        if candidate is None:
             break
+        item = candidate
     if item:
         _play_queue_item(item)
     return item
@@ -2615,7 +2631,8 @@ def queue_command(arguments):
             if len(arguments) < 2:
                 raise QueueError('Usage: queue add <media>')
             position, value = None, ' '.join(arguments[1:])
-        item = QUEUE.add(_media_from_argument(value), position=position)
+        selected = _indexed_local_playback_media(_media_from_argument(value), queued=True)
+        item = QUEUE.add(selected, position=position)
         RECOMMENDER.record_event(item.media, 'manual_queue', candidate=Candidate(item.media))
         IPrint(f'Queued: {item.media.title or item.media.original_uri}', visible=visible)
     elif operation == 'remove':
@@ -3913,10 +3930,11 @@ def download_media_link_command(arguments):
 
 
 def _current_youtube_media():
-    if current_media_type == 0 and isinstance(currentsong, (tuple, list)) and len(currentsong) > 1:
-        return MediaRef(MediaSource.YOUTUBE, str(currentsong[1]), title=str(currentsong[0]))
     media = vas.controller.snapshot().media
     if media is None:
+        # Older backends can expose a (title, page URL, stream URL) tuple only.
+        if current_media_type == 0 and isinstance(currentsong, (tuple, list)) and len(currentsong) > 1:
+            return MediaRef(MediaSource.YOUTUBE, str(currentsong[1]), title=str(currentsong[0]))
         raise DownloadJobError('No media is currently active')
     if media.source == MediaSource.LOCAL:
         raise DownloadJobError('The active track is already stored locally and will not be downloaded again')
@@ -4023,6 +4041,34 @@ def _download_album_job(reference, values, *, quality, destination, yes):
         missing_only=missing_only,
         output_targets=output_targets,
     )
+
+
+def download_video_command(arguments):
+    assume_yes, values = _confirmation_bypass(arguments)
+    if len(values) > 1:
+        raise DownloadJobError('Usage: download-yv [YouTube URL] [y|yes|--yes]')
+
+    media = None if values else _current_youtube_media()
+    page = media.original_uri if media is not None else values[0]
+    video_id = id_if_url_is_of_yt_format(page)
+    if not video_id or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id):
+        raise DownloadJobError('Invalid YouTube URL for video download. Use a YouTube recording link.')
+    url = f'https://www.youtube.com/watch?v={video_id}'
+    label = media.title if media is not None and media.title else url
+    if not assume_yes:
+        answer = input(f'Download YouTube video "{label}"? (y/N): ').strip().casefold()
+        while answer not in {'', 'y', 'yes', 'n', 'no'}:
+            answer = input('Please enter yes or no: ').strip().casefold()
+        if answer not in {'y', 'yes'}:
+            IPrint('Video download cancelled.', visible=visible)
+            return
+
+    SAY(visible=visible, display_message='YouTube video download started in this Mariana session.',
+        log_message='Download confirmed and initiated', log_priority=3)
+    start_youtube_download({
+        'SETTINGS': SETTINGS, 'SYSTEM_SETTINGS': SYSTEM_SETTINGS, 'media_urls': url,
+        'typ': 1, 'quality': None, 'make_separate_mariana_dl_dir': None, 'dry_run': False,
+    })
 
 
 def download_audio_command(arguments):
@@ -4647,8 +4693,8 @@ def radio_command(arguments):
             f'peak={vas.controller.live_true_peak_dbtp:g} dBTP; LRA={vas.controller.live_lra:g}',
             visible=visible,
         )
-    elif operation == 'credentials' and len(arguments) >= 3:
-        action = arguments[1].lower()
+    elif operation == 'credentials':
+        action = arguments[1].lower() if len(arguments) > 1 else ''
         values = list(arguments[2:])
         yes = False
         if action == 'delete':
@@ -7854,13 +7900,11 @@ def media_command(arguments):
         result = LOCAL_MATCHER.match(_media_for_local_match(snapshot.media))
         if result.status == LocalMatchStatus.MATCHED:
             label = ' - '.join(value for value in (result.artist, result.title) if value)
-            IPrint(
-                f'Local copy found: library item {result.library_index} - {label or "Local media"}',
-                visible=visible,
-            )
+            item = f'library item {result.library_index}' if result.library_index is not None else 'indexed file'
+            IPrint(f'Local copy found: {item} - {label or "Local media"}', visible=visible)
             confidence = result.confidence.value if result.confidence else 'Strong match'
             IPrint(f'Confidence: {confidence}', visible=visible)
-            IPrint(f'Use "path {result.library_index}" to reveal its local path.', visible=visible)
+            IPrint(f'Use "library info {result.library_id}" for this file. Its path is in canonical_path.', visible=visible)
         elif result.status == LocalMatchStatus.AMBIGUOUS:
             IPrint('Multiple strong local candidates exist; no match was selected.', visible=visible)
         elif result.status == LocalMatchStatus.UNSUPPORTED:
@@ -9544,6 +9588,18 @@ def navigation_command(command, arguments):
     raise ValueError(f'Unsupported navigation collection: {request.scope.value}')
 
 
+def _queue_preview_title(media):
+    fallback = None
+    if media.source == MediaSource.LOCAL:
+        path = Path(media.original_uri)
+        try:
+            if path.is_file():
+                fallback = path.stem
+        except OSError:
+            pass
+    return _blocked_label(_media_display_label(media, fallback), media)
+
+
 def _navigate_active_queue(command, offset):
     """Preview or play a queue-relative item when queue and playback agree."""
     current = QUEUE.current()
@@ -9584,10 +9640,7 @@ def _navigate_active_queue(command, offset):
     position_label = f'queue {target_position + 1}/{len(items)}'
     if library_index != 'N/A':
         position_label += f' (library #{library_index})'
-    title = _blocked_label(
-        _media_display_label(target.media),
-        target.media,
-    )
+    title = _queue_preview_title(target.media)
     IPrint(
         f'@{command[0]} {colored.fg("light_red")}{position_label}'
         f'{colored.fg("aquamarine_3")} | {title}{colored.attr("reset")}',
@@ -9603,6 +9656,7 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
 
     selected_path = None
     missing_file = False
+    audio_started = False
     try:
         selected_path = Path(songpath[0] if isinstance(songpath, list) else songpath)
         if not selected_path.is_file():
@@ -9615,7 +9669,9 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
             QUEUE.jump(queue_position)
         if media is None:
             media = MediaRef(MediaSource.LOCAL, str(selected_path.resolve()))
-        media = _indexed_local_playback_media(media)
+        media = _indexed_local_playback_media(
+            media, queued=is_queue or (queue_item is not None and queue_item.media.stable_id == media.stable_id),
+        )
         _ensure_media_playable(media)
         vas.set_media(_type='local', localpath=songpath)
         # Preserve the library/queue stable ID through decoder completion.
@@ -9628,6 +9684,7 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
             # This WAV has already been opened and verified. The supervisor returns after
             # the decoder buffers and the controller accepts the audio output.
             vas.supervisor.play(media, probe=False, origin='cli')
+        audio_started = True
         _finish_cli_video_request(media, presentation)
         vas.player.audio_set_volume(int(cached_volume*100))
 
@@ -9708,8 +9765,11 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
         advice = 'The file is missing or unavailable. Check it and refresh the library.' if missing_file else (
             'Check the file and audio output, or choose another track.'
         )
+        message = f'Failed to play selected track “{title}”. {advice}'
+        if is_queue and not audio_started:
+            raise PlaybackError(message) from error
         SAY(visible=visible,
-            display_message=f'Failed to play selected track “{title}”. {advice}',
+            display_message=message,
             log_message=f'Local playback failed ({type(error).__name__})',
             log_priority=2,)
 
@@ -9783,19 +9843,23 @@ def playpausetoggle(
 
     try:
         pausing = snapshot.state in (PlaybackState.PLAYING, PlaybackState.CROSSFADING)
-        if not pausing:
-            vas.media_player(action='pausetoggle', origin=action_origin)
-            vas.player.audio_set_volume(0)
-        if use_multi:
-            vol_trans_process_spawn()
-        else:
-            voltransition(initial=cached_volume if pausing else 0,
-                          final=0 if pausing else cached_volume,
-                          transition_time=transition_time * softtoggle,
-                          disablecaching=True,
-                          show_progress=show_progress)
-        if pausing:
-            vas.media_player(action='pausetoggle', origin=action_origin)
+        try:
+            if not pausing:
+                vas.player.audio_set_volume(0)
+                vas.media_player(action='pausetoggle', origin=action_origin)
+            if use_multi and pausing:
+                vol_trans_process_spawn()
+            else:
+                voltransition(initial=cached_volume if pausing else 0,
+                              final=0 if pausing else cached_volume,
+                              transition_time=transition_time * softtoggle,
+                              disablecaching=True,
+                              show_progress=show_progress)
+            if pausing:
+                vas.media_player(action='pausetoggle', origin=action_origin)
+        finally:
+            # A seek or replay can resume the controller without another CLI fade.
+            vas.player.audio_set_volume(cached_volume * 100)
         if visible:
             print(' ' * 12, end='\r')
         IPrint("|| Paused" if pausing else "|> Resumed", visible=visible)
@@ -11212,6 +11276,7 @@ def process(command):
             'station': station_command,
             'similar': similarity_command,
             'download-ya': download_audio_command,
+            'download-yv': download_video_command,
             'rate': rating_command,
             'rating': rating_command,
             '.rating': lambda values: rating_command(values, play=True),
@@ -11248,6 +11313,7 @@ def process(command):
             except (
                 AlbumError,
                 DownloadJobError,
+                FocusModeError,
                 LibraryError,
                 PlaybackError,
                 StationError,
@@ -11894,85 +11960,6 @@ def process(command):
                 f'  {colored.fg("magenta_3a")}download-ml:{colored.fg("light_sky_blue_1")} Download custom media link'
                 f'{colored.attr("reset")}\n',
                 log_message="\"download-('ys'|'yv'|'ml')\" command assumed to be misspelled", log_priority=3)
-
-        # Download current/custom YouTube media (as video with audio)
-        elif commandslist[0].lower() == 'download-yv':
-            # TODO - Add way for user to customize download settings...
-            continue_dl = False
-            confirm_dl = False
-            url = None
-            try:
-                assume_yes, download_values = _confirmation_bypass(commandslist[1:])
-            except ValueError as error:
-                SAY(visible=visible, display_message=_command_rejection(raw_command, str(error)), log_message=str(error), log_priority=2)
-                return None
-            if len(download_values) > 1:
-                SAY(
-                    visible=visible,
-                    display_message='Usage: download-yv [YouTube URL] [y|yes|--yes]',
-                    log_message='Invalid video-download confirmation bypass',
-                    log_priority=2,
-                )
-                return None
-            commandslist = [commandslist[0], *download_values]
-
-            if len(commandslist) == 1: # Download current/custom YouTube media
-                if current_media_type is None:
-                    SAY(visible=visible,
-                        log_message='Cannot download locally available audios',
-                        display_message='Whoops! Looks like you\'re trying to download a audio already present in your local storage',
-                        log_priority = 3)
-
-                else:
-                    if currentsong is not None:
-                        url = currentsong[1]
-                        continue_dl = True
-                    else:
-                        url = None
-                        IPrint("No audio currently playing", visible=visible)
-
-            elif len(commandslist) == 2:
-                url = commandslist[1]
-                if id_if_url_is_of_yt_format(url) is not None:
-                    IPrint('Attempting to download YouTube video from:\n  '
-                          f'{colored.fg("sandy_brown")}@ {colored.fg("orchid_2")}{url}{colored.attr("reset")}',
-                          visible=visible)
-                    continue_dl = True
-                else:
-                    SAY(visible=visible,
-                        log_message=f'Invalid YouTube URL for video download: {url}',
-                        display_message=f'Invalid YouTube URL for video download: {url}',
-                        log_priority = 3)
-
-            if len(commandslist) in [1, 2] and url:
-                download_parmeters = {
-                    "SETTINGS": SETTINGS,
-                    "SYSTEM_SETTINGS": SYSTEM_SETTINGS,
-                    "media_urls": url,
-                    "typ": 1,
-                    "quality": None,
-                    "make_separate_mariana_dl_dir": None,
-                    "dry_run": False,
-                }
-
-                if continue_dl:
-                    confirm_dl = 'yes' if assume_yes else input(
-                        "Do you want to confirm VIDEO download? (y/n): "
-                    ).lower().strip()
-                    while confirm_dl not in ['y', 'n', 'yes', 'no']:
-                        confirm_dl = input("[INVALID RESPONSE] Do you want to confirm VIDEO download? (y/n): ").lower().strip()
-
-                    if confirm_dl in ['yes', 'y']:
-                        confirm_dl = True
-                    else:
-                        confirm_dl = False
-
-                if confirm_dl:
-                    SAY(visible=visible,
-                        log_message='Download confirmed and initiated',
-                        display_message='YouTube video download started in this Mariana session.',
-                        log_priority = 3)
-                    start_youtube_download(download_parmeters)
 
         elif commandslist[0].lower() == 'download-ya':
             # TODO - Add way for user to customize download settings...
@@ -12897,6 +12884,12 @@ def prompt_text():
     has_active_label = status_projection.media_id is not None and status_projection.display_state != 'Stopped'
     if has_active_label:
         title = _status_media_label(status_projection)
+        if status_projection.source == 'local' and status_projection.title == 'Local media':
+            active = vas.controller.snapshot().media
+            if active is not None and active.stable_id == status_projection.media_id:
+                basename = sanitize_presence_text(Path(active.original_uri).stem)
+                if basename:
+                    title = f'{status_projection.artist} — {basename}' if status_projection.artist else basename
         prefix = f'[{status_projection.library_index}] ' if status_projection.library_index else ''
         first = (
             ink('magenta') + '┏━' +

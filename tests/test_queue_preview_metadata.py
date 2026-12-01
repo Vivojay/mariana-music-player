@@ -116,3 +116,12 @@ def test_queue_preview_preserves_safe_fallbacks(monkeypatch, preview_queue, sour
     assert f"| {expected}" in output
     assert uri not in output
     assert "https://private.test" not in output
+
+
+def test_existing_unindexed_queue_preview_names_only_the_file(monkeypatch, tmp_path, preview_queue):
+    audio = tmp_path / "Second tune.mp3"
+    audio.touch()
+    monkeypatch.setattr(main.LIBRARY, "info", lambda _: None)
+    output = preview_queue(MediaRef(MediaSource.LOCAL, str(audio)))
+    assert "| Second tune" in output
+    assert str(tmp_path) not in output

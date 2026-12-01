@@ -52,7 +52,7 @@ def test_media_local_match_prints_safe_selected_result(monkeypatch, local_match_
     assert output == [
         "Local copy found: library item 7 - Artist - Track",
         "Confidence: Exact source",
-        'Use "path 7" to reveal its local path.',
+        'Use "library info library-safe-id" for this file. Its path is in canonical_path.',
     ]
     joined = " ".join(output).casefold()
     assert "youtube.com" not in joined

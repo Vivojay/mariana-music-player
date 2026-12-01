@@ -444,7 +444,12 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(
         PlaybackState.PLAYING if main.isplaying else PlaybackState.PAUSED, media=media,
     ))
-    monkeypatch.setattr(main, "voltransition", lambda **kwargs: transitions.append(kwargs))
+    def fade(**kwargs):
+        transitions.append(kwargs)
+        player.audio_set_volume(round(kwargs["final"] * 100))
+
+    monkeypatch.setattr(main, "cached_volume", 0.37)
+    monkeypatch.setattr(main, "voltransition", fade)
     monkeypatch.setattr(main, "purge_old_lyrics_if_exist", lambda: actions.append("purge"))
     monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
     monkeypatch.setattr(main, "currentsong", "track.mp3")
@@ -453,6 +458,7 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
 
     main.playpausetoggle(transition_time=0)
     assert main.isplaying is False
+    assert player.volume == 37  # Replay can resume the decoder directly after this fade.
     main.playpausetoggle(transition_time=0)
     assert main.isplaying is True
     main.fade_in_out(finalvol=0, fade_duration=0)

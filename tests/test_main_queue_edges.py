@@ -438,3 +438,40 @@ def test_direct_local_media_aligns_with_its_queue_identity(monkeypatch, tmp_path
 
         assert queue.current().media.stable_id == "library-second"
         assert main.vas.current_media.stable_id == "library-second"
+
+
+def test_local_queue_failure_skips_once_without_counting_a_start(monkeypatch, tmp_path):
+    with MarianaDatabase(tmp_path / "missing.db") as db:
+        queue = PersistentQueue(db)
+        monkeypatch.setattr(main, "QUEUE", queue)
+        monkeypatch.setattr(main, "_ensure_media_playable", lambda _media: None)
+        monkeypatch.setattr(main, "_is_media_blocked", lambda _media: False)
+        monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *_: None)
+        monkeypatch.setattr(main.LIBRARY.loudness, "get", lambda _: None)
+        starts = []
+        monkeypatch.setattr(main, "_record_successful_start", starts.append)
+        for name in ("absent-one", "absent-two"):
+            queue.add(MediaRef(MediaSource.LOCAL, str(tmp_path / f"{name}.wav")))
+        queue.set_repeat("all")
+        with pytest.raises(main.PlaybackError, match="missing or unavailable"):
+            main._play_queue_item(queue.jump(0))
+        assert [item.attempts for item in queue.items()] == [1, 1]
+        assert not starts
+
+
+def test_binding_pre_index_queue_preserves_occurrence_and_uses_region_identity(monkeypatch, tmp_path):
+    path = str(tmp_path / "test.mp4")
+    media = MediaRef(MediaSource.LOCAL, path)
+    monkeypatch.setattr(main.LIBRARY, "info", lambda _: {
+        "state": "available", "library_id": "indexed-id", "canonical_path": path, "metadata": {"title": "Track"},
+    })
+    with MarianaDatabase(tmp_path / "legacy.db") as db:
+        queue = PersistentQueue(db)
+        monkeypatch.setattr(main, "QUEUE", queue)
+        original = queue.add(media)
+        queue.jump(0)
+        enriched = main._indexed_local_playback_media(media, queued=True)
+        assert enriched.stable_id == "indexed-id" and enriched.title == "Track"
+        assert queue.current().queue_id == original.queue_id
+        assert queue.current().media.stable_id == enriched.stable_id
+        assert queue.playback_position(enriched.stable_id) == (1, 1)

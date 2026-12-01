@@ -19,6 +19,9 @@ from .video_filters import DEFAULT as DEFAULT_FILTER
 from .video_filters import filter_image, parse_filter
 
 FPS = 25
+MAX_FRAME_LAG = .30
+MAX_FRAME_LEAD = .18
+MAX_SEQUENTIAL_ADVANCE = 2.0
 # CachedVideoProxy creates its token with secrets.token_urlsafe(24).
 _PROXY = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/[A-Za-z0-9_-]{32}/media")
 
@@ -62,8 +65,28 @@ class Clock:
         return self.position + min(.4, max(0., now - self.sampled_at)) * self.rate
 
     def jumped(self, previous):
+        # Two audio samples can span missed heartbeats. Only the display
+        # extrapolation is capped. Audio can advance throughout that interval.
+        elapsed = max(0., self.sampled_at - previous.sampled_at)
+        expected = previous.position + elapsed * previous.rate
         tolerance = .14 if previous.rate else .5 / FPS
-        return abs(self.position - previous.at(self.sampled_at)) > tolerance
+        return abs(self.position - expected) > tolerance
+
+
+def _handoff_shift(previous, current, old_clock, new_clock):
+    """Translate a frame stamp only for continuous playback between two cached windows."""
+    if (previous is None or old_clock is None or previous.get("state") != "playing"
+            or current.get("state") != "playing" or not current.get("media_id")
+            or previous.get("media_id") != current["media_id"]
+            or previous.get("revision") != current.get("revision")
+            or previous.get("source") == current.get("source")):
+        return None
+    old_start, new_start = previous.get("window_start"), current.get("window_start")
+    if old_start is None or new_start is None:
+        return None
+    shift = old_start - new_start
+    translated = Clock(old_clock.position + shift, old_clock.sampled_at, old_clock.rate)
+    return None if new_clock.jumped(translated) else shift
 
 
 class PictureBudget:
@@ -76,7 +99,7 @@ class PictureBudget:
         return (1280 >> self.level, 720 >> self.level)
 
     def should_downsize(self, delay, now):
-        if delay < .30:
+        if delay <= MAX_FRAME_LAG:
             self.behind_since = None
         elif self.behind_since is None:
             self.behind_since = now
@@ -231,16 +254,20 @@ def main(argv=None):
     overlay_drawn = None
     last_offer = 0.
 
-    def reset():
+    def reset(handoff_shift=None):
         nonlocal decoder, photo, shown_at, last_frame, reported, announced
         nonlocal overlay_epoch
         if decoder is not None:
             decoder.close()
             decoder = None
-        canvas.itemconfigure(picture, image="")
+        if handoff_shift is not None and last_frame is not None and shown_at is not None:
+            last_frame = (last_frame[0] + handoff_shift, last_frame[1])
+            shown_at += handoff_shift
+        else:
+            canvas.itemconfigure(picture, image="")
+            photo = shown_at = last_frame = None
         canvas.delete("detections")
         overlay_epoch += 1
-        photo = shown_at = last_frame = None
         announced = reported = False
 
     def tick():
@@ -267,7 +294,7 @@ def main(argv=None):
                 new_clock = Clock.read(sample, now)
                 key = (sample.get("source"), sample.get("media_id"), sample.get("revision"))
                 if key != identity or (clock is not None and new_clock.jumped(clock)):
-                    reset()
+                    reset(_handoff_shift(previous, sample, clock, new_clock))
                     budget.behind_since = None
                 if identity is not None and key[1] != identity[1]:
                     budget = PictureBudget()
@@ -299,23 +326,26 @@ def main(argv=None):
             source = sample.get("source")
             if source and clock is not None and sample.get("state") != "idle":
                 target = clock.at(now)
+                # After a long suspension the sequential decoder would otherwise
+                # have to read every skipped frame before showing a picture again.
+                if decoder is not None and target - decoder.target > MAX_SEQUENTIAL_ADVANCE:
+                    reset()
                 if decoder is None:
                     decoder = Decoder(args.ffmpeg, source, target, render_size or size)
                 frame = decoder.advance(target)
                 if frame is not None:
-                    stamp, raw = frame
-                    if budget.should_downsize(target - stamp, now):
+                    if budget.should_downsize(target - frame[0], now):
                         reset()
                         last_size = render_size = _size(width, height, budget.limits())
                         root.after(12, guarded_tick)
                         return
-                    # Never paint obsolete frames while the decoder catches up after a seek.
-                    if abs(target - stamp) <= .18:
-                        last_frame = frame
-                    else:
-                        frame = None
-                if last_frame is not None and (frame is not None or selection != drawn_filter):
-                    stamp, raw = last_frame
+                    last_frame = frame
+                # Check held frames too, including the final frame after decoder EOF.
+                visible_frame = last_frame
+                if visible_frame is not None and not -MAX_FRAME_LEAD <= target - visible_frame[0] <= MAX_FRAME_LAG:
+                    visible_frame = None
+                if visible_frame is not None and (visible_frame[0] != shown_at or selection != drawn_filter):
+                    stamp, raw = visible_frame
                     img = filter_image(Image.frombytes("RGB", decoder.size, raw), selection)
                     display_size = _size(width, height, (2560, 1440))
                     if decoder.size != display_size:
@@ -327,14 +357,12 @@ def main(argv=None):
                         _event("showing")
                         announced = True
                     canvas.itemconfigure(picture, image=photo)
-                if shown_at is not None and not decoder.exhausted and target - shown_at > .30:
-                    # The CPU or network may be stalled. Hide stale pictures until
-                    # the decoder delivers a frame near the authoritative playhead.
+                elif visible_frame is None and photo is not None:
                     canvas.itemconfigure(picture, image="")
-                    photo = shown_at = last_frame = None
-                if (detector and detector.snapshot()[0] == "ready" and last_frame is not None
+                    photo = shown_at = None
+                if (detector and detector.snapshot()[0] == "ready" and visible_frame is not None
                         and detector_setting[1] and now - last_offer >= .25):
-                    stamp, raw = last_frame
+                    stamp, raw = visible_frame
                     sample_key = (detector_setting[0], overlay_epoch, stamp)
                     if sample_key != latest_probe and detector.offer(Image.frombytes("RGB", decoder.size, raw), overlay_epoch, stamp):
                         latest_probe, last_offer = sample_key, now
@@ -353,7 +381,7 @@ def main(argv=None):
                 if status != detection_status:
                     _event("detector", version=status[0], state=status[1])
                     detection_status = status
-                if (not source or last_frame is None or not result or result[0] != overlay_epoch
+                if (not source or photo is None or not result or result[0] != overlay_epoch
                         or abs(target - result[1]) > .75):
                     result = None
                 displayed = (result, width, height, overlay_epoch)

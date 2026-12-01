@@ -383,3 +383,15 @@ def test_queue_move_permutations_preserve_unique_order(tmp_path: Path):
             assert [item.position for item in items] == list(range(5))
 
         verify_permutation()
+
+
+def test_consuming_last_item_wraps_to_first_remaining_occurrence(tmp_path):
+    with MarianaDatabase(tmp_path / "wrap.db") as db:
+        queue = PersistentQueue(db)
+        first, middle, _last = [queue.add(media(name)) for name in ("one", "two", "three")]
+        queue.set_repeat("all")
+        queue.set_consume(True)
+        queue.jump(2)
+        assert queue.next() == first
+        assert queue.current() == first
+        assert [item.queue_id for item in queue.items()] == [first.queue_id, middle.queue_id]

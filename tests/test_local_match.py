@@ -39,12 +39,13 @@ def _library_row(
     root: Path,
     library_id: str,
     *,
+    filename: str | None = None,
     metadata: dict | None = None,
     fingerprint: str | None = None,
     fingerprint_duration: float | None = None,
     state: str = "available",
 ) -> Path:
-    path = root / f"{library_id}.mp3"
+    path = root / (filename or f"{library_id}.mp3")
     path.write_bytes(b"media")
     root_id = "root"
     with database.transaction() as connection:
@@ -111,6 +112,53 @@ def test_exact_youtube_id_and_safe_canonical_url_matches(matcher):
     )
     result = service.match(_online("https://soundcloud.com/artist/track?utm_source=share"))
     assert result.status == LocalMatchStatus.MATCHED
+
+
+def test_cli_match_and_path_agree_after_the_database_and_display_list_diverge(matcher, monkeypatch):
+    import main
+    from mariana.library import LibraryCatalog
+    from mariana.models import PlaybackSnapshot, PlaybackState
+
+    database, _, root = matcher
+    first, second, added = [_library_row(database, root, name) for name in ("A", "B", "C")]
+    media = _online("https://www.youtube.com/watch?v=1-_PpsTS1_E", artist="Caroline Smith")
+    library_id = "12345678123442348234123456789012"
+    caroline = _library_row(database, root, library_id, filename="Caroline Smith.mp3",
+                            metadata={"youtube_id": "1-_PpsTS1_E"})
+    charlotte = _library_row(database, root, "other", filename="Charlotte Lawrence.mp3",
+                             metadata={"youtube_id": "gcMwQ_aDi_g"})
+    paths = [str(p) for p in (first, second, caroline, charlotte)]
+    output = []
+    monkeypatch.setattr(main, "_sound_files", paths)
+    monkeypatch.setattr(main, "_LOCAL_COPY_HINTED_MEDIA_IDS", set())
+    monkeypatch.setattr(main.LOCAL_MATCHER, "database", database)
+    monkeypatch.setattr(main, "LIBRARY", LibraryCatalog(database, library_file=root / "lib.lib"))
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(PlaybackState.PLAYING, media=media))
+    monkeypatch.setattr(main, "IPrint", lambda line, **kwargs: output.append(str(line)))
+
+    assert main.LIBRARY.info("4")["canonical_path"] == str(caroline)
+    main.process("path 4")
+    assert output.pop() == str(charlotte)
+    assert main._show_local_copy_hint(media).library_index == 3
+    match = main.media_command(["local-match", "current"])
+    assert match.library_id == library_id and match.library_index == 3
+    assert any("library item 3" in line for line in output)
+    main.process(f"path {match.library_index}")
+    assert output.pop() == str(caroline)
+
+    # Capture the printed command, then change the terminal's list before following it.
+    lookup = output[-1].split('"')[1]
+    assert lookup == f"library info {library_id}"
+    monkeypatch.setattr(main, "_sound_files", [str(added), str(charlotte)])
+    output.clear()
+    main._LOCAL_COPY_HINTED_MEDIA_IDS.clear()
+    assert main._show_local_copy_hint(media).library_index is None
+    assert output == ['Local copy available. Run "media local-match current".']
+    unnumbered = main.media_command(["local-match", "current"])
+    assert unnumbered.library_id == library_id and unnumbered.library_index is None
+    assert all("library item" not in line and str(root) not in line for line in output)
+    main.library_command(lookup.split()[1:])
+    assert json.loads(output[-1])["canonical_path"] == str(caroline)
 
 
 def test_secret_bearing_url_is_not_source_evidence(matcher):

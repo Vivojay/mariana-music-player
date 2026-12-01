@@ -23,4 +23,4 @@ toml==0.10.2
 tqdm==4.68.4
 truststore==0.10.4
 watchdog==6.0.0
-yt-dlp[default]==2026.7.4
+yt-dlp[default]==2026.11.23

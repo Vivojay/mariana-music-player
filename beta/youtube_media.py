@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from beta import extractor_fallback
 from mariana.chapters import normalize_chapters
 from mariana.extractor_urls import youtube_recording_id
-from mariana.media_details import normalized_provider_metadata
+from mariana.media_details import MediaDiagnosticLogger, normalized_provider_metadata
 from mariana.models import MediaSource, canonical_uri
 from mariana.toolchain import find_javascript_runtime
 from mariana.video_sources import VideoTracks
@@ -118,6 +118,7 @@ def _options(**overrides: Any) -> dict[str, Any]:
         "quiet": True,
         "no_warnings": True,
         "skip_download": True,
+        "logger": MediaDiagnosticLogger(__name__),
         "noplaylist": True,
     }
     browser_profile = overrides.pop("browser_profile", None)
@@ -143,6 +144,8 @@ def _extract(query: str, **options: Any) -> Mapping[str, Any]:
 # Keep those workers bounded and discard the results once the caller has left.
 _PYTHON_BUDGET = 10.0
 _YOUTUBE_AUDIO_BUDGET = 45.0
+# Leave room inside LocalVideo's 30s resolution deadline for delivery to the host.
+_YOUTUBE_PICTURE_BUDGET = 28.0
 _LOOKUPS = threading.BoundedSemaphore(4)
 
 
@@ -219,14 +222,20 @@ def _stale_transport(info: Mapping[str, Any]) -> bool:
 
 def _playback_extract(
     url: str, *, format: str, browser_profile: str | None, youtube_audio: bool = False,
+    youtube_picture: bool = False,
 ) -> Mapping[str, Any]:
     options = {"format": format, "browser_profile": browser_profile, "socket_timeout": 8,
                "retries": 0, "extractor_retries": 0, "geo_bypass": False}
     stale_message = "The provider returned an expired media link. Select the recording again later."
     deadline = time.monotonic() + _YOUTUBE_AUDIO_BUDGET if youtube_audio else None
+    if youtube_picture:
+        deadline = time.monotonic() + _YOUTUBE_PICTURE_BUDGET
     first = _start_playback_lookup(url, options)
     try:
-        result = _read_playback_lookup(first, _PYTHON_BUDGET)
+        timeout = _PYTHON_BUDGET
+        if youtube_picture and deadline is not None:
+            timeout = min(timeout, max(0.0, deadline - time.monotonic()))
+        result = _read_playback_lookup(first, timeout)
     except (YouTubeError, OSError, ModuleNotFoundError) as error:
         if not extractor_fallback.retryable(error):
             raise
@@ -239,7 +248,15 @@ def _playback_extract(
             raise YouTubeError("Install yt-dlp in Mariana or configure MARIANA_YTDLP_BINARY. Anonymous public videos may also use MARIANA_YOUTUBE_DL_BINARY.") from error
         if deadline is not None and isinstance(error, _LookupDeadline):
             # A longer wait for the first worker does not consume a second lookup.
-            result = _read_playback_lookup(first, max(0.0, deadline - time.monotonic()))
+            try:
+                result = _read_playback_lookup(first, max(0.0, deadline - time.monotonic()))
+            except (YouTubeError, OSError) as late_error:
+                # A completed transient picture failure can use the second attempt.
+                # A caller deadline or a provider denial cannot.
+                if (not youtube_picture or isinstance(late_error, _LookupDeadline)
+                        or not extractor_fallback.retryable(late_error)):
+                    raise
+                result = None
         else:
             result = None
     if result is not None:
@@ -566,6 +583,7 @@ def resolve_video_tracks(
             "bestvideo[height<=720][protocol=https]+bestaudio[protocol=https]/best[height<=720][protocol=https]"
         ),
         browser_profile=browser_profile,
+        youtube_picture=native and youtube_recording_id(url) is not None,
     )
     return _selected_video_tracks(info, info.get("requested_formats") or [info], native=native)
 

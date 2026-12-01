@@ -114,11 +114,20 @@ class MediaDiagnosticLogger:
 
     def __init__(self, name: str) -> None:
         self._logger = logging.getLogger(name)
+        self._reported_n_challenge = False
 
     def debug(self, message: str) -> None:
         self._logger.debug("%s", display_media_error(message))
 
     def warning(self, message: str) -> None:
+        first_line = message.partition("\n")[0].casefold()
+        if first_line.startswith("[youtube]") and (
+            "error solving n challenge" in first_line or "n challenge solving failed" in first_line
+        ):
+            if self._reported_n_challenge:
+                return
+            self._reported_n_challenge = True
+            message = "YouTube could not verify some formats. Other formats may still be available."
         self._logger.warning("%s", display_media_error(message))
 
     def error(self, message: str) -> None:

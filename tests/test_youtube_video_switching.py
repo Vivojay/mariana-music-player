@@ -59,6 +59,19 @@ def track(uri="https://cdn.example/video?signature=private"):
     return VideoTrack(uri, codec="avc1.640028", format_id="137", container="mp4", width=1920, height=1080, fps=60)
 
 
+def test_picture_timeout_names_the_picture_retry_command(monkeypatch):
+    from beta import youtube_media
+    from mariana.sources import ResolverRegistry
+
+    def timeout(*args, **kwargs):
+        raise TimeoutError("picture request timed out")
+
+    monkeypatch.setattr(youtube_media, "resolve_video_tracks", timeout)
+    media = MediaRef(MediaSource.YOUTUBE, "https://www.youtube.com/watch?v=1-_PpsTS1_E")
+    with pytest.raises(VideoSourceError, match=r"YouTube picture lookup timed out.*video open"):
+        ResolverRegistry().resolve_video(media)
+
+
 def test_cache_reuses_overlapping_ranges_across_viewers_and_signed_url_refresh(monkeypatch):
     requests, _ = origin(monkeypatch)
     cache = VideoByteCache()

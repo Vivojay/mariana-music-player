@@ -67,6 +67,17 @@ def test_focus_status_reports_every_activation_prerequisite(monkeypatch):
     assert "Firebase=ready" in printed[0]
 
 
+def test_focus_status_explains_unavailable_keychain(monkeypatch):
+    def unavailable():
+        raise main.FocusModeError("The operating-system credential store is unavailable")
+
+    messages = []
+    monkeypatch.setattr(main.FOCUS_MODE, "status", unavailable)
+    monkeypatch.setattr(main, "SAY", lambda **kwargs: messages.append(kwargs["display_message"]))
+    main.process("focus status")
+    assert "operating-system credential store is unavailable" in messages[-1]
+
+
 def test_focus_on_uses_only_the_selected_approved_video_identity(monkeypatch):
     calls = []
     activation = FocusActivation("abcdefghijk")

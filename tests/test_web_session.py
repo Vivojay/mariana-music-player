@@ -232,7 +232,10 @@ def test_session_approval_local_commands_and_browser_controls():
             assert first["session"]["mode"] == "session" and first["session"]["shareOutput"]
             assert first["job"]["output"] == "output help lyrics"
             failed = run("test failure")["job"]
-            assert failed["ok"] is False and "mariana.web_session.invoke" in failed["details"]
+            assert failed["ok"] is False and any(
+                line.startswith("mariana.web_session.") and " (line " in line
+                for line in failed["details"].splitlines()
+            )
             assert "sample" not in str(failed) and "/private/" not in str(failed)
             assert run("queue list")["job"]["output"] == "output queue list"
             terminal.put("test failure")

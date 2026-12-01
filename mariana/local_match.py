@@ -7,6 +7,7 @@ import math
 import os
 import re
 import unicodedata
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -150,9 +151,16 @@ def _path_key(value: object) -> str:
 class LocalMediaMatcher:
     """Match one finite online item without resolving, fingerprinting, or writing."""
 
-    def __init__(self, database: MarianaDatabase, *, verify_final_path: bool = True) -> None:
+    def __init__(
+        self,
+        database: MarianaDatabase,
+        *,
+        verify_final_path: bool = True,
+        display_paths: Callable[[], Sequence[str]] | None = None,
+    ) -> None:
         self.database = database
         self.verify_final_path = verify_final_path
+        self.display_paths = display_paths
 
     def match(self, media: MediaRef | None) -> LocalMatchResult:
         duration = _positive_duration(media.duration) if media is not None else None
@@ -260,11 +268,22 @@ class LocalMediaMatcher:
         index, row, metadata = row_by_id[library_id]
         if self.verify_final_path and not Path(row["canonical_path"]).is_file():
             return LocalMatchResult(LocalMatchStatus.NO_MATCH)
+        display_index: int | None = index
+        if self.display_paths is not None:
+            matched_path = os.path.normcase(os.path.abspath(row["canonical_path"]))
+            display_index = next(
+                (
+                    number
+                    for number, path in enumerate(self.display_paths(), 1)
+                    if os.path.normcase(os.path.abspath(path)) == matched_path
+                ),
+                None,
+            )
         strongest = min(evidence, key=lambda item: item.priority)
         return LocalMatchResult(
             LocalMatchStatus.MATCHED,
             library_id=library_id,
-            library_index=index,
+            library_index=display_index,
             title=_safe_display(media.title)
             or _safe_display(metadata.get("title"), fallback="Local media"),
             artist=_safe_display(media.artist) or _safe_display(metadata.get("artist")),

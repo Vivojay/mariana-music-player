@@ -2450,9 +2450,9 @@ class PlaybackController:
             return self._resolved.playback_uri if self._resolved else None
 
     @operation("volume")
-    def set_volume(self, value: float) -> None:
+    def set_volume(self, value: float, *, percent: bool = False) -> None:
         value = float(value)
-        if value > 1:
+        if percent or value > 1:
             value /= 100
         if not 0 <= value <= 2:
             raise ValueError("Volume must be between 0 and 200 percent")

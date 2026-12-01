@@ -48,6 +48,7 @@ public final class MainActivity extends Activity {
         ASSETS.put("recording-canvas.js","application/javascript");
         ASSETS.put("feed-advisories.js","application/javascript");
         ASSETS.put("forwarding.js","application/javascript");
+        ASSETS.put("forward-graph.js","application/javascript");
         ASSETS.put("release-info.json","application/json");
         ASSETS.put("wall.js","application/javascript");
         ASSETS.put("catalog.js","application/javascript");

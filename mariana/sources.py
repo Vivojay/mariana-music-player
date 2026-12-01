@@ -604,6 +604,10 @@ class ResolverRegistry:
                 raise
             except (RuntimeError, OSError, ValueError, ImportError) as error:
                 failure = resolver.classify_failure(error, media)
+                if failure.code == FailureCode.TIMEOUT and isinstance(error, TimeoutError):
+                    raise VideoSourceError(
+                        "YouTube picture lookup timed out. Use video open to retry at the current playback position."
+                    ) from None
                 if failure.code in {FailureCode.AUTH_REQUIRED, FailureCode.GEO_BLOCKED, FailureCode.RATE_LIMITED,
                                     FailureCode.TIMEOUT, FailureCode.DRM}:
                     raise VideoSourceError(str(failure)) from None

@@ -74,6 +74,7 @@ def _picture_sample(status, cache, sampled_at):
         if path.is_symlink() or not path.is_file():
             sample["message"] = "Preparing video…"
             return sample
+        sample["window_start"] = start
         source, relative = str(path), absolute - start
 
     captions = status.get("captions")
@@ -221,8 +222,8 @@ class CliVideoWindow:
                     self._fail(window, "Video window closed by playback policy.")
                     break
                 if window.started:
-                    stamp = time.monotonic()
-                    sample = _picture_sample(self.video_status(), self.cache, stamp)
+                    status = self.video_status()
+                    sample = _picture_sample(status, self.cache, time.monotonic())
                     with self._lock:
                         version, model = self._detector
                     sample["detector"] = {"version": version, "path": model}

@@ -73,6 +73,51 @@ def test_expired_audio_hint_resolves_fresh_once_and_keeps_audio(monkeypatch, tmp
         svc.close()
 
 
+@pytest.mark.parametrize("failure", ["signed expiry", "denied range"])
+def test_unusable_audio_hint_resolves_fresh_once_and_keeps_audio(monkeypatch, tmp_path, failure):
+    origin(monkeypatch)
+    registry = ResolverRegistry(browser_profile="firefox:work")
+    media = MediaRef(MediaSource.YOUTUBE, URL, duration=20)
+    snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, position=9)
+    audio_info = formats()
+    hinted = "https://r1.googlevideo.com/video?expire=1" if failure == "signed expiry" else "https://cdn.example/hint"
+    audio_info["formats"][0]["url"] = hinted
+    fresh = "https://cdn.example/fresh"
+    calls = []
+
+    def extract(url, **options):
+        calls.append((url, options["browser_profile"], options["format"]))
+        if options["format"] == "bestaudio/best":
+            return audio_info
+        return dict(audio_info["formats"][0], url=fresh, duration=20)
+
+    monkeypatch.setattr(youtube_media, "_extract", extract)
+    active = registry.resolve(media)
+    bound = []
+    bind = video_cache.VideoByteCache.bind
+
+    def bind_or_expire(cache, source, cancel):
+        bound.append(source.uri)
+        if source.uri == hinted:
+            raise VideoAccessExpired("expired")
+        bind(cache, source, cancel)
+
+    monkeypatch.setattr(video_cache.VideoByteCache, "bind", bind_or_expire)
+    monkeypatch.setattr(video, "_probe", lambda *_, **__: ("h264", 20))
+    svc = video.LocalVideo(tmp_path, lambda: snapshot, lambda _: None, resolve_video=registry.resolve_video)
+    try:
+        svc.request("video")
+        wait_ready(svc)
+        assert [(url, profile) for url, profile, _ in calls] == [(URL, "firefox:work")] * 2
+        assert calls[0][2] == "bestaudio/best" and calls[1][2].startswith("bestvideo[")
+        assert bound == ([fresh] if failure == "signed expiry" else [hinted, fresh])
+        assert youtube_media._take_available_picture(URL, "firefox:work") is None
+        assert active.playback_uri == audio_info["url"]
+        assert snapshot.position == 9 and snapshot.state == PlaybackState.PLAYING
+    finally:
+        svc.close()
+
+
 def test_seek_keeps_nearby_blocks_and_old_reader_cannot_move_new_cursor(monkeypatch):
     monkeypatch.setattr(video_cache, "BLOCK_BYTES", 4)
     origin(monkeypatch, data=bytes(range(96)))
@@ -370,3 +415,136 @@ def test_late_expired_youtube_lookup_respects_remaining_refresh_budget(monkeypat
     finally:
         release.set()
     assert calls == [(URL, "firefox:work")] * (1 if restricted else 2)
+
+
+@pytest.mark.parametrize("configured_legacy", [False, True])
+def test_slow_cold_picture_keeps_one_lookup_for_selected_profile(monkeypatch, configured_legacy):
+    calls = []
+    monkeypatch.delenv("MARIANA_YTDLP_BINARY", raising=False)
+    if configured_legacy:
+        monkeypatch.setenv("MARIANA_YOUTUBE_DL_BINARY", "unused")
+    else:
+        monkeypatch.delenv("MARIANA_YOUTUBE_DL_BINARY", raising=False)
+    monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .01)
+    monkeypatch.setattr(youtube_media, "_YOUTUBE_PICTURE_BUDGET", .5)
+
+    def slow(url, **options):
+        calls.append((url, options["browser_profile"]))
+        time.sleep(.06)
+        return formats()["formats"][0]
+
+    monkeypatch.setattr(youtube_media, "_extract", slow)
+    picture = youtube_media.resolve_video_tracks(URL, native=True, browser_profile="edge:Default")
+    assert picture.video.format_id == "137" and not picture.from_audio_selection
+    assert calls == [(URL, "edge:Default")]
+
+
+@pytest.mark.parametrize(("outcome", "attempts"), [
+    ("late transient", 2), ("expired", 2), ("still expired", 2), ("private", 1), ("403", 1),
+])
+def test_late_picture_result_respects_restrictions_and_attempt_limit(monkeypatch, outcome, attempts):
+    release = threading.Event()
+    calls = []
+
+    def extract(url, **options):
+        calls.append((url, options["browser_profile"]))
+        if len(calls) == 1:
+            assert release.wait(2)
+            if outcome == "403":
+                raise youtube_media.YouTubeError("HTTP 403")
+            if outcome == "late transient":
+                raise TimeoutError("connection timed out")
+            return dict(formats()["formats"][0], expires=1, is_private=outcome == "private")
+        return dict(formats()["formats"][0], expires=1 if outcome == "still expired" else None)
+
+    def no_alternate(*_):
+        release.set()
+        return None
+
+    monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .01)
+    monkeypatch.setattr(youtube_media, "_extract", extract)
+    monkeypatch.setattr(extractor_fallback, "external_info", no_alternate)
+    try:
+        if outcome in {"late transient", "expired"}:
+            picture = youtube_media.resolve_video_tracks(URL, native=True, browser_profile="chrome")
+            assert picture.video.format_id == "137"
+        else:
+            with pytest.raises(youtube_media.YouTubeError, match="403" if outcome == "403" else "expired"):
+                youtube_media.resolve_video_tracks(URL, native=True, browser_profile="chrome")
+    finally:
+        release.set()
+    assert calls == [(URL, "chrome")] * attempts
+
+
+def test_picture_expiry_refresh_only_gets_remaining_time(monkeypatch):
+    release = threading.Event()
+    calls = []
+    clock = [100.]
+    budget = youtube_media._YOUTUBE_PICTURE_BUDGET
+    assert budget < video.RESOLVE_TIMEOUT
+    monkeypatch.setattr(youtube_media, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
+
+    def extract(url, **options):
+        calls.append((url, options["browser_profile"]))
+        if len(calls) == 1:
+            clock[0] += budget - .05
+            return dict(formats()["formats"][0], expires=1)
+        assert release.wait(2)
+        return formats()["formats"][0]
+
+    monkeypatch.setattr(youtube_media, "_extract", extract)
+    try:
+        start = time.monotonic()
+        with pytest.raises(TimeoutError, match="timed out"):
+            youtube_media.resolve_video_tracks(URL, native=True, browser_profile="edge:Default")
+        assert time.monotonic() - start < 1
+    finally:
+        release.set()
+    assert calls == [(URL, "edge:Default")] * 2
+
+
+def test_hung_cold_picture_expires_with_only_one_worker(monkeypatch):
+    release = threading.Event()
+    calls = []
+
+    def extract(url, **options):
+        calls.append((url, options["browser_profile"]))
+        assert release.wait(2)
+        return formats()["formats"][0]
+
+    monkeypatch.setattr(youtube_media, "_PYTHON_BUDGET", .01)
+    monkeypatch.setattr(youtube_media, "_YOUTUBE_PICTURE_BUDGET", .1)
+    monkeypatch.delenv("MARIANA_YTDLP_BINARY", raising=False)
+    monkeypatch.delenv("MARIANA_YOUTUBE_DL_BINARY", raising=False)
+    monkeypatch.setattr(youtube_media, "_extract", extract)
+    try:
+        start = time.monotonic()
+        with pytest.raises(TimeoutError, match="timed out"):
+            youtube_media.resolve_video_tracks(URL, native=True, browser_profile="edge:Default")
+        assert time.monotonic() - start < 1
+    finally:
+        release.set()
+    assert calls == [(URL, "edge:Default")]
+
+
+def test_downloaded_picture_requires_one_matching_completed_video(tmp_path, monkeypatch):
+    media = MediaRef(MediaSource.YOUTUBE, URL, duration=35)
+    service = video.LocalVideo(tmp_path / "cache", lambda: PlaybackSnapshot(PlaybackState.PLAYING, media=media),
+                               lambda _: None, download_folder=lambda: tmp_path)
+    name = "Song [abcdefghijk] [video]"
+    try:
+        for other in ("Song [abcdefghijk].mp3", "Song [Abcdefghijk] [video].mkv", name + ".mkv.part"):
+            (tmp_path / other).touch()
+        assert service._downloaded_picture(media) is None
+        saved = tmp_path / (name + ".mkv")
+        saved.touch()
+        monkeypatch.setattr(service, "_inspect", lambda *_a, **_kw: ("h264", 35.0))
+        assert service._downloaded_picture(media) == (saved, 35.0)
+        duplicate = tmp_path / (name + ".mp4")
+        duplicate.touch()
+        assert service._downloaded_picture(media) is None
+        duplicate.unlink()
+        monkeypatch.setattr(service, "_inspect", lambda *_a, **_kw: ("h264", 3.0))
+        assert service._downloaded_picture(media) is None
+    finally:
+        service.close()

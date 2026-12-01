@@ -35,11 +35,11 @@ class SessionHistory(History):
         self._entries = deque(maxlen=_LIMIT)
         self.error = ""
 
-    def _connect(self, *, create=False):
+    def _connect(self, *, create=False, timeout=.25):
         if create:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         uri = self.path.resolve().as_uri() + ("?mode=rwc" if create else "?mode=rw")
-        return sqlite3.connect(uri, uri=True, timeout=.25)
+        return sqlite3.connect(uri, uri=True, timeout=timeout)
 
     def _saved(self):
         if not self.path.is_file():
@@ -94,7 +94,7 @@ class SessionHistory(History):
         if not _SAVEABLE.fullmatch(string.strip()) or not self.path.is_file():
             return
         try:
-            with closing(self._connect()) as db, db:
+            with closing(self._connect(timeout=2.0)) as db, db:
                 # Check opt-in in the write transaction, including changes by other windows.
                 db.execute("INSERT OR REPLACE INTO recent (line, entered) "
                            "SELECT ?, ? WHERE EXISTS (SELECT 1 FROM preference WHERE id=1 AND enabled=1)",

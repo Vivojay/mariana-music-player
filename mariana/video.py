@@ -25,6 +25,7 @@ from .captions import (
     load_captions,
     rank_caption_tracks,
 )
+from .extractor_urls import youtube_recording_id
 from .models import MediaRef, MediaSource, PlaybackSnapshot, PlaybackState
 from .playback import CREATE_NO_WINDOW, find_executable
 from .playback_status import project_playback_status
@@ -133,6 +134,7 @@ class LocalVideo:
         self, cache: Path, snapshot: Callable[[], PlaybackSnapshot],
         publish: Callable[[dict[str, object]], None],
         *, resolve_video: Callable[[MediaRef, ResolvedMedia | None], VideoTracks] | None = None,
+        download_folder: Callable[[], Path] | None = None,
         enabled: Callable[[], bool] = lambda: False,
         default_mode: Callable[[], str] = lambda: "auto",
         executable: Callable[[str], str] | None = None,
@@ -143,6 +145,7 @@ class LocalVideo:
         self.snapshot = snapshot
         self.publish = publish
         self.resolve_video = resolve_video
+        self.download_folder = download_folder
         self.enabled = enabled
         self.default_mode = default_mode
         self._executable = executable
@@ -421,6 +424,29 @@ class LocalVideo:
             cancel.wait(.025)
         check()
         return pending.result()
+
+    def _downloaded_picture(self, media: MediaRef) -> tuple[Path, float] | None:
+        """Use a unique completed Mariana video download with the exact case-sensitive recording ID."""
+        identifier = youtube_recording_id(media.original_uri)
+        if self.download_folder is None or not identifier:
+            return None
+        suffix = f" [{identifier}] [video]"
+        try:
+            matches = (
+                path for path in self.download_folder().iterdir()
+                if path.suffix.lower() in {".mp4", ".mkv", ".webm"} and path.stem.endswith(suffix)
+                and not path.is_symlink() and path.is_file()
+            )
+            source = next(matches, None)
+            if source is None or next(matches, None) is not None:
+                return None
+            _codec, duration = self._inspect(source, require_audio=False)
+            expected = media.duration or self.snapshot().duration
+            if expected and abs(duration - expected) > max(2.0, expected * .005):
+                return None
+            return source, duration
+        except (OSError, VideoUnavailable):
+            return None
 
     def _youtube_source(self, media: MediaRef, resolved: ResolvedMedia | None,
                         generation: int, cancel: threading.Event, *, refresh: bool = True) -> None:
@@ -1034,12 +1060,18 @@ class LocalVideo:
             generation, media, mode, resolved = request
             try:
                 self._cleanup()
-                if media.source == MediaSource.YOUTUBE:
+                saved = self._downloaded_picture(media) if media.source == MediaSource.YOUTUBE else None
+                if cancel.is_set():
+                    continue
+                if media.source == MediaSource.YOUTUBE and saved is None:
                     self._youtube_source(media, resolved, generation, cancel)
-                elif media.source == MediaSource.LOCAL:
-                    source = _local_source(media)
-                    self._preparing(generation, "Reading the video index")
-                    _codec, duration = self._inspect(source, require_audio=False)
+                elif media.source == MediaSource.LOCAL or saved is not None:
+                    if saved is not None:
+                        source, duration = saved
+                    else:
+                        source = _local_source(media)
+                        self._preparing(generation, "Reading the video index")
+                        _codec, duration = self._inspect(source, require_audio=False)
                     if cancel.is_set():
                         continue
                     self._start_caption_discovery(source, media, generation, cancel, sidecars=True)

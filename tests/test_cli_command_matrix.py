@@ -697,27 +697,36 @@ def test_seek_and_progress_failure_states_are_typed(cli, monkeypatch):
 
 
 def test_download_confirmation_and_rejection_paths(cli, monkeypatch):
+    url = "https://www.youtube.com/watch?v=1-_PpsTS1_E"
+    media = MediaRef(MediaSource.YOUTUBE, url, title="Caroline Smith - Trying Not To Love You")
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(PlaybackState.PLAYING, media=media))
     monkeypatch.setattr(main, "current_media_type", 0)
-    monkeypatch.setattr(main, "currentsong", ("Video", "https://youtube.test/watch?v=1"))
+    monkeypatch.setattr(main, "currentsong", media.title)
     answers = iter(["invalid", "yes", "y"])
     monkeypatch.setattr("builtins.input", lambda *_args: next(answers))
-    main.process("download-yv")
+    main.process("dl-yv")
     main.process("download-ya")
     jobs = [action for action in cli.actions if action[0] == "download-job"]
-    assert [job[1]["typ"] for job in jobs] == [1]
+    assert [(job[1]["typ"], job[1]["media_urls"]) for job in jobs] == [(1, url)]
     assert len([action for action in cli.actions if action[0] == "persistent-download"]) == 1
     assert not [action for action in cli.actions if action[0] == "spawn"]
 
-    monkeypatch.setattr(main, "current_media_type", None)
+    monkeypatch.setattr(main, "currentsong", ("Stale video", url))
+    media = MediaRef(MediaSource.LOCAL, cli.songs[0])
     main.process("download-yv")
     main.process("download-ya")
+    assert [action for action in cli.actions if action[0] == "download-job"] == jobs
+    assert len([action for action in cli.actions if action[0] == "persistent-download"]) == 1
     assert any("stored locally" in message.get("display_message", "") for message in cli.messages)
 
 
 @pytest.mark.parametrize("token", ["y", "yes", "--yes"])
 def test_video_download_confirmation_bypass_tokens(cli, monkeypatch, token):
+    url = "https://www.youtube.com/watch?v=1-_PpsTS1_E"
+    media = MediaRef(MediaSource.YOUTUBE, url)
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(PlaybackState.PAUSED, media=media))
     monkeypatch.setattr(main, "current_media_type", 0)
-    monkeypatch.setattr(main, "currentsong", ("Video", "https://youtube.test/watch?v=1"))
+    monkeypatch.setattr(main, "currentsong", ("Other video", "https://youtu.be/0123456789A"))
     monkeypatch.setattr(
         "builtins.input",
         lambda *_args: pytest.fail("video download confirmation bypass prompted"),
@@ -725,7 +734,7 @@ def test_video_download_confirmation_bypass_tokens(cli, monkeypatch, token):
 
     main.process(f"download-yv {token}")
 
-    assert any(action[0] == "download-job" and action[1]["typ"] == 1 for action in cli.actions)
+    assert [a[1]["media_urls"] for a in cli.actions if a[0] == "download-job"] == [url]
 
 
 def test_youtube_download_worker_never_spawns_another_mariana(monkeypatch):

@@ -88,7 +88,7 @@ class PlayerAdapter:
         controller.seek(value / 1000, origin="cli")
 
     def audio_set_volume(self, value: float) -> None:
-        controller.set_volume(value)
+        controller.set_volume(value, percent=True)
 
     def audio_set_mute(self, value: int | bool) -> None:
         controller.set_muted(bool(value))

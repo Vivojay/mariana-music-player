@@ -121,6 +121,8 @@ def test_controller_state_volume_pause_and_rejections(monkeypatch):
     )
     controller._prepared = media
     controller._state = PlaybackState.PLAYING
+    controller.set_volume(1, percent=True)
+    assert controller.snapshot().volume == pytest.approx(0.01)
     controller.set_volume(25)
     controller.set_muted(True)
     controller.pause()

@@ -51,8 +51,9 @@ Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-op
 | `<number>`, `play <number>` | Play local media by library number |
 | `p`, `pause` | Pause or resume |
 | `s`, `stop` | Stop playback |
-| `+`, `next`, `queue next` | Play the next queue item |
-| `-`, `prev`, `queue previous` | Play the previous queue item |
+| `next`, `+` / `prev`, `-` | Preview the next / previous item in the active collection |
+| `.next`, `.+` / `.prev`, `.-` | Play the next / previous item in the active collection |
+| `queue next` / `queue previous` | Play the next / previous item in the persistent queue |
 | `m`, `mute` | Toggle mute |
 | `v`, `vol`, `volume [0-100]` | Show or set Mariana playback volume |
 | `mv`, `mvol`, `mvolume [0-100]` | Show or set host master volume when supported |
@@ -729,7 +730,7 @@ a separate delivery.
 | `media info|probe|metadata [current|index|path]` | Show catalog and FFprobe metadata |
 | `media fingerprint [current|index|path] [--full]` | Show or calculate a Chromaprint fingerprint |
 | `media identify [current|index|path]` | Resolve a conservative AcoustID/MusicBrainz identity |
-| `media local-match current` | Check for exactly one strong indexed local copy without network lookup or playback substitution |
+| `media local-match current` | Find a matching indexed file. The item number follows the current terminal list. Use the printed `library info <ID>` command to read its path even after the list changes. |
 | `tools status` | Show FFmpeg, FFprobe, FFplay, fpcalc, rsgain, and JavaScript-runtime status |
 | `tools setup`, `tools install`, `tools repair` | Configure or provision managed media tools |
 | `setup status`, `setup resume`, `setup repair` | Inspect or recover transactional first-run setup |

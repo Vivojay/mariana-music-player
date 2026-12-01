@@ -1,0 +1,88 @@
+name: Mariana playback acceptance
+on:
+  push:
+    branches: ['qa/mariana-av-*']
+permissions:
+  contents: read
+jobs:
+  native-output:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [indexed, unindexed]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 imagemagick xvfb xauth python3-tk
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Check native audio, picture, queue and prompt
+        env:
+          LIBRARY_MODE: ${{ matrix.library }}
+        shell: bash
+        run: |
+          args=()
+          if [[ "$LIBRARY_MODE" == indexed ]]; then args+=(--indexed); fi
+          xvfb-run -a python .github/qa/native-av.py --repo . --output av.json "${args[@]}"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: native-${{ matrix.library }}
+          path: av.json
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: node tools/bundle_strudel_web.mjs
+      - run: python tools/build_web_player.py
+      - run: node --test tests/*.test.mjs
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test --config web/player.e2e.config.ts
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 xvfb
+      - if: runner.os == 'macOS'
+        run: brew install ffmpeg portaudio
+      - if: runner.os == 'Windows'
+        run: choco install ffmpeg --version=8.1.2 -y --no-progress
+      - run: python -m pip install -r requirements-dev.txt
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - run: npm run rebuild:native
+      - run: node tools/transpile-electron.mjs
+      - if: runner.os == 'Linux'
+        run: xvfb-run -a npx playwright test --config playwright.config.ts 'captionLayout|commandInput|keyboardInteraction|localVideo|sourceVideo|startup|strudelRecovery|terminal|titlebar'
+      - if: runner.os != 'Linux'
+        run: npx playwright test --config playwright.config.ts 'captionLayout|commandInput|keyboardInteraction|localVideo|sourceVideo|startup|strudelRecovery|terminal|titlebar'

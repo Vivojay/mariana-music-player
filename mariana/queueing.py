@@ -1328,6 +1328,20 @@ class PersistentQueue:
         row = self.database.fetchone("SELECT * FROM queue_state WHERE singleton=1")
         return dict(row) if row else {}
 
+    def bind_indexed_local(self, previous: MediaRef, indexed: MediaRef) -> None:
+        """Bind existing queue occurrences to the catalog ID without moving their cursor."""
+        if previous.source != MediaSource.LOCAL or indexed.source != MediaSource.LOCAL:
+            raise QueueError("Only local queue items can be bound to the library")
+        previous_path = os.path.normcase(os.path.realpath(previous.original_uri))
+        indexed_path = os.path.normcase(os.path.realpath(indexed.original_uri))
+        if previous_path != indexed_path:
+            raise QueueError("Indexed recording no longer matches the queued path")
+        with self.database.transaction() as connection:
+            if connection.execute("SELECT 1 FROM queue_items WHERE stable_id=? LIMIT 1", (previous.stable_id,)).fetchone():
+                self._upsert_media(connection, indexed)
+                connection.execute("UPDATE queue_items SET stable_id=? WHERE stable_id=?",
+                                   (indexed.stable_id, previous.stable_id))
+
     def playback_position(self, stable_id: str | None) -> tuple[int | None, int]:
         """Return the active one-based queue position and total without mutating the queue."""
         row = self.database.fetchone(
@@ -1379,7 +1393,7 @@ class PersistentQueue:
         if current and state.get("consume_mode"):
             self.remove(items.index(current))
             items = self.items()
-            next_index = min(next_index - 1, len(items) - 1)
+            next_index = max(0, next_index - 1)
             if not items:
                 return None
         return self.jump(next_index)

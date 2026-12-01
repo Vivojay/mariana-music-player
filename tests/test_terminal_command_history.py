@@ -1,3 +1,6 @@
+import sqlite3
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 from mariana.terminal_history import SessionHistory
@@ -50,3 +53,32 @@ def test_command_navigation_ignores_command_like_output():
     assert log.adjacent(second, -1) == 0
     log.clear()
     assert log.adjacent(0, 1) == 0
+
+
+def test_short_lived_writer_does_not_drop_saved_recall(tmp_path, monkeypatch):
+    history = SessionHistory(tmp_path / "recall.sqlite3")
+    assert history.set_saving(True)
+    connected = threading.Event()
+    connect = history._connect
+
+    def signal_connect(**kwargs):
+        db = connect(**kwargs)
+        connected.set()
+        return db
+
+    monkeypatch.setattr(history, "_connect", signal_connect)
+    lock = sqlite3.connect(history.path)
+    try:
+        lock.execute("BEGIN IMMEDIATE")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(history.append_string, "queue list")
+            try:
+                assert connected.wait(2)
+                time.sleep(.4)
+            finally:
+                lock.rollback()
+            pending.result(timeout=3)
+    finally:
+        lock.close()
+    assert history.error == ""
+    assert SessionHistory(history.path).get_strings() == ["queue list"]

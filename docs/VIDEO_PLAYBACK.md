@@ -39,11 +39,19 @@ holds its current frame until a fresh sample arrives. This path does not
 validate playback on every Windows decoder, long high-resolution file, or
 unstable provider connection.
 
+The standalone picture pauses its estimate of the playhead after 400 ms without
+a fresh audio clock sample. When the next sample arrives, Mariana checks how
+far the audio advanced over the whole interval. A late update during normal
+playback can resume the existing decoder. An actual seek discards old frames.
+
 The standalone window reports readiness after the OS maps it. While the source
 is loading it displays the preparation stage and elapsed seconds. A warm YouTube
 audio selection can supply its already-discovered picture format for the same
 recording and browser profile for up to two minutes. Mariana still validates byte
-ranges, duration, and format before showing the picture. One expired audio-time
+ranges, duration, and format before showing the picture. Without an eligible
+alternate extractor, a cold YouTube picture lookup can wait up to 28 seconds
+in total for the original request and any eligible retry. If lookup times out, enter
+`video open` to retry while the current audio keeps its place. One expired audio-time
 hint triggers a fresh format lookup. Cold starts depend on extractor, host and network. A stalled YouTube format
 lookup leaves the loading state after 30 seconds with a retry message. The OS
 can still take longer to return from DNS or browser credential access. At most

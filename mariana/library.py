@@ -995,14 +995,14 @@ class LibraryCatalog:
         return {"database": integrity[0] if integrity else "unknown", "unavailable_paths": missing}
 
     def info(self, value: str) -> dict[str, Any] | None:
-        if value.isdigit():
+        if len(value) == 32 and value.isalnum():
+            row = self.database.fetchone("SELECT * FROM library_files WHERE library_id=?", (value,))
+        elif value.isdigit():
             rows = self.database.fetchall(
                 "SELECT * FROM library_files WHERE state='available' ORDER BY path_key LIMIT 1 OFFSET ?",
                 (int(value) - 1,),
             )
             row = rows[0] if rows else None
-        elif len(value) == 32 and value.isalnum():
-            row = self.database.fetchone("SELECT * FROM library_files WHERE library_id=?", (value,))
         else:
             row = self.database.fetchone("SELECT * FROM library_files WHERE path_key=?", (path_key(value),))
         if not row:
