@@ -85,6 +85,7 @@ const controlEndpoint = process.platform === 'win32'
 
 let mainWindow: BrowserWindow | null = null
 let miniPlayerWindow: BrowserWindow | null = null
+let miniPlayerOpening: Promise<BrowserWindow> | null = null
 let videoWindow: BrowserWindow | null = null
 let strudelRenderWindow: BrowserWindow | null = null
 let strudelRenderLoad: Promise<void> | null = null
@@ -197,6 +198,7 @@ const miniPlayerSnapshot = (): MiniPlayerSnapshot => ({
   hotspots: playbackHotspots?.media_id === playbackStatus?.media_id ? playbackHotspots : null,
   video: hasCurrentVideo(backendReady, playbackStatus?.media_id, localVideoStatus) ? localVideoStatus : null,
   videoTimestamp: localVideoTimestamp,
+  artwork: artworkStatus,
 })
 
 function sendVideoWindowSnapshot(event?: string) {
@@ -209,6 +211,10 @@ function sendVideoWindowSnapshot(event?: string) {
 
 const sendMiniPlayerSnapshot = (event?: string) => {
   sendVideoWindowSnapshot(event)
+  updateMiniPlayer(event)
+}
+
+function updateMiniPlayer(event?: string) {
   if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()
     && shouldDeliverMiniSnapshot(miniPlayerWindow.isVisible(), miniPlayerWindow.isMinimized(), event)) {
     const videoMode = hasCurrentVideo(backendReady, playbackStatus?.media_id, localVideoStatus)
@@ -942,6 +948,11 @@ async function finishStrudelRender(pending: StrudelRenderTask<BrowserWindow>, va
 }
 
 async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
+  if (!miniPlayerOpening) miniPlayerOpening = loadMiniPlayerWindow().finally(() => { miniPlayerOpening = null })
+  return miniPlayerOpening
+}
+
+async function loadMiniPlayerWindow(): Promise<BrowserWindow> {
   let created = false
   const window = ensureSingleWindow(miniPlayerWindow, () => {
     created = true
@@ -973,8 +984,15 @@ async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
   window.on('closed', () => {
     if (miniPlayerWindow === window) miniPlayerWindow = null
   })
-  if (usesViteRenderer) await window.loadURL('http://127.0.0.1:5173/?surface=mini')
-  else await window.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { query: { surface: 'mini' } })
+  window.on('show', () => updateMiniPlayer())
+  window.on('restore', () => updateMiniPlayer())
+  try {
+    if (usesViteRenderer) await window.loadURL('http://127.0.0.1:5173/?surface=mini')
+    else await window.loadFile(path.join(__dirname, '..', 'dist', 'index.html'), { query: { surface: 'mini' } })
+  } catch (error) {
+    if (!window.isDestroyed()) window.destroy()
+    throw error
+  }
   return window
 }
 
@@ -1638,6 +1656,7 @@ else {
     await createWindow()
     ensureTray()
     startTerminal()
+    void ensureMiniPlayerWindow().catch(error => console.warn('Mini-player warmup failed', error))
     configureUpdates()
   })
   app.on('before-quit', () => {

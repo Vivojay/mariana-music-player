@@ -8,8 +8,11 @@ test('edition-bound canvas survives reload, follows playback and honors reduced 
   await page.goto('/');
   await page.locator('#cmd').fill('tone sine 440 --seconds 55');
   await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(page.locator('#duration')).toHaveText('0:55');
+  await expect(page.locator('#play')).toHaveText('Pause');
   const canvas = page.locator('#recording-canvas');
   await page.getByText('Recording canvas', { exact: true }).click();
+  await expect(page.locator('#canvas-file')).toBeEnabled();
   await page.locator('#canvas-file').setInputFiles(canvasFile);
   await expect(page.locator('#canvas-status')).toHaveText('Canvas saved for this recording.');
   await expect(canvas).toBeVisible();

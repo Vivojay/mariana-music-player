@@ -374,8 +374,9 @@ describe('Mariana desktop shell', () => {
     const { container } = render(<App />)
     expect(screen.getByTestId('terminal')).toBeInTheDocument()
     expect(container.querySelector('main')).toHaveClass('platform-win32')
-    const options = screen.getByLabelText('Terminal theme').querySelectorAll('option')
-    expect([...options].map((option) => option.textContent)).toEqual([
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal theme' }))
+    const options = screen.getAllByRole('menuitemradio')
+    expect(options.map(option => option.querySelector('span:last-child')?.textContent)).toEqual([
       'Mariana Aurora', 'Windows Terminal Acrylic', 'Kitty / Catppuccin', 'Gruvbox Dark',
       'Classic Amp', 'Napster Blue', 'Dracula', 'Vampire Velvet', 'Vamp After Dark', 'Redblood',
     ])
@@ -770,7 +771,7 @@ describe('Mariana desktop shell', () => {
     const searches: Array<{ query: string; direction: string; tabId: number }> = []
     window.addEventListener('mariana-search', (event) => searches.push((event as CustomEvent<{ query: string; direction: string; tabId: number }>).detail), { once: true })
     render(<App />)
-    expect(screen.getByLabelText('Terminal theme')).toHaveValue('aurora')
+    expect(screen.getByLabelText('Terminal theme')).toHaveTextContent('Mariana Aurora')
     fireEvent.change(screen.getByLabelText('Search terminal'), { target: { value: 'decoder' } })
     fireEvent.click(screen.getByTitle('Restart Mariana session'))
     expect(searches).toEqual([{ query: 'decoder', direction: 'incremental', tabId: 1 }])
@@ -811,7 +812,8 @@ describe('Mariana desktop shell', () => {
     render(<App />)
     fireEvent.click(screen.getByLabelText('New terminal view'))
     expect(screen.getByRole('tab', { name: 'View 2' })).toHaveAttribute('aria-selected', 'true')
-    fireEvent.change(screen.getByLabelText('Terminal theme'), { target: { value: 'kitty' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Terminal theme' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Kitty / Catppuccin' }))
     expect(write).toHaveBeenCalledWith('theme kitty\r')
     fireEvent.click(screen.getByLabelText('Close View 2'))
     expect(screen.queryByRole('tab', { name: 'View 2' })).not.toBeInTheDocument()

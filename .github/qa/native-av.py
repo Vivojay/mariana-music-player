@@ -1,16 +1,16 @@
 """Run on an empty virtual X display. Compare queued file, native prompt, PCM and actual Tk pixels."""
 import argparse
-from collections import deque
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+from collections import deque
+from io import BytesIO
+from pathlib import Path
 
 import numpy as np
 from PIL import Image

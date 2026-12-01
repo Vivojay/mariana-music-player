@@ -9,11 +9,13 @@ test.describe.configure({ mode: 'serial', timeout: 120_000 })
 const repository = path.resolve('.')
 let workspace: string
 let runtime: string
+let python: string
 let removeRuntime: (() => void) | undefined
 
 test.beforeAll(async () => {
   const prepared = await createIsolatedRuntime('mariana-startup-')
   workspace = prepared.directory
+  python = prepared.python
   removeRuntime = prepared.cleanup
   runtime = path.join(workspace, 'profile', 'runtime')
   for (const child of ['data', 'user', 'settings']) fs.mkdirSync(path.join(runtime, child), { recursive: true })
@@ -34,7 +36,7 @@ async function launch() {
   return electron.launch({ args: [workspace], env: {
     ...process.env, MARIANA_E2E: '1', MARIANA_E2E_USE_DIST: '1',
     MARIANA_E2E_DATA_DIR: path.join(workspace, 'profile'), MARIANA_DATA_DIR: runtime,
-    MARIANA_PYTHON: path.join(repository, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+    MARIANA_PYTHON: python,
   } })
 }
 

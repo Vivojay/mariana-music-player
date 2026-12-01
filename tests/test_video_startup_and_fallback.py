@@ -533,12 +533,12 @@ def test_downloaded_picture_requires_one_matching_completed_video(tmp_path, monk
                                lambda _: None, download_folder=lambda: tmp_path)
     name = "Song [abcdefghijk] [video]"
     try:
-        for other in ("Song [abcdefghijk].mp3", "Song [Abcdefghijk] [video].mkv", name + ".mkv.part"):
+        monkeypatch.setattr(service, "_inspect", lambda *_a, **_kw: ("h264", 35.0))
+        for other in ("Song [abcdefghijk].mp3", "Other [Abcdefghijk] [video].mkv", name + ".mkv.part"):
             (tmp_path / other).touch()
         assert service._downloaded_picture(media) is None
         saved = tmp_path / (name + ".mkv")
         saved.touch()
-        monkeypatch.setattr(service, "_inspect", lambda *_a, **_kw: ("h264", 35.0))
         assert service._downloaded_picture(media) == (saved, 35.0)
         duplicate = tmp_path / (name + ".mp4")
         duplicate.touch()

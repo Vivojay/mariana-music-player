@@ -32,13 +32,14 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
       'toggleFavorite', 'videoAudioOffset', 'videoCaptionAutomatic', 'videoCaptionConfigure',
       'videoCaptionFile', 'videoCaptionLanguages', 'videoCaptionSelect', 'videoConfigure', 'videoFilter', 'videoStatus', 'videoWindow',
     ])
+    await page.getByRole('button', { name: 'Close Mariana home' }).click()
     const commandSuggestions = page.getByRole('combobox', { name: 'Command suggestions' })
     await commandSuggestions.focus()
-    await expect(page.getByRole('status')).toContainText(/command suggestions/i)
+    await expect(page.locator('#command-suggestion-status')).toContainText(/command suggestions/i)
     await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeVisible()
     await commandSuggestions.fill('pla')
     await expect(commandSuggestions).not.toHaveAttribute('aria-busy')
-    await expect(page.getByRole('status')).toContainText(/^\d+ command suggestions/)
+    await expect(page.locator('#command-suggestion-status')).toContainText(/^\d+ command suggestions/)
     await expect(page.getByRole('option', { name: /play/i }).first()).toBeVisible()
     // Backend readiness precedes the interactive prompt reaching the renderer.
     // Wait for that final startup output before testing transcript stability.
@@ -51,12 +52,15 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     const terminalBeforeAcceptance = await page.getByLabel('Terminal output').textContent()
     await commandSuggestions.press('ArrowDown')
     await expect(commandSuggestions).toHaveAttribute('aria-activedescendant', /command-suggestion-/)
+    const selected = page.getByRole('listbox', { name: 'Available commands' })
+      .getByRole('option', { selected: true }).locator('strong')
+    const selectedLabel = await selected.innerText()
     await commandSuggestions.press('Enter')
-    await expect(commandSuggestions).toHaveValue('playlist')
+    await expect(commandSuggestions).toHaveValue(selectedLabel)
     await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeHidden()
     expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
     await commandSuggestions.fill('pla')
-    await page.getByRole('option', { name: /^play\b/i }).click()
+    await page.getByRole('listbox', { name: 'Available commands' }).locator('strong').filter({ hasText: /^play$/ }).click()
     await expect(commandSuggestions).toHaveValue('play')
     await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeHidden()
     expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
@@ -88,7 +92,7 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     })
     await expect(page.getByLabel('Playback status')).toContainText('Nothing playing')
     await expect(page.getByLabel('Desktop operational status')).toContainText('PTY')
-    await expect(page.getByLabel('Terminal theme')).toHaveValue('aurora')
+    await expect(page.getByLabel('Terminal theme')).toContainText('Mariana Aurora')
     await page.evaluate(() => window.mariana.terminal.write('sleep status\r'))
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })
     await page.getByText('◷ Sleep').click()
@@ -112,9 +116,12 @@ test('preserves PTY controls, history, resize, themes, and session restart', asy
   try {
     const page = await application.firstWindow()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Close Mariana home' }).click()
     await expect(page.getByLabel('Terminal theme')).toBeVisible()
-    for (const theme of ['windows', 'kitty', 'gruvbox', 'aurora']) {
-      await page.getByLabel('Terminal theme').selectOption(theme)
+    const presets = { windows: 'Windows Terminal Acrylic', kitty: 'Kitty / Catppuccin', gruvbox: 'Gruvbox Dark', aurora: 'Mariana Aurora' }
+    for (const [theme, name] of Object.entries(presets)) {
+      await page.getByRole('button', { name: 'Terminal theme', exact: true }).click()
+      await page.getByRole('menuitemradio', { name, exact: true }).click()
       await expect(page.locator('main')).toHaveClass(new RegExp(`theme-${theme}`))
     }
     await page.setViewportSize({ width: 1180, height: 760 })
@@ -170,6 +177,7 @@ test('preserves PTY controls, history, resize, themes, and session restart', asy
     await expect(page.getByLabel('Sleep timer')).toBeVisible()
     await page.getByTitle('Restart Mariana session').click()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
+    await page.getByRole('button', { name: 'Close Mariana home' }).click()
     await page.getByLabel('New terminal view').click()
     await expect(page.getByRole('tab', { name: 'View 2' })).toHaveAttribute('aria-selected', 'true')
     await page.evaluate(() => window.mariana.terminal.write('exit y\r'))
@@ -191,24 +199,21 @@ test('hides window close to tray by default and honors the quit preference', asy
     const page = await application.firstWindow()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
 
-    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+    const mainWindow = await application.browserWindow(page)
+    await mainWindow.evaluate(window => window.close())
     await expect.poll(
-      () => application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible()),
+      () => mainWindow.evaluate(window => window.isVisible()),
     ).toBe(false)
     expect((await page.evaluate(() => window.mariana.backend.snapshot())).ready).toBe(true)
 
-    await application.evaluate(({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0]
-      window?.show()
-      window?.focus()
-    })
+    await mainWindow.evaluate(window => { window.show(); window.focus() })
     await expect(page.getByLabel('Mariana command terminal')).toBeVisible()
     await page.evaluate(() => window.mariana.terminal.write('sleep status\r'))
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })
 
     await page.evaluate(() => window.mariana.terminal.write('desktop close quit\r'))
     await expect(page.getByLabel('Terminal output')).toContainText('Desktop close button set to quit.')
-    await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close())
+    await mainWindow.evaluate(window => window.close())
     await expect.poll(() => application.windows().length, { timeout: 10_000 }).toBe(0)
   } finally {
     await application.close()
@@ -224,6 +229,7 @@ test('creates one Mini-player window and hides it instead of closing it', async 
     const page = await application.firstWindow()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
 
+    await page.getByRole('button', { name: 'Close Mariana home' }).click()
     await page.getByRole('button', { name: 'Open Mini-player' }).click()
     await expect.poll(() => application.windows().length).toBe(2)
     const miniPlayer = application.windows().find((window) => window.url().includes('surface=mini'))

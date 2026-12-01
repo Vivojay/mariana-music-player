@@ -80,7 +80,7 @@ test('packaged Electron app launches its bundled CLI backend', async () => {
     await expect(page.getByRole('tab', { name: 'View 2' })).toHaveAttribute('aria-selected', 'true')
     await expect(page.locator('.terminal-surface')).toHaveCount(2)
     await writeCommand(page, 'theme gruvbox')
-    await expect(page.getByLabel('Terminal theme')).toHaveValue('gruvbox')
+    await expect(page.getByLabel('Terminal theme')).toContainText('Gruvbox Dark')
     await page.getByLabel('Search terminal').fill('Sleep timer')
     await page.getByLabel('Find next').click()
     await expect(page.getByLabel('Search terminal')).toHaveValue('Sleep timer')

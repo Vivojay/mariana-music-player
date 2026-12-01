@@ -15,7 +15,8 @@ button { cursor: pointer; }
 .app {
   height: 100%;
   display: grid;
-  grid-template-rows: 44px 32px minmax(0, 1fr) 58px;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 32px minmax(0, 1fr) 58px;
   background:
     radial-gradient(circle at 18% -20%, color-mix(in srgb, var(--glow) 25%, transparent), transparent 40%),
     radial-gradient(circle at 105% 105%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 35%),
@@ -30,8 +31,9 @@ button { cursor: pointer; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 0 148px 0 14px;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 148px 5px 14px;
   background: color-mix(in srgb, var(--panel) 85%, transparent);
   border-bottom: 1px solid var(--border);
   backdrop-filter: blur(24px) saturate(130%);
@@ -41,7 +43,7 @@ button { cursor: pointer; }
 /* macOS supplies native traffic lights on the left and no title-bar overlay on
    the right. Reserving the Windows overlay there can collapse toolbar controls
    on smaller hosted/native displays. */
-.platform-darwin .titlebar { padding: 0 14px 0 88px; }
+.platform-darwin .titlebar { padding: 5px 14px 5px 88px; }
 
 .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: .02em; }
 .brand-mark {
@@ -53,7 +55,7 @@ button { cursor: pointer; }
 .backend-dot.ready { background: #62e6a7; box-shadow: 0 0 8px #62e6a7; }
 .backend-dot.error, .backend-dot.stopped { background: #ff6f91; }
 
-.title-actions { -webkit-app-region: no-drag; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.title-actions { -webkit-app-region: no-drag; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .title-actions button, .title-actions select, .statusbar button {
   height: 28px; border: 1px solid transparent; border-radius: 7px; background: transparent; padding: 0 9px;
 }
@@ -62,13 +64,23 @@ button { cursor: pointer; }
 }
 .title-actions button.active { color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .title-actions select { max-width: 190px; background: var(--panel); }
+.theme-picker-menu {
+  position: absolute; top: 100%; right: 8px; z-index: 35;
+  display: grid; width: min(225px, calc(100vw - 16px));
+  max-height: calc(100vh - var(--titlebar-height, 44px) - 8px);
+  overflow-y: auto; padding: 4px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--panel);
+}
+.theme-picker-menu button { text-align: left; }
+.theme-picker-check { display: inline-block; width: 1.3em; }
+.theme-picker-chevron { margin-left: .4em; }
 .command-autocomplete {
   position: relative; z-index: 20; display: flex; align-items: center; gap: 6px; height: 28px; width: 210px; padding: 0 8px;
   border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--panel) 88%, transparent);
 }
 .command-autocomplete > span { color: var(--accent); font-weight: 700; }
 .command-autocomplete input {
-  width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; font-size: 12px; user-select: text;
+  width: 100%; min-width: 0; min-height: 22px; border: 0; outline: 0; background: transparent; font-size: 12px; user-select: text;
 }
 .command-suggestion-popover {
   position: absolute; top: 34px; left: 0; width: min(360px, 70vw); padding: 6px;
@@ -91,11 +103,11 @@ button { cursor: pointer; }
 .command-suggestion-popover small { white-space: nowrap; color: var(--muted); }
 .command-suggestion-count { border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent); padding-bottom: 5px; }
 .search-box {
-  display: flex; align-items: center; gap: 6px; height: 28px; width: 250px; padding: 0 7px;
+  display: flex; align-items: center; gap: 6px; height: 28px; width: 250px; max-width: 100%; padding: 0 7px;
   border: 1px solid var(--border); border-radius: 8px; background: color-mix(in srgb, var(--panel) 80%, transparent);
 }
-.search-box input { width: 100%; border: 0; outline: 0; background: transparent; font-size: 12px; }
-.search-box button { width: 20px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); }
+.search-box input { flex: 1; min-width: 0; min-height: 22px; border: 0; outline: 0; background: transparent; font-size: 12px; }
+.search-box button { flex: 0 0 22px; height: 22px; padding: 0; border: 0; background: transparent; color: var(--muted); }
 .search-box button:hover { color: var(--accent); }
 
 .tabbar {
@@ -308,7 +320,7 @@ button { cursor: pointer; }
 .status-grow { flex: 1; }
 
 .timer-popover {
-  position: absolute; top: 52px; right: 154px; z-index: 10; width: min(390px, calc(100vw - 30px)); padding: 16px;
+  position: absolute; top: calc(var(--titlebar-height, 44px) + 8px); right: 154px; z-index: 10; width: min(390px, calc(100vw - 30px)); padding: 16px;
   border: 1px solid var(--border); border-radius: 13px; background: color-mix(in srgb, var(--panel) 96%, #000 4%);
   box-shadow: 0 24px 80px #000a, 0 0 40px color-mix(in srgb, var(--glow) 16%, transparent); backdrop-filter: blur(30px);
 }
@@ -372,7 +384,7 @@ button { cursor: pointer; }
 .empty-state { color: var(--muted); font-size: 12px; }
 
 @media (max-width: 980px) {
-  .search-box { display: none; }
+  .titlebar { align-items: flex-start; }
   .command-autocomplete { width: 190px; }
   .title-actions select { width: 120px; }
   .playback-status { grid-template-columns: minmax(120px, 1fr) auto auto auto minmax(80px, .8fr) auto; }
@@ -381,7 +393,7 @@ button { cursor: pointer; }
 @media (max-width: 760px) {
   .titlebar { padding-right: 136px; }
   .platform-darwin .titlebar { padding-right: 8px; padding-left: 78px; }
-  .title-actions button:nth-of-type(1), .title-actions button:nth-of-type(2) { display: none; }
+  .title-actions { gap: 3px; }
   .command-autocomplete { width: 155px; }
   .terminal-frame { margin: 7px; }
   .timer-popover, .station-popover, .media-drawer { right: 8px; }

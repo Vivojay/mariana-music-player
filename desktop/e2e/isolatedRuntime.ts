@@ -1,4 +1,5 @@
 import { build } from 'vite'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -74,9 +75,10 @@ export async function createIsolatedRuntime(prefix = 'mariana-native-runtime-') 
       'else:',
       '    runpy.run_path(os.path.join(root, "main.py"), run_name="__main__")', '',
     ].join('\n'))
-    return { directory, cleanup,
-      python: path.join(repository, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
-    }
+    const venv = path.join(repository, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')
+    const python = process.env.MARIANA_PYTHON || (fs.existsSync(venv)
+      ? venv : execFileSync('python', ['-c', 'import sys; print(sys.executable)'], { encoding: 'utf8' }).trim())
+    return { directory, cleanup, python }
   } catch (error) {
     cleanup()
     throw error

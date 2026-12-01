@@ -8,6 +8,8 @@ import { acceptPlaybackStatusEvent, projectPlaybackStatus } from './playbackProj
 import { projectPlaybackHotspots } from './playbackHotspots'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
 import { PlaybackTimeline } from './PlaybackTimeline'
+import { AppTitlebar } from './AppTitlebar'
+import { ThemePicker } from './ThemePicker'
 import { MediaStudio } from './MediaStudio'
 import { HomepagePanel } from './HomepagePanel'
 import { projectLocalVideo, type LocalVideoStatus } from './localVideo'
@@ -18,7 +20,7 @@ import { ListeningControls } from './ListeningControls'
 import { validateSeekIntent } from './playbackSeek'
 import { readChapterSnapping, SNAP_CHAPTERS_KEY } from './seekPreferences'
 import { TerminalSurface } from './TerminalSurface'
-import { isThemeName, readSelection, resolveTheme, selection, themes, themeStyle, type ThemeName } from './themes'
+import { isThemeName, readSelection, resolveTheme, selection, themeStyle } from './themes'
 import { AccountConnections } from './AccountConnections'
 import { PaletteEditor } from './PaletteEditor'
 import {
@@ -399,6 +401,7 @@ export default function App() {
       void window.mariana.terminal.restart()
     })
     const shortcut = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !event.defaultPrevented) setTimerOpen(false)
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p') {
         event.preventDefault()
         setTimerOpen((open) => !open)
@@ -656,12 +659,12 @@ export default function App() {
 
   return (
     <main className={`app platform-${window.mariana.platform} theme-${themeName}`} style={style}>
-      <header className="titlebar">
+      <AppTitlebar>
         <div className="brand" aria-label="Mariana">
           <span className="brand-mark">M</span><span>mariana</span>
           <span className={`backend-dot ${backendState}`} title={`Backend: ${backendState}`} />
         </div>
-        <div className="title-actions">
+        <div className="title-actions titlebar-main">
           <div className="command-autocomplete">
             <span aria-hidden="true">&gt;</span>
             <input
@@ -768,13 +771,10 @@ export default function App() {
             <button title="Find previous" aria-label="Find previous" onClick={() => requestSearch('previous')}>↑</button>
             <button title="Find next" aria-label="Find next" onClick={() => requestSearch('next')}>↓</button>
           </div>
-          <select aria-label="Terminal theme" value={themeName} onChange={(event) => {
-            const value = event.target.value as ThemeName
+          <ThemePicker value={themeName} onChange={(value) => {
             setPalette(selection(value))
             sendCommand(`theme ${value}`)
-          }}>
-            {Object.entries(themes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
-          </select>
+          }} />
           <PaletteEditor key={themeName} theme={theme} onSave={(key, color) => sendCommand(`theme color ${key} ${color}`)}
             onReset={() => sendCommand('theme reset')} />
           <button aria-expanded={strudelOpen} onClick={() => {
@@ -792,7 +792,7 @@ export default function App() {
           <button type="button" aria-label="Open Mini-player" onClick={() => void window.mariana.app.showMiniPlayer()}>Mini</button>
           <button title="Restart Mariana session" onClick={() => void window.mariana.terminal.restart()}>↻</button>
         </div>
-      </header>
+      </AppTitlebar>
 
       <nav className="tabbar" aria-label="Terminal views">
         <button type="button" ref={homeButtonRef} className="desktop-home-button" aria-haspopup="dialog"

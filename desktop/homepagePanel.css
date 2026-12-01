@@ -15,7 +15,7 @@
 .homepage-backdrop {
   position: fixed;
   z-index: 27;
-  inset: 44px 0 0;
+  inset: var(--titlebar-height, 44px) 0 0;
   display: grid;
   place-items: center;
   padding: clamp(4px, 3vw, 28px);

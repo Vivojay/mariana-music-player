@@ -85,6 +85,7 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - run: npx playwright install chromium
       - run: npm run rebuild:native
       - run: node tools/transpile-electron.mjs
       - if: runner.os == 'Linux'

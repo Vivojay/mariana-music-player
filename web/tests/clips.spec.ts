@@ -22,6 +22,7 @@ test('Flow prepares real audio from a paused track and offers the prepared file 
   await page.locator('#clip-build').click();
   await expect(page.locator('#clip-download')).toHaveAttribute('download', /1\.25-2\.wav/);
   await page.locator('#clip-share').click();
+  await expect(page.locator('#clip-status')).toHaveText('Clip handed to the share sheet.');
   expect(await page.evaluate(() => sessionStorage.getItem('clipFrames'))).toBe('36000');
   await expect(page.locator('#play')).toHaveText('Play');
   await page.locator('#clip-end').fill('0:03'); await expect(page.locator('#clip-result')).toBeHidden();
