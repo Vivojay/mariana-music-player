@@ -19,8 +19,10 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 imagemagick xvfb xauth python3-tk
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 imagemagick xvfb xauth python3-tk pulseaudio pulseaudio-utils
       - run: python -m pip install -r requirements-dev.txt
+      - name: Start headless Linux audio
+        run: bash .github/qa/start-audio.sh
       - name: Check native audio, picture, queue and prompt
         env:
           LIBRARY_MODE: ${{ matrix.library }}
@@ -70,12 +72,15 @@ jobs:
         with:
           python-version: '3.12'
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 xvfb
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libportaudio2 xvfb xauth pulseaudio pulseaudio-utils
       - if: runner.os == 'macOS'
         run: brew install ffmpeg portaudio
       - if: runner.os == 'Windows'
         run: choco install ffmpeg --version=8.1.2 -y --no-progress
       - run: python -m pip install -r requirements-dev.txt
+      - name: Start headless Linux audio
+        if: runner.os == 'Linux'
+        run: bash .github/qa/start-audio.sh
       - run: npm ci
       - run: npm run lint
       - run: npm test

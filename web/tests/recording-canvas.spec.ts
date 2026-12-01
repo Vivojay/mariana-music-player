@@ -7,7 +7,7 @@ const canvasFile = { name: 'loop.webm', mimeType: 'video/webm', buffer: clip };
 test('edition-bound canvas survives reload, follows playback and honors reduced motion', async ({ page }) => {
   await page.goto('/');
   await page.locator('#cmd').fill('tone sine 440 --seconds 55');
-  await page.locator('#command button').click();
+  await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   const canvas = page.locator('#recording-canvas');
   await page.getByText('Recording canvas', { exact: true }).click();
   await page.locator('#canvas-file').setInputFiles(canvasFile);
@@ -25,7 +25,7 @@ test('edition-bound canvas survives reload, follows playback and honors reduced 
 
   // An independently generated edition can have exactly the same title.
   await page.locator('#cmd').fill('tone sine 440 --seconds 55');
-  await page.locator('#command button').click();
+  await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#queue li')).toHaveCount(2);
   await expect(canvas).not.toHaveAttribute('src', /.+/);
   await page.locator('#queue li button').first().click();

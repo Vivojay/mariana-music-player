@@ -7,7 +7,7 @@ test('practice duet, low confidence and persisted sheet across Console and Flow'
   await page.locator('#karaoke-demo').click();
   await expect(page.locator('#karaoke-status')).toContainText('Available · 100%');
   if (await page.locator('#play').innerText() === 'Pause') await page.locator('#play').click();
-  await page.locator('#cmd').fill('seek 3.6'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('seek 3.6'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('.karaoke-lane')).toHaveCount(2);
   await expect(page.locator('.karaoke-word[data-state=singing]')).toHaveCount(2);
   await page.selectOption('#karaoke-part', {label:'Tenor'});

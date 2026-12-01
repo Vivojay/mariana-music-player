@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 
 test('the portable Mixxx handoff keeps the loaded deck when switching from Console to Flow', async ({ page }) => {
   await page.goto('/?view=console');
-  const input = page.getByRole('textbox', { name: 'Player command' });
+  const input = page.getByRole('combobox', { name: 'Player command' });
   async function submit(line: string) {
     await input.fill(line);
     await input.press('Enter');

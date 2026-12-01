@@ -7,7 +7,7 @@ test('Flow command palette completes commands and reviews a typo before running'
   await expect(input).toBeFocused();
   await input.fill('dj cue A s'); await expect(list.getByRole('option').first()).toContainText('set');
   await input.press('Tab'); await expect(input).toHaveValue('dj cue A set ');
-  await input.fill('dj sttaus'); await page.locator('#command button').click();
+  await input.fill('dj sttaus'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(input).toHaveValue('dj sttaus'); await expect(list.getByRole('option').first()).toContainText('status');
   await expect(page.locator('#transcript')).not.toContainText('› dj sttaus');
   await list.getByRole('option').first().click(); await expect(input).toHaveValue('dj status ');

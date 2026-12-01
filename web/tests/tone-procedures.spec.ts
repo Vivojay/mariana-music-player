@@ -4,7 +4,7 @@ test('factory score enters the transport, saved work survives reload and FLOW op
   await page.goto('/');
   const command = async (line: string) => {
     await page.locator('#cmd').fill(line);
-    await page.locator('#command button').click();
+    await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   };
   await command('tone procedure play twinkle');
   await expect(page.locator('#queue')).toContainText('Twinkle, Twinkle, Little Star');

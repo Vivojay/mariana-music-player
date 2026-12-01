@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 
 function tone(name:string, side:number, hz:number, pulse?:{bpm:number,offset:number}) {
   const rate=16000, size=rate*12*4, buffer=Buffer.alloc(44+size);
@@ -21,22 +21,32 @@ test('Flow starts a differently paced deck in sync and Console can correct its r
   const [a,b]=await page.locator('.dj-deck').all();
   await a.locator('input[type=file]').setInputFiles(tone('left-120.wav',0,400,{bpm:120,offset:.18}));
   await b.locator('input[type=file]').setInputFiles(tone('right-100.wav',1,400,{bpm:100,offset:.21}));
-  await expect(a.locator('[data-ui=tempo]')).toHaveText('120.0 BPM · estimated');
-  await expect(b.locator('[data-ui=tempo]')).toHaveText('100.0 BPM · estimated');
+  // Use the same half-BPM accuracy as the engine's PCM fixtures. The two
+  // decks must still align to the actual measured grid and the recorded beats.
+  async function measuredBpm(deck: Locator, target: number) {
+    await expect(deck.locator('[data-ui=tempo]')).toHaveText(/^\d+\.\d BPM · estimated$/);
+    const bpm = Number(await deck.locator('[data-ui=bpm]').inputValue());
+    expect(Math.abs(bpm - target)).toBeLessThanOrEqual(0.5);
+    await expect(deck.locator('[data-ui=tempo]')).toHaveText(`${bpm.toFixed(1)} BPM · estimated`);
+    return bpm;
+  }
+  const reference = await measuredBpm(a, 120);
+  const follower = await measuredBpm(b, 100);
+  const ratio = reference / follower;
   await a.locator('[data-ui=play]').click();
   await b.getByRole('button',{name:'Start in sync with A'}).click();
   await expect(b.locator('[data-ui=play]')).toHaveText('Pause');
-  await expect(b.locator('[data-ui=rate-value]')).toHaveText('1.20×');
-  await expect(b.locator('[data-ui=tempo]')).toHaveText('120.0 BPM · estimated');
+  await expect(b.locator('[data-ui=rate-value]')).toHaveText(`${ratio.toFixed(2)}×`);
+  await expect(b.locator('[data-ui=tempo]')).toHaveText(`${(follower * ratio).toFixed(1)} BPM · estimated`);
   await expect(page.locator('#dj-cross')).toHaveValue('0');
   await page.locator('nav [data-mode=console]').click();
-  await page.locator('#cmd').fill('dj grid B 100 0.21'); await page.locator('#command button').click();
-  await expect(b.locator('[data-ui=tempo]')).toHaveText('120.0 BPM · manual');
-  await page.locator('#cmd').fill('dj sync B'); await page.locator('#command button').click();
-  await page.locator('#cmd').fill('dj crossfade 50'); await page.locator('#command button').click();
-  await page.locator('#cmd').fill('dj record start'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('dj grid B 100 0.21'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await expect(b.locator('[data-ui=tempo]')).toHaveText(`${(100 * ratio).toFixed(1)} BPM · manual`);
+  await page.locator('#cmd').fill('dj sync B'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#cmd').fill('dj crossfade 50'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#cmd').fill('dj record start'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#dj-record-time')).toContainText('0:02');
-  await page.locator('#cmd').fill('dj record stop'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('dj record stop'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#dj-save')).toHaveAttribute('href',/^blob:/);
   const deltas = await page.locator('#dj-save').evaluate(async (anchor:HTMLAnchorElement) => {
     const pcm = new DataView(await (await fetch(anchor.href)).arrayBuffer());
@@ -60,7 +70,7 @@ test('Flow starts a differently paced deck in sync and Console can correct its r
 
 test('Console and Flow record the same stereo master across a live crossfade', async ({page}) => {
   await page.goto('/');
-  const cmd=async (line:string) => { await page.locator('#cmd').fill(line); await page.locator('#command button').click(); };
+  const cmd=async (line:string) => { await page.locator('#cmd').fill(line); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click(); };
   await cmd('dj');
   const [a,b]=await page.locator('.dj-deck').all();
   await a.locator('input[type=file]').setInputFiles(tone('left.wav',0,300));
