@@ -17,6 +17,7 @@ from .playback import CREATE_NO_WINDOW, find_executable
 
 FORMATS = {
     "mp4": ["-c", "copy"],
+    "mkv": ["-c", "copy"],
     "mp3": ["-vn", "-c:a", "libmp3lame", "-q:a", "2"],
     "flac": ["-vn", "-c:a", "flac"],
     "wav": ["-vn", "-c:a", "pcm_s16le"],
@@ -38,6 +39,12 @@ def YoutubeDL(*args: Any, **kwargs: Any) -> Any:
 
 def _uses_extractor(url: str) -> bool:
     return has_dedicated_extractor(url)
+
+
+def _finite_video(info, *, incomplete=False):
+    if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming"} or info.get("has_drm"):
+        raise DownloadError("Choose a completed, unprotected recording for the MKV download.")
+    return None
 
 
 def _download_extractor_media(
@@ -68,6 +75,14 @@ def _download_extractor_media(
         options["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]"
         options["merge_output_format"] = "mp4"
         options["postprocessors"] = []
+    if output_format == "mkv":
+        options.update({
+            "format": "bestvideo+bestaudio/best",
+            "merge_output_format": "mkv",
+            "playlistend": 1,
+            "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}],
+            "match_filter": _finite_video,
+        })
     if progress_hook is not None:
         options["progress_hooks"] = [progress_hook]
         options["socket_timeout"] = 15
@@ -78,6 +93,14 @@ def _download_extractor_media(
         output = staging / f"media.{output_format}"
         if not output.is_file() or output.stat().st_size == 0:
             raise DownloadError("yt-dlp completed without producing a media file")
+        if output_format == "mkv":
+            probe = subprocess.run(
+                [find_executable("ffprobe", ffmpeg_bin), "-v", "error", "-select_streams", "V:0",
+                 "-show_entries", "stream=index", "-of", "csv=p=0", str(output)],
+                capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW,
+            )
+            if probe.returncode or not probe.stdout.strip():
+                raise DownloadError("The provider did not supply a playable picture for this recording.")
         temporary = destination.with_name(
             f".{destination.stem}.{uuid.uuid4().hex}.partial{destination.suffix}"
         )
@@ -124,7 +147,7 @@ def download_media(
     progress_hook: Callable[[dict[str, Any]], None] | None = None,
 ) -> Path:
     parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username is not None or parsed.password is not None:
         raise DownloadError("A valid HTTP or HTTPS media URL is required")
     output_format = output_format.lower().lstrip(".")
     if output_format not in FORMATS:
@@ -141,7 +164,7 @@ def download_media(
     except OutputTargetError as error:
         raise DownloadError(str(error)) from error
     destination = output_target.path
-    if _uses_extractor(url) or progress_hook is not None:
+    if output_format == "mkv" or _uses_extractor(url) or progress_hook is not None:
         return _download_extractor_media(
             url,
             output_target,

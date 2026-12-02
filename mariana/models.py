@@ -305,6 +305,7 @@ class PlaybackSnapshot:
     # Public status projections continue to expose only the media identity.
     session_id: str | None = None
     playback_rate: float = 1.0
+    audio_clock_id: str | None = None
 
 
 @dataclass(slots=True)

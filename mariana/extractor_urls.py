@@ -19,7 +19,7 @@ def _dedicated_extractors() -> tuple[type, ...]:
     )
 
 
-def _web_url(value: str) -> bool:
+def is_web_media_url(value: str) -> bool:
     if not value or not value.isprintable() or any(character.isspace() for character in value):
         return False
     try:
@@ -36,7 +36,7 @@ def _web_url(value: str) -> bool:
 def extractor_key_for_url(value: str) -> str | None:
     """Return the dedicated yt-dlp extractor key for a safe HTTP(S) URL."""
     value = value.strip()
-    if not _web_url(value):
+    if not is_web_media_url(value):
         return None
     for extractor in _dedicated_extractors():
         try:
@@ -61,12 +61,12 @@ def extractor_command(arguments: list[str]) -> str:
         return _EXTRACTOR_USAGE
     operation, *words = arguments
     if operation.casefold() == "match":
-        if len(words) != 1 or not _web_url(words[0]):
+        if len(words) != 1 or not is_web_media_url(words[0]):
             raise ValueError("Use extractor match with one HTTP(S) URL without embedded credentials.")
         key = extractor_key_for_url(words[0])
         if key:
             return f"Installed extractor: {key}. Use /ml for playback or download-ml for a finite recording."
-        return "No dedicated extractor matched. A direct media or playlist URL may still play with /ml."
+        return "No dedicated extractor matched. Use /ml for direct media, or to try yt-dlp on an HTML page."
     if operation.casefold() != "list":
         raise ValueError(_EXTRACTOR_USAGE)
     page = 1

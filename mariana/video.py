@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import math
 import secrets
@@ -35,7 +36,14 @@ from .video_cache import CachedVideoProxy, VideoByteCache
 from .video_filters import DEFAULT as DEFAULT_FILTER
 from .video_filters import parse_filter
 from .video_filters import projection as filter_projection
-from .video_sources import VideoAccessExpired, VideoSourceError, VideoTracks, video_track_proxy
+from .video_sources import (
+    LocalFileProxy,
+    VideoAccessExpired,
+    VideoRangeUnavailable,
+    VideoSourceError,
+    VideoTracks,
+    video_track_proxy,
+)
 from .video_window_cache import VideoWindowCache
 
 MAX_DURATION_SECONDS = 2 * 60 * 60
@@ -58,6 +66,10 @@ _LOCAL_FORMATS = _REMOTE_FORMATS + ",asf,flv,nut,ivf,rm"
 
 class VideoUnavailable(ValueError):
     pass
+
+
+class _WindowRequired(VideoUnavailable):
+    """The source is readable but the viewer needs a converted picture."""
 
 
 class NoVideoTrack(VideoUnavailable):
@@ -123,8 +135,12 @@ def _probe(source: Path | str, *, require_audio: bool = True, ffprobe: str | Non
         return str(video["codec_name"]), duration
     except VideoUnavailable:
         raise
+    except subprocess.TimeoutExpired:
+        raise VideoUnavailable("Reading the picture index timed out. Use video open to retry.") from None
+    except (json.JSONDecodeError, UnicodeError):
+        raise VideoUnavailable("FFprobe returned an unreadable picture index. Run tools status to check FFprobe.") from None
     except Exception:
-        raise VideoUnavailable("Could not inspect video") from None
+        raise VideoUnavailable("FFprobe could not inspect the picture index") from None
 
 
 class LocalVideo:
@@ -135,6 +151,7 @@ class LocalVideo:
         publish: Callable[[dict[str, object]], None],
         *, resolve_video: Callable[[MediaRef, ResolvedMedia | None], VideoTracks] | None = None,
         download_folder: Callable[[], Path] | None = None,
+        local_viewer: Callable[[], str] | None = None,
         enabled: Callable[[], bool] = lambda: False,
         default_mode: Callable[[], str] = lambda: "auto",
         executable: Callable[[str], str] | None = None,
@@ -146,6 +163,7 @@ class LocalVideo:
         self.publish = publish
         self.resolve_video = resolve_video
         self.download_folder = download_folder
+        self.local_viewer = local_viewer
         self.enabled = enabled
         self.default_mode = default_mode
         self._executable = executable
@@ -301,7 +319,7 @@ class LocalVideo:
             self._condition.notify_all()
         return self.status()
 
-    def status(self) -> dict[str, object]:
+    def status(self, *, include_clock: bool = False) -> dict[str, object]:
         snapshot = self.snapshot()
         with self._condition:
             if self._media is not None and (
@@ -318,6 +336,8 @@ class LocalVideo:
             visual_position = self._video_position(snapshot.position)
             if self._picture_duration is not None:
                 visual_position = min(self._picture_duration, visual_position)
+            if include_clock:
+                result["audio_clock_id"] = getattr(snapshot, "audio_clock_id", None)
             result["position_seconds"] = visual_position
             result["playing"] = snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
             result["audio_offset_ms"] = self._audio_offset_ms
@@ -350,10 +370,10 @@ class LocalVideo:
                 result.setdefault("elapsed_seconds", int(max(0, time.monotonic() - self._prepare_started)))
             return result
 
-    def host_status(self) -> dict[str, object]:
+    def host_status(self, *, include_clock: bool = False) -> dict[str, object]:
         """Private desktop-host envelope. Its capability is stripped before renderer projection."""
         with self._condition:
-            result = self.status()
+            result = self.status(include_clock=include_clock)
             if result["state"] == "ready" and self._resource and self._resource[0] == self._generation:
                 result["resource"] = self._resource[1]
             return result
@@ -365,7 +385,7 @@ class LocalVideo:
             if clear and cache is not None:
                 cache.clear()
             return cache.statistics() if cache else {
-                "cached_bytes": 0, "downloaded_bytes": 0, "reused_bytes": 0,
+                "cached_bytes": 0, "downloaded_bytes": 0, "reused_bytes": 0, "prefetched_bytes": 0,
                 "limit_bytes": max(16, min(256, self._cache_options["limit_mib"])) * 1024 * 1024,
                 "idle_seconds": max(30, min(1800, self._cache_options["idle_seconds"])),
             }
@@ -398,8 +418,7 @@ class LocalVideo:
             if cancel.is_set():
                 raise VideoUnavailable("Video lookup was cancelled")
             if time.monotonic() >= deadline:
-                raise VideoUnavailable("Video lookup timed out. Check the network and youtube auth status, "
-                                       "then use video open to retry.")
+                raise VideoUnavailable("Video lookup timed out before a picture URL was available. Use video open to retry.")
 
         def lookup() -> None:
             try:
@@ -425,7 +444,7 @@ class LocalVideo:
         check()
         return pending.result()
 
-    def _downloaded_picture(self, media: MediaRef) -> tuple[Path, float] | None:
+    def _downloaded_picture(self, media: MediaRef) -> tuple[Path, str, float] | None:
         """Use a unique completed Mariana video download with the exact case-sensitive recording ID."""
         identifier = youtube_recording_id(media.original_uri)
         if self.download_folder is None or not identifier:
@@ -440,16 +459,17 @@ class LocalVideo:
             source = next(matches, None)
             if source is None or next(matches, None) is not None:
                 return None
-            _codec, duration = self._inspect(source, require_audio=False)
+            codec, duration = self._inspect(source, require_audio=False)
             expected = media.duration or self.snapshot().duration
             if expected and abs(duration - expected) > max(2.0, expected * .005):
                 return None
-            return source, duration
+            return source, codec, duration
         except (OSError, VideoUnavailable):
             return None
 
     def _youtube_source(self, media: MediaRef, resolved: ResolvedMedia | None,
-                        generation: int, cancel: threading.Event, *, refresh: bool = True) -> None:
+                        generation: int, cancel: threading.Event, *, refresh: bool = True,
+                        selection: VideoTracks | None = None) -> None:
         """Serve original picture bytes; never restart, seek, or decode authoritative audio."""
         assert self.resolve_video is not None
         self._expire_youtube_cache()
@@ -457,7 +477,9 @@ class LocalVideo:
         fresh = (tracks is not None and self._youtube_identity == media.stable_id
                  and time.monotonic() - self._youtube_resolved_at < 120
                  and (tracks.expires_at is None or time.time() + 30 < tracks.expires_at))
-        if not fresh:
+        if selection is not None:
+            tracks, fresh = selection, False
+        elif not fresh:
             self._preparing(generation, "Resolving the video format")
             tracks = self._resolve_picture(media, resolved, cancel)
         assert tracks is not None
@@ -465,8 +487,8 @@ class LocalVideo:
                                            or not 0 < tracks.duration <= MAX_DURATION_SECONDS):
             raise VideoUnavailable("Video must have a finite duration of at most two hours")
         track = tracks.video
-        if (track.container not in {"mp4", "webm"} or not track.codec
-                or not track.codec.startswith(("avc1", "h264", "av01", "av1", "vp9", "vp09"))):
+        if track.container not in {"mp4", "webm"} or (selection is None and (
+                not track.codec or not track.codec.startswith(("avc1", "h264", "av01", "av1", "vp9", "vp09")))):
             raise VideoUnavailable("No source-quality video format is supported; audio is unchanged")
         if cancel.is_set():
             return
@@ -497,15 +519,21 @@ class LocalVideo:
                 cancel.set()
             self._emit()
 
-        proxy = CachedVideoProxy(cache, cancel, transport_error)
+        transport_cancel = threading.Event()
+        proxy = CachedVideoProxy(cache, transport_cancel, transport_error)
         proxy.start()
         try:
             duration = self._youtube_duration if fresh else None
             if duration is None:
                 self._preparing(generation, "Reading the video index")
-                _codec, duration = self._inspect(proxy.url, require_audio=False)
+                codec, duration = self._inspect(proxy.url, require_audio=False)
+                if selection is not None and (not self.local_viewer or self.local_viewer() != "cli"):
+                    compatible = {"webm": {"vp8", "vp9", "av1"}, "mp4": {"h264", "av1", "vp9"}}
+                    if codec not in compatible.get(track.container or "", set()):
+                        raise _WindowRequired("Preparing a compatible picture")
             if media.duration is not None and abs(duration - media.duration) > max(2.0, media.duration * 0.005):
                 raise VideoUnavailable("Video duration differs from the active recording; audio playback is unchanged")
+            cache.reset_focus()
             with self._condition:
                 if cancel.is_set() or generation != self._generation or self.snapshot().media is not media:
                     return
@@ -516,18 +544,28 @@ class LocalVideo:
                 self._resource = (generation, proxy.url)
                 self._state = {
                     "revision": generation, "state": "ready", "handle": secrets.token_hex(16),
-                    "error": None, "transport": "source",
+                    "error": None, "transport": "source", "online_duration_seconds": duration,
+                    "picture_height": track.height,
                 }
             self._emit()
-            while not cancel.wait(0.1):
+            retry_after = 0.0
+            while not cancel.is_set():
                 snapshot = self.snapshot()
                 if snapshot.media is not media or snapshot.state in {PlaybackState.IDLE, PlaybackState.FAILED}:
                     break
                 if cache.expired():
                     cache.clear()
                     cache.last_used = cache.clock()
+                if snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING} and time.monotonic() >= retry_after:
+                    try:
+                        if cache.prefetch_next(cancel, duration):
+                            continue
+                    except (VideoSourceError, OSError, http.client.HTTPException):
+                        # A speculative miss is recoverable. Let the viewer report an actual failed read.
+                        retry_after = time.monotonic() + 3
+                cancel.wait(.05)
         finally:
-            cancel.set()
+            transport_cancel.set()
             proxy.close()
 
     def _video_position(self, audio_position: float) -> float:
@@ -939,6 +977,36 @@ class LocalVideo:
         finally:
             self._cleanup()
 
+    def _local_original(self, source: Path, media: MediaRef, duration: float, codec: str, generation: int,
+                        cancel: threading.Event) -> bool:
+        viewer = self.local_viewer() if self.local_viewer else ""
+        suffix = source.suffix.casefold()
+        mime = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/mp4",
+                ".webm": "video/webm", ".mkv": "video/x-matroska"}.get(suffix)
+        browser_compatible = (suffix in {".mp4", ".m4v"} and codec in {"h264", "av1"}
+                              or suffix == ".webm" and codec in {"vp8", "vp9", "av1"})
+        if not mime or not (viewer == "cli" or viewer == "electron" and browser_compatible):
+            return False
+        proxy = LocalFileProxy(source, mime, cancel)
+        proxy.start()
+        try:
+            with self._condition:
+                if cancel.is_set() or generation != self._generation or self.snapshot().media is not media:
+                    return True
+                self._picture_duration = duration
+                self._resource = (generation, proxy.url)
+                self._state = {"revision": generation, "state": "ready", "transport": "source",
+                               "handle": secrets.token_hex(16), "error": None}
+            self._emit()
+            while not cancel.wait(.1):
+                snapshot = self.snapshot()
+                if snapshot.media is not media or snapshot.state in {PlaybackState.IDLE, PlaybackState.FAILED}:
+                    break
+        finally:
+            cancel.set()
+            proxy.close()
+        return True
+
     def _local_windows(
         self, source: Path, media: MediaRef, duration: float, generation: int, cancel: threading.Event,
     ) -> None:
@@ -1067,24 +1135,34 @@ class LocalVideo:
                     self._youtube_source(media, resolved, generation, cancel)
                 elif media.source == MediaSource.LOCAL or saved is not None:
                     if saved is not None:
-                        source, duration = saved
+                        source, codec, duration = saved
                     else:
                         source = _local_source(media)
                         self._preparing(generation, "Reading the video index")
-                        _codec, duration = self._inspect(source, require_audio=False)
+                        codec, duration = self._inspect(source, require_audio=False)
                     if cancel.is_set():
                         continue
                     self._start_caption_discovery(source, media, generation, cancel, sidecars=True)
+                    if self._local_original(source, media, duration, codec, generation, cancel):
+                        continue
                     self._preparing(generation, "Preparing the first picture")
                     self._local_windows(source, media, duration, generation, cancel)
                 else:
                     if self.resolve_video is None:
                         raise VideoUnavailable("Online video is unavailable")
-                    tracks = self.resolve_video(media, resolved)
+                    self._preparing(generation, "Resolving the video format")
+                    tracks = self._resolve_picture(media, resolved, cancel)
                     if cancel.is_set():
                         continue
                     if tracks.duration is not None and not 0 < tracks.duration <= MAX_DURATION_SECONDS:
                         raise VideoUnavailable("Video must have a finite duration of at most two hours")
+                    if tracks.video.container in {"mp4", "webm"}:
+                        try:
+                            self._youtube_source(media, resolved, generation, cancel, selection=tracks)
+                        except (VideoRangeUnavailable, _WindowRequired):
+                            self._preparing(generation, "Preparing the first picture")
+                        else:
+                            continue
                     if tracks.captions:
                         self._publish_provider_captions(tracks, media, generation, cancel)
                     with video_track_proxy(tracks.video, cancel) as source:

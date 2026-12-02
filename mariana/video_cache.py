@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import http.client
+import math
 import re
 import threading
 import time
@@ -12,6 +14,7 @@ from http.server import BaseHTTPRequestHandler
 from .video_sources import (
     MAX_PROXY_BYTES,
     VideoAccessExpired,
+    VideoRangeUnavailable,
     VideoSourceError,
     VideoTrack,
     _open_response,
@@ -29,6 +32,8 @@ class VideoByteCache:
     The miss lock coalesces overlapping main/Mini requests. It is never acquired
     by the playback/control thread. Only one 256 KiB source request runs at once.
     """
+
+    accepted_types = frozenset({"video/mp4", "video/webm", "application/octet-stream"})
 
     def __init__(self, *, limit_mib: int = 64, idle_seconds: int = 600,
                  clock: Callable[[], float] = time.monotonic) -> None:
@@ -50,6 +55,8 @@ class VideoByteCache:
         self._seek_serial = 0
         self._cursor: int | None = None
         self._urgent = 0
+        self._waiting = 0
+        self.prefetched = 0
 
     def clear(self) -> None:
         with self._lock:
@@ -66,13 +73,15 @@ class VideoByteCache:
         with self._lock:
             return {"cached_bytes": self.size, "limit_bytes": self.limit,
                     "downloaded_bytes": self.downloaded, "reused_bytes": self.reused,
-                    "idle_seconds": self.idle_seconds}
+                    "idle_seconds": self.idle_seconds, "prefetched_bytes": self.prefetched}
 
-    @staticmethod
-    def _descriptor(response, start: int, end: int | None = None) -> tuple[int, int, str | None, str]:
+    @classmethod
+    def _descriptor(cls, response, start: int, end: int | None = None) -> tuple[int, int, str | None, str]:
         if response.status in {401, 403, 410}:
             raise VideoAccessExpired("Video access expired; select Video again. Audio is unchanged")
         match = _CONTENT_RANGE.fullmatch(response.getheader("Content-Range") or "")
+        if response.status == 200:
+            raise VideoRangeUnavailable("The provider offers a sequential file without byte ranges")
         if response.status != 206 or match is None:
             raise VideoSourceError("Video requires verified byte-range support")
         first, last, total = map(int, match.groups())
@@ -81,7 +90,7 @@ class VideoByteCache:
                 or response.getheader("Content-Length") != str(last - first + 1)):
             raise VideoSourceError("Video provider returned an inconsistent range")
         mime = (response.getheader("Content-Type") or "").split(";", 1)[0].lower()
-        if mime not in {"video/mp4", "video/webm", "application/octet-stream"}:
+        if mime not in cls.accepted_types:
             raise VideoSourceError("Video provider returned an unsupported file type")
         encoding = response.getheader("Content-Encoding")
         if encoding and encoding.lower() != "identity":
@@ -95,7 +104,7 @@ class VideoByteCache:
         connection, response = _open_response(track, "GET", cancel, time.monotonic() + 15,
                                               byte_range="bytes=0-0")
         try:
-            total, _, validator, _mime = self._descriptor(response, 0, 0)
+            total, _, validator, mime = self._descriptor(response, 0, 0)
             if len(response.read(2)) != 1 or cancel.is_set():
                 raise VideoSourceError("Video metadata range is incomplete or cancelled")
         finally:
@@ -112,7 +121,8 @@ class VideoByteCache:
             if not reusable:
                 self.clear()
             self.track, self.total, self.validator = track, total, validator
-            self.mime = "video/webm" if track.container == "webm" else "video/mp4"
+            self.mime = mime if track.container is None else (
+                "video/webm" if track.container == "webm" else "video/mp4")
             self.last_used = self.clock()
             self.downloaded += 1
 
@@ -155,6 +165,7 @@ class VideoByteCache:
             if (hit := self._hit(index, cancel)) is not None:
                 return hit
             self._urgent += int(urgent)
+            self._waiting += 1
         try:
             while True:
                 if cancel.is_set():
@@ -168,47 +179,80 @@ class VideoByteCache:
         finally:
             with self._lock:
                 self._urgent -= int(urgent)
+                self._waiting -= 1
         try:
             with self._lock:
                 if (hit := self._hit(index, cancel)) is not None:
                     return hit
-                track, epoch = self.track, self._epoch
-                start = index * BLOCK_BYTES
-                end = min(start + BLOCK_BYTES, self.total) - 1
-                if track is None or not 0 <= start <= end:
-                    raise VideoSourceError("Video byte range is unavailable")
-                if self.downloaded + end - start + 1 > MAX_PROXY_BYTES:
-                    raise VideoSourceError("Video transfer budget reached; audio remains available")
-            connection, response = _open_response(track, "GET", cancel, time.monotonic() + 15,
-                                                  byte_range=f"bytes={start}-{end}")
-            try:
-                total, _, validator, _mime = self._descriptor(response, start, end)
-                if total != self.total or validator != self.validator:
-                    self.clear()
-                    raise VideoSourceError("Video source changed; select Video again")
-                chunks = bytearray()
-                deadline = self.clock() + 15
-                while len(chunks) < end - start + 1:
-                    if cancel.is_set() or self.clock() > deadline:
-                        raise VideoSourceError("Video retrieval was cancelled or timed out")
-                    chunk = response.read1(min(64 * 1024, end - start + 1 - len(chunks)))
-                    if not chunk:
-                        raise VideoSourceError("Video provider returned an incomplete range")
-                    chunks.extend(chunk)
-                    with self._lock:
-                        self.downloaded += len(chunk)
-                result = bytes(chunks)
-            finally:
-                connection.close()
-            with self._lock:
-                if cancel.is_set() or epoch != self._epoch:
-                    raise VideoSourceError("Video retrieval was cancelled")
-                self._make_room(len(result))
-                self.blocks[index] = result
-                self.size += len(result)
-            return result
+            return self._fetch_block(index, cancel)
         finally:
             self._miss.release()
+
+    def reset_focus(self) -> None:
+        """Ignore any ranges issued during probing until a viewer starts reading."""
+        with self._lock:
+            self._seek_serial += 1
+            self._cursor = None
+
+    def prefetch_next(self, cancel: threading.Event, duration: float) -> bool:
+        """Use idle transport to fill roughly 15 seconds ahead of the latest actual file offset."""
+        if cancel.is_set() or not self._miss.acquire(blocking=False):
+            return False
+        try:
+            with self._lock:
+                if self._waiting or self._cursor is None or duration <= 0 or not math.isfinite(duration):
+                    return False
+                target_bytes = min(self.limit // 4, 8 * 1024 * 1024, self.total * 15 / duration)
+                ahead = max(1, math.ceil(target_bytes / BLOCK_BYTES))
+                stop = min(self._cursor + 1 + ahead, math.ceil(self.total / BLOCK_BYTES))
+                index = next((i for i in range(self._cursor + 1, stop) if i not in self.blocks), None)
+                # Leave the final blocks of the transfer budget for real decoder requests.
+                if index is None or self.downloaded + 2 * BLOCK_BYTES > MAX_PROXY_BYTES:
+                    return False
+            data = self._fetch_block(index, cancel)
+            with self._lock:
+                self.prefetched += len(data)
+            return True
+        finally:
+            self._miss.release()
+
+    def _fetch_block(self, index: int, cancel: threading.Event) -> bytes:
+        with self._lock:
+            track, epoch = self.track, self._epoch
+            start = index * BLOCK_BYTES
+            end = min(start + BLOCK_BYTES, self.total) - 1
+            if track is None or not 0 <= start <= end:
+                raise VideoSourceError("Video byte range is unavailable")
+            if self.downloaded + end - start + 1 > MAX_PROXY_BYTES:
+                raise VideoSourceError("Video transfer budget reached; audio remains available")
+        connection, response = _open_response(track, "GET", cancel, time.monotonic() + 15,
+                                              byte_range=f"bytes={start}-{end}")
+        try:
+            total, _, validator, _mime = self._descriptor(response, start, end)
+            if total != self.total or validator != self.validator:
+                self.clear()
+                raise VideoSourceError("Video source changed; select Video again")
+            chunks = bytearray()
+            deadline = self.clock() + 15
+            while len(chunks) < end - start + 1:
+                if cancel.is_set() or self.clock() > deadline:
+                    raise VideoSourceError("Video retrieval was cancelled or timed out")
+                chunk = response.read1(min(64 * 1024, end - start + 1 - len(chunks)))
+                if not chunk:
+                    raise VideoSourceError("Video provider returned an incomplete range")
+                chunks.extend(chunk)
+                with self._lock:
+                    self.downloaded += len(chunk)
+            result = bytes(chunks)
+        finally:
+            connection.close()
+        with self._lock:
+            if cancel.is_set() or epoch != self._epoch:
+                raise VideoSourceError("Video retrieval was cancelled")
+            self._make_room(len(result))
+            self.blocks[index] = result
+            self.size += len(result)
+        return result
 
 
 class CachedVideoProxy(_TrackProxy):
@@ -246,7 +290,11 @@ class CachedVideoProxy(_TrackProxy):
             # Check availability before committing response headers.
             if include_body:
                 serial = self.cache.focus(start // BLOCK_BYTES)
-                first = self.cache.block(start // BLOCK_BYTES, self.cancel, True)
+                try:
+                    first = self.cache.block(start // BLOCK_BYTES, self.cancel, True)
+                except (OSError, http.client.HTTPException):
+                    handler.send_error(502)
+                    return
             handler.send_response(206 if raw else 200)
             handler.send_header("Content-Type", self.cache.mime)
             handler.send_header("Content-Length", str(end - start + 1))
@@ -255,9 +303,9 @@ class CachedVideoProxy(_TrackProxy):
             handler.send_header("Connection", "close")
             if raw:
                 handler.send_header("Content-Range", f"bytes {start}-{end}/{total}")
-            handler.end_headers()
             sent_headers = True
             handler.close_connection = True
+            handler.end_headers()
             if include_body:
                 while start <= end and not self.cancel.is_set():
                     self.cache.advance(serial, start // BLOCK_BYTES)
@@ -274,9 +322,24 @@ class CachedVideoProxy(_TrackProxy):
             if not sent_headers:
                 handler.send_error(502)
             handler.close_connection = True
-        except OSError:
-            if not sent_headers:
-                handler.send_error(502)
+        except (OSError, http.client.HTTPException):
+            # The downstream socket closed, or an upstream read failed mid-body.
+            # A second HTTP status cannot repair a partial response.
             handler.close_connection = True
         finally:
             self._clients.release()
+
+
+class AudioSeekCache(VideoByteCache):
+    accepted_types = frozenset({"audio/mp4", "audio/webm", "audio/x-m4a", "application/octet-stream"})
+
+    @classmethod
+    def open_proxy(cls, track: VideoTrack, cancel: threading.Event) -> CachedVideoProxy | None:
+        cache = cls(limit_mib=16)
+        try:
+            cache.bind(track, cancel)
+            proxy = CachedVideoProxy(cache, cancel)
+        except (VideoSourceError, OSError, http.client.HTTPException):
+            return None
+        proxy.start()
+        return proxy

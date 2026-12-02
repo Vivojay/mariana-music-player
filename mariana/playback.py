@@ -256,7 +256,13 @@ class DecoderSession:
         self.media = media
         self.resolved = resolved
         self.ffmpeg = find_executable("ffmpeg", ffmpeg_bin)
+        # A seek installs a new decoder, even if it lands inside one output block.
+        self.clock_id = uuid.uuid4().hex
         self.start_at = max(0.0, start_at)
+        if (resolved is not None and media.source == MediaSource.YOUTUBE and media.capabilities.finite
+                and not media.capabilities.live and resolved.playback_uri.startswith(("https://", "http://"))):
+            # Read opportunistically. Startup still waits for only the normal first audio block.
+            max_buffer_seconds = max(max_buffer_seconds, 48.0)
         self.max_buffer_bytes = int(max_buffer_seconds * SAMPLE_RATE * BYTES_PER_FRAME)
         self.audio_filter = audio_filter
         self.program_gain_db = float(program_gain_db)
@@ -266,6 +272,7 @@ class DecoderSession:
         self.process: subprocess.Popen | None = None
         self.job: WindowsJob | None = None
         self._buffer = bytearray()
+        self._seek_ahead_bytes = 0
         self._fingerprint = bytearray()
         self._fingerprint_limit = FINGERPRINT_SECONDS * SAMPLE_RATE * BYTES_PER_FRAME if media.capabilities.fingerprintable else 0
         self._condition = threading.Condition()
@@ -277,6 +284,7 @@ class DecoderSession:
         self.frames_emitted = 0
         self.on_metadata: Callable[[str], None] | None = None
         self._last_stream_title: str | None = None
+        self._seek_proxy = None
         self._auth_tunnel = None
 
     @property
@@ -321,6 +329,15 @@ class DecoderSession:
                 str(self.resolved.metadata["credential_ref"]),
             )
             source = self._auth_tunnel.start()
+        if (self.start_at > 0 and self.resolved is not None and not self.input_sources
+                and self.media.source == MediaSource.YOUTUBE and self.media.capabilities.finite
+                and not self.media.capabilities.live and source.startswith("https://")):
+            from .video_cache import AudioSeekCache
+            from .video_sources import VideoTrack
+
+            self._seek_proxy = AudioSeekCache.open_proxy(VideoTrack(source, self.resolved.headers), self._stop)
+            if self._seek_proxy is not None:
+                source = self._seek_proxy.url
         log_level = "info" if self.media.capabilities.live else "warning"
         command = [self.ffmpeg, "-hide_banner", "-loglevel", log_level, "-nostdin"]
         media_duration = self.media.duration
@@ -373,7 +390,9 @@ class DecoderSession:
                     command += [f"-{option}", value]
             if self.media.capabilities.live:
                 command += ["-icy", "1"]
-        if self.resolved and self.resolved.headers:
+        if self._seek_proxy is not None:
+            command += ["-seekable", "1", "-protocol_whitelist", "http,tcp", "-format_whitelist", "mov,matroska,webm"]
+        elif self.resolved and self.resolved.headers:
             command += ["-headers", "".join(f"{key}: {value}\r\n" for key, value in self.resolved.headers.items())]
         if clock_only and media_duration is not None:
             duration = max(1 / SAMPLE_RATE, media_duration - self.start_at)
@@ -402,6 +421,7 @@ class DecoderSession:
         try:
             self.process = subprocess.Popen(
                 command,
+                env=dict(os.environ, NO_PROXY="127.0.0.1", no_proxy="127.0.0.1") if self._seek_proxy else None,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -410,11 +430,20 @@ class DecoderSession:
                 start_new_session=os.name != "nt",
             )
         except OSError as error:
+            if self._seek_proxy is not None:
+                self._seek_proxy.close()
+                self._seek_proxy = None
             raise PlaybackError(f"FFmpeg could not start: {error}") from error
         self.job = WindowsJob(self.process)
-        self._reader = threading.Thread(target=self._read_loop, name="mariana-ffmpeg-reader", daemon=True)
+        def consume(pipe, read):
+            with pipe:
+                read()
+
+        self._reader = threading.Thread(target=consume, args=(self.process.stdout, self._read_loop),
+                                        name="mariana-ffmpeg-reader", daemon=True)
         self._reader.start()
-        threading.Thread(target=self._stderr_loop, name="mariana-ffmpeg-stderr", daemon=True).start()
+        threading.Thread(target=consume, args=(self.process.stderr, self._stderr_loop),
+                         name="mariana-ffmpeg-stderr", daemon=True).start()
 
     def _read_loop(self) -> None:
         assert self.process and self.process.stdout
@@ -424,7 +453,7 @@ class DecoderSession:
                 if not chunk:
                     break
                 with self._condition:
-                    while len(self._buffer) >= self.max_buffer_bytes and not self._stop.is_set():
+                    while len(self._buffer) >= max(self.max_buffer_bytes, self._seek_ahead_bytes) and not self._stop.is_set():
                         self._condition.wait(0.1)
                     if self._stop.is_set():
                         break
@@ -462,6 +491,53 @@ class DecoderSession:
                     return False
                 self._condition.wait(min(remaining, 0.1))
         return self.buffered_seconds > 0
+
+    def wait_for_forward_audio(self, target: float, timeout: float = 12.0) -> bool:
+        """Let the current stream decode through a nearby target while output keeps consuming it."""
+        target_frame = round((target - self.start_at) * SAMPLE_RATE / self.rate)
+        reserve = round(0.15 * SAMPLE_RATE)
+        deadline = time.monotonic() + timeout
+        with self._condition:
+            required = target_frame - self.frames_emitted + reserve
+            if not reserve < required <= 60 * SAMPLE_RATE + reserve or self._seek_ahead_bytes:
+                return False
+            self._seek_ahead_bytes = required * BYTES_PER_FRAME
+            self._condition.notify_all()
+            furthest = self.frames_emitted + len(self._buffer) // BYTES_PER_FRAME
+            progress_deadline = time.monotonic() + 3.0
+            try:
+                while not self._stop.is_set():
+                    available_end = self.frames_emitted + len(self._buffer) // BYTES_PER_FRAME
+                    if self.frames_emitted > target_frame:
+                        return False
+                    if available_end >= target_frame + reserve or (self.eof and available_end > target_frame):
+                        return True
+                    now = time.monotonic()
+                    if available_end > furthest:
+                        furthest = available_end
+                        progress_deadline = now + 3.0
+                    remaining = min(deadline, progress_deadline) - now
+                    if self.eof or remaining <= 0:
+                        break
+                    self._condition.wait(remaining)
+                return False
+            finally:
+                self._seek_ahead_bytes = 0
+                self._condition.notify_all()
+
+    def skip_buffered_audio(self, target: float) -> bool:
+        """Commit a skip at an audio block boundary only if the destination has playable PCM."""
+        with self._condition:
+            frame = round((target - self.start_at) * SAMPLE_RATE / self.rate)
+            skip = frame - self.frames_emitted
+            if self._stop.is_set() or not 0 <= skip < len(self._buffer) // BYTES_PER_FRAME:
+                return False
+            del self._buffer[:skip * BYTES_PER_FRAME]
+            self.frames_emitted = frame
+            self._fingerprint[:] = self._buffer[:self._fingerprint_limit]
+            self.clock_id = uuid.uuid4().hex
+            self._condition.notify_all()
+            return True
 
     def read(self, frames: int) -> bytes:
         requested = frames * BYTES_PER_FRAME
@@ -505,6 +581,9 @@ class DecoderSession:
         if self._auth_tunnel:
             self._auth_tunnel.close()
             self._auth_tunnel = None
+        if self._seek_proxy is not None:
+            self._seek_proxy.close()
+            self._seek_proxy = None
         self.process = None
         lease, self.resource_lease = self.resource_lease, None
         if lease is not None:
@@ -1020,10 +1099,12 @@ class PlaybackController:
             f"LRA={self.live_lra:g}"
         )
 
-    def _new_session(self, media: MediaRef, *, start_at: float = 0) -> DecoderSession:
+    def _new_session(
+        self, media: MediaRef, *, start_at: float = 0, resolved: ResolvedMedia | None = None,
+    ) -> DecoderSession:
         return DecoderSession(
             media,
-            resolved=self._resolved,
+            resolved=self._resolved if resolved is None else resolved,
             ffmpeg_bin=self.ffmpeg_bin,
             start_at=start_at,
             max_buffer_seconds=max(DEFAULT_BUFFER_SECONDS, self.crossfade_seconds),
@@ -1926,7 +2007,9 @@ class PlaybackController:
             with self._lock:
                 self._error = f"Audio output reported: {_status}"
         numpy_output = isinstance(outdata, np.ndarray)
-        if not active or state == PlaybackState.PAUSED or output_interrupted:
+        # The output device can call back while play() or seek() still owns the
+        # decoder for preroll. Only consume a session after that handoff.
+        if not active or state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING} or output_interrupted:
             if numpy_output:
                 outdata.fill(0)
             else:
@@ -2061,7 +2144,7 @@ class PlaybackController:
                 decoded_frames,
                 active.media.stable_id,
                 playback_session_id,
-                f"decoder-{id(active):x}",
+                getattr(active, "clock_id", None) or f"decoder-{id(active):x}",
                 capture_start_position,
                 crossfade or fade is not None,
             )
@@ -2268,19 +2351,19 @@ class PlaybackController:
     @operation("seek")
     def seek(
         self, seconds: float, *, origin: str = "system", resolved: ResolvedMedia | None = None,
-        start_playing: bool = False, respect_region_start: bool = True,
+        start_playing: bool = False,
     ) -> None:
         retained: list[StemResourceLease] = []
         try:
             self._seek(seconds, origin=origin, resolved=resolved, retained_stem_leases=retained,
-                       start_playing=start_playing, respect_region_start=respect_region_start)
+                       start_playing=start_playing)
         finally:
             for lease in retained:
                 lease.release()
 
     def _seek(
         self, seconds: float, *, origin: str, resolved: ResolvedMedia | None,
-        retained_stem_leases: list[StemResourceLease], start_playing: bool, respect_region_start: bool,
+        retained_stem_leases: list[StemResourceLease], start_playing: bool,
     ) -> None:
         record(4, "seek.target", seconds=seconds)
         stem_sources: tuple[str, ...] = ()
@@ -2311,7 +2394,7 @@ class PlaybackController:
             if media.duration is not None:
                 target = min(target, media.duration)
             region = self._active_region if active else self._completed_region
-            if respect_region_start and region and region.start_seconds is not None:
+            if region and region.start_seconds is not None:
                 target = max(target, region.start_seconds)
             if region and region.end_seconds is not None and target >= region.end_seconds:
                 if active:
@@ -2328,78 +2411,114 @@ class PlaybackController:
                     seek_to_seconds=target,
                 )
                 return
-            was_paused = active is None or self._state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
             generation = self._begin_media_request()
-            if self._fade:
-                self._stop_stem_sessions_async(*self._fade.sessions())
-                self._fade = None
-            if active is not None and self._stem_media_id == media.stable_id:
-                stem_sources = self._stem_sources
-                stem_active, stem_previous = self._stem_session, self._stem_previous
-                current_lease = getattr(stem_active, "resource_lease", None)
-                if current_lease is not None:
-                    stem_lease = current_lease.retain()
-                    assert stem_lease is not None
-                    retained_stem_leases.append(stem_lease)
-                self._stem_session = None
-                self._stem_previous = None
-                self._stem_media_id = None
-                self._stem_sources = ()
-                self._stem_transition_frames = 0
-            self.equalizer.reset()
-            if resolved is not None:
-                self._prepared, self._resolved = media, resolved
-            replacement = self._new_session(media, start_at=target)
-            if active:
-                active.stop()
-            self._state = PlaybackState.SEEKING
-            self._error = None
-            if active is not None and getattr(active, "rate", 1.0) != 1.0:
-                replacement.rate = active.rate
+            stream = getattr(active, "resolved", None)
+            nearby = (
+                active is not None and stream is not None and resolved is None and not start_playing
+                and media.source in {MediaSource.YOUTUBE, MediaSource.URL, MediaSource.PODCAST, MediaSource.RECOMMENDATION}
+                and media.capabilities.finite and not media.capabilities.live
+                and stream.playback_uri.startswith(("https://", "http://"))
+                and 0 < target - seek_from <= 60 and getattr(active, "process", None) is not None
+            )
+        # Give a nearby seek a bounded extra window when decoding is close to the target.
+        ready = active is not None and nearby and active.wait_for_forward_audio(target)
+        if (nearby and active is not None and not ready
+                and 0 < target - (active.position + active.buffered_seconds * active.rate) <= 5):
+            ready = active.wait_for_forward_audio(target, timeout=4.0)
+        with self._audio_block_lock, self._lock:
+            if self._active is not active or generation != self._request_generation:
+                raise PlaybackError("Seek attempt was replaced")
+            if (ready and active is not None and self._state in {PlaybackState.PLAYING, PlaybackState.PAUSED}
+                    and self._fade is None and self._auto_fade is None and self._stem_session is None
+                    and self._stem_previous is None and self._recipe_mix is None
+                    and active.skip_buffered_audio(target)):
+                self.equalizer.reset()
+                self._error = None
+                self._capture_playback_event(
+                    "seek", origin=origin, position_seconds=target, media=media, session_id=session_id,
+                    seek_from_seconds=seek_from, seek_to_seconds=target,
+                )
+                return
+            alternate = getattr(stream, "seek_audio", None) if resolved is None else None
+            if alternate is not None and alternate.expired:
+                alternate = None
+            replacement = self._new_session(media, start_at=target, resolved=resolved)
+            if active is not None:
+                replacement.rate = getattr(active, "rate", 1.0)
             replacement.on_metadata = lambda title, source=replacement: self._handle_stream_metadata(source, title)
-            self._active = replacement
-            self._active_region = region
-            self._playback_session_id = session_id
-            self._completed_media = None
-            self._completed_position = 0.0
-            self._completed_duration = None
-            self._completed_region = None
-            try:
-                replacement.start()
-            except Exception:
-                self._state = PlaybackState.FAILED
-                self._error = "Could not start the rewind or seek. Select the track again."
-                replacement.stop()
-                raise
-        self._stop_stem_sessions_async(stem_active, stem_previous)
+
+        # Only the installed decoder drives audio, picture, and queue completion.
+        # Keep it available until the replacement has audio or reaches the requested endpoint.
+        installed = False
         try:
-            buffered = replacement.wait_for_buffer()
-            with self._lock:
-                if self._active is not replacement or generation != self._request_generation:
+            replacement.start()
+            quick_retry = alternate is not None and getattr(replacement, "_seek_proxy", None) is None
+            buffered = replacement.wait_for_buffer(timeout=3.0) if quick_retry else replacement.wait_for_buffer()
+            if (not buffered and active is not None and resolved is None and stream is not None
+                    and media.source == MediaSource.YOUTUBE and media.capabilities.finite
+                    and not media.capabilities.live and stream.playback_uri.startswith(("https://", "http://"))
+                    and not replacement.eof and not replacement.error and (alternate is not None or stream.expired)):
+                # A running decoder with no samples and no diagnostic timed out. The original
+                # track still owns output while we obtain a fresh transport for this recording.
+                replacement.stop()
+                if not self.media_request_is_current(generation):
                     raise PlaybackError("Seek attempt was replaced")
-                if not buffered:
-                    if self._seek_reached_clean_end(replacement, target):
-                        self._finish_active(replacement)
-                        self._capture_playback_event(
-                            "seek",
-                            origin=origin,
-                            position_seconds=target,
-                            media=media,
-                            session_id=session_id,
-                            seek_from_seconds=seek_from,
-                            seek_to_seconds=target,
-                        )
-                        return
+                if alternate is None:
+                    record(2, "seek.refresh_after_empty_decoder", target=target)
+                    fresh = self.resolvers.resolve(media, force=True)
+                else:
+                    record(2, "seek.use_alternate_audio", target=target)
+                    fresh = alternate
+                self._validate_resolved_input(media, fresh)
+                with self._lock:
+                    if self._active is not active or generation != self._request_generation:
+                        raise PlaybackError("Seek attempt was replaced")
+                    replacement = self._new_session(media, start_at=target, resolved=fresh)
+                    replacement.rate = getattr(active, "rate", 1.0)
+                    replacement.on_metadata = lambda title, source=replacement: self._handle_stream_metadata(source, title)
+                replacement.start()
+                buffered = replacement.wait_for_buffer()
+                record(3, "seek.refreshed_decoder", buffered_seconds=replacement.buffered_seconds)
+                resolved = fresh
+            with self._audio_block_lock, self._lock:
+                if self._active is not active or generation != self._request_generation:
+                    raise PlaybackError("Seek attempt was replaced")
+                if not buffered and not self._seek_reached_clean_end(replacement, target):
                     raise PlaybackError(replacement.error or "Seek produced no audio")
+                was_paused = active is None or self._state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
+                if self._fade:
+                    self._stop_stem_sessions_async(*self._fade.sessions())
+                    self._fade = None
+                if active is not None and self._stem_media_id == media.stable_id:
+                    stem_sources = self._stem_sources
+                    current_lease = getattr(self._stem_session, "resource_lease", None)
+                    if current_lease is not None:
+                        stem_lease = current_lease.retain()
+                        assert stem_lease is not None
+                        retained_stem_leases.append(stem_lease)
+                    stem_active, stem_previous = self._clear_stem_monitor()
+                self.equalizer.reset()
+                if resolved is not None:
+                    self._prepared, self._resolved = media, resolved
+                self._active = replacement
+                self._active_region = region
+                self._playback_session_id = session_id
+                self._completed_media = None
+                self._completed_position = 0.0
+                self._completed_duration = None
+                self._completed_region = None
+                self._error = None
                 self._state = PlaybackState.PAUSED if was_paused and not start_playing else PlaybackState.PLAYING
-        except Exception:
-            with self._lock:
-                if self._active is replacement and generation == self._request_generation:
-                    self._state = PlaybackState.FAILED
-                    self._error = "Could not rewind or seek. Select the track again."
-            replacement.stop()
-            raise
-        if stem_sources:
+                installed = True
+                if not buffered:
+                    self._finish_active(replacement)
+        finally:
+            if not installed:
+                replacement.stop()
+        if active is not None:
+            active.stop()
+        self._stop_stem_sessions_async(stem_active, stem_previous)
+        if buffered and stem_sources:
             try:
                 retained_stem_leases.clear()  # configure consumes the independently retained wrapper.
                 self.configure_stem_monitor(media.stable_id, stem_sources, lease=stem_lease)
@@ -2414,7 +2533,7 @@ class PlaybackController:
             seek_from_seconds=seek_from,
             seek_to_seconds=target,
         )
-        if start_playing and was_paused:
+        if buffered and start_playing and was_paused:
             self._capture_playback_event(
                 "play", origin=origin, position_seconds=target, media=media, session_id=session_id,
                 play_kind="start" if completed is not None else "resume",
@@ -2833,6 +2952,7 @@ class PlaybackController:
                 region_start_seconds=region.start_seconds if region else None,
                 region_end_seconds=region.end_seconds if region else None,
                 session_id=self._playback_session_id,
+                audio_clock_id=getattr(active, "clock_id", None),
             )
 
 

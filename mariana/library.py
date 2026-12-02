@@ -37,6 +37,7 @@ from .playback import CREATE_NO_WINDOW, find_executable
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_LIBRARY_FILE = APP_DIR / "lib.lib"
 PROBE_VERSION = 3
+_REMOVED_ROOT = "removed from configured roots"
 
 
 class LibraryError(RuntimeError):
@@ -248,12 +249,12 @@ class LibraryCatalog:
             if configured_keys:
                 placeholders = ",".join("?" for _ in configured_keys)
                 connection.execute(
-                    f"UPDATE library_roots SET available=0, error='removed from configured roots' "
+                    f"UPDATE library_roots SET available=0, error=? "
                     f"WHERE path_key NOT IN ({placeholders})",
-                    tuple(configured_keys),
+                    (_REMOVED_ROOT, *configured_keys),
                 )
             else:
-                connection.execute("UPDATE library_roots SET available=0, error='removed from configured roots'")
+                connection.execute("UPDATE library_roots SET available=0, error=?", (_REMOVED_ROOT,))
         return self.roots()
 
     def _walk(self, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
@@ -269,6 +270,11 @@ class LibraryCatalog:
                     if entry.is_symlink():
                         continue
                     if entry.is_dir(follow_symlinks=False):
+                        name = entry.name.casefold()
+                        if (name in {".venv", "site-packages", "dist-packages", "node_modules", ".pytest_cache"}
+                                or re.fullmatch(r"\.test-tmp(?:-\d+)?|pytest-of-.+", name)
+                                or (Path(entry.path) / "pyvenv.cfg").is_file()):
+                            continue
                         pending.append(Path(entry.path))
                     elif entry.is_file(follow_symlinks=False):
                         path = Path(entry.path)
@@ -302,9 +308,9 @@ class LibraryCatalog:
         if existing and not changed:
             with self.database.transaction() as connection:
                 connection.execute(
-                    "UPDATE library_files SET state='available', missing_since=NULL, scan_generation=?, updated_at=? "
+                    "UPDATE library_files SET state='available', missing_since=NULL, root_id=?, scan_generation=?, updated_at=? "
                     "WHERE library_id=?",
-                    (generation, now, existing["library_id"]),
+                    (root_id, generation, now, existing["library_id"]),
                 )
                 if int(existing["probe_version"] or 0) < PROBE_VERSION:
                     self._schedule(connection, existing["library_id"], "probe", priority=100)
@@ -368,7 +374,7 @@ class LibraryCatalog:
             )
         discovered = changed = unavailable = errors = 0
         for root in self.sync_roots():
-            if root["error"] == "removed from lib.lib":
+            if root["error"] == _REMOVED_ROOT:
                 continue
             root_path = Path(root["path"])
             available, availability_error = directory_status(root_path)
@@ -407,6 +413,12 @@ class LibraryCatalog:
                     (time.time(), time.time(), root["root_id"], scan_id),
                 )
         with self.database.transaction() as connection:
+            # A removed root can still exist on disk. Retain its catalog IDs for re-inclusion.
+            connection.execute(
+                "UPDATE library_files SET state='missing', missing_since=COALESCE(missing_since, ?), updated_at=? "
+                "WHERE state='available' AND root_id IN (SELECT root_id FROM library_roots WHERE error=?)",
+                (time.time(), time.time(), _REMOVED_ROOT),
+            )
             connection.execute(
                 "UPDATE library_scan_runs SET status='complete', discovered=?, changed=?, unavailable_roots=?, "
                 "errors=?, finished_at=? WHERE scan_id=?",

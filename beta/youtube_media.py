@@ -251,9 +251,9 @@ def _playback_extract(
             try:
                 result = _read_playback_lookup(first, max(0.0, deadline - time.monotonic()))
             except (YouTubeError, OSError) as late_error:
-                # A completed transient picture failure can use the second attempt.
+                # A completed transient audio or picture failure can use the second attempt.
                 # A caller deadline or a provider denial cannot.
-                if (not youtube_picture or isinstance(late_error, _LookupDeadline)
+                if (isinstance(late_error, _LookupDeadline)
                         or not extractor_fallback.retryable(late_error)):
                     raise
                 result = None
@@ -284,7 +284,7 @@ def _playback_extract(
     return result
 
 
-_picture_hints: OrderedDict[tuple[str, str | None], tuple[float, VideoTracks]] = OrderedDict()
+_picture_hints: OrderedDict[tuple[str, str | None], tuple[float, VideoTracks, VideoTracks]] = OrderedDict()
 _hint_lock = threading.Lock()
 
 
@@ -304,33 +304,54 @@ def _remember_available_picture(url, profile, info):
     formats = info.get("formats")
     if not isinstance(formats, list):
         return
+    best = terminal = muxed = muxed_terminal = None
     for row in reversed(formats):
         if (not isinstance(row, Mapping) or row.get("protocol") != "https" or row.get("has_drm")
-                or row.get("ext") not in {"mp4", "webm"} or row.get("acodec") != "none"
-                or not str(row.get("vcodec", "")).startswith(("avc1", "av01", "vp9", "vp09"))
+                or row.get("ext") not in {"mp4", "webm"} or not row.get("acodec")
+                or not str(row.get("vcodec", "")).startswith(("avc1", "h264", "av01", "av1", "vp9", "vp09"))
                 or not str(row.get("url", "")).startswith("https://")):
             continue
+        height, fps = row.get("height"), row.get("fps")
+        fits = (isinstance(height, (int, float)) and 0 < height <= 720
+                and (fps is None or isinstance(fps, (int, float)) and 0 < fps <= 30))
+        picture_only = row["acodec"] == "none"
+        if picture_only and best is not None and not fits:
+            continue
+        if not picture_only and muxed is not None and (muxed_terminal is not None or not fits):
+            continue
         try:
-            tracks = replace(_selected_video_tracks(info, [row], native=True), from_audio_selection=True)
+            tracks = replace(_selected_video_tracks(info, [row]), from_audio_selection=True)
         except (TypeError, ValueError, OverflowError):
-            return  # Unexpected optional picture metadata cannot block audio.
+            continue
+        if picture_only:
+            if best is None:
+                best = tracks
+            if fits:
+                terminal = tracks
+                break
+        else:
+            if muxed is None:
+                muxed = tracks
+            if fits:
+                muxed_terminal = tracks
+    best = best or muxed
+    if best is not None:
         with _hint_lock:
-            _picture_hints[key] = (time.monotonic() + 120, tracks)
+            _picture_hints[key] = (time.monotonic() + 120, best, terminal or muxed_terminal or best)
             _picture_hints.move_to_end(key)
             while len(_picture_hints) > 8:
                 _picture_hints.popitem(last=False)
-        return
 
 
-def _take_available_picture(url, profile):
+def _take_available_picture(url, profile, *, terminal_picture=False):
     key = _picture_key(url, profile)
     with _hint_lock:
         now = time.monotonic()
-        for stale in [entry for entry, (deadline, _) in _picture_hints.items() if deadline <= now]:
+        for stale in [entry for entry, (deadline, _, _) in _picture_hints.items() if deadline <= now]:
             del _picture_hints[stale]
         hint = _picture_hints.pop(key, None) if key else None
     if hint:
-        tracks = hint[1]
+        tracks = hint[2] if terminal_picture else hint[1]
         if tracks.expires_at is None or tracks.expires_at > time.time() + 30:
             return tracks
     return None
@@ -526,6 +547,32 @@ def stream_url(
     return str(direct_url)
 
 
+def _alternate_audio(info, current_url):
+    """Retain one direct audio file from the same extraction for random access."""
+    if info.get("is_live") or info.get("has_drm") or info.get("live_status") in {"is_live", "is_upcoming"}:
+        return None
+    rows = info.get("formats")
+    if not isinstance(rows, list):
+        return None
+    fallback = None
+    for row in reversed(rows):
+        if not isinstance(row, Mapping):
+            continue
+        uri = row.get("url")
+        if (not isinstance(uri, str) or uri == current_url or not uri.startswith("https://")
+                or row.get("protocol") != "https" or row.get("ext") not in {"m4a", "webm"}
+                or row.get("vcodec") != "none" or row.get("acodec") in {None, "none"}
+                or row.get("language") != info.get("language") or row.get("has_drm")
+                or row.get("audio_channels") != info.get("audio_channels") or _stale_transport(row)):
+            continue
+        candidate = {"url": uri, "headers": dict(row.get("http_headers") or {}), "expires": _transport_expiry(row)}
+        if row.get("ext") == "m4a":
+            return candidate
+        if fallback is None:
+            fallback = candidate
+    return fallback
+
+
 def resolve_stream(
     url: str,
     *,
@@ -550,6 +597,7 @@ def resolve_stream(
         raise YouTubeError("yt-dlp could not resolve a playable stream URL")
     return {
         "url": str(direct_url),
+        "seek_audio": _alternate_audio(info, direct_url) if audio_only and youtube_recording_id(url) else None,
         "http_headers": {
             str(key): str(value)
             for key, value in (info.get("http_headers") or {}).items()
@@ -570,37 +618,59 @@ def resolve_stream(
 
 
 def resolve_video_tracks(
-    url: str, *, browser_profile: str | None = None, native: bool = False,
+    url: str, *, browser_profile: str | None = None, native: bool = False, terminal_picture: bool = False,
 ) -> VideoTracks:
     """Select finite HTTP file tracks without collapsing separate audio/video."""
-    if native and (hint := _take_available_picture(url, browser_profile)) is not None:
-        return hint
-    info = _playback_extract(
-        url,
-        format=(
-            'bestvideo[protocol=https][vcodec~="^(avc1|av01|vp0?9)"]'
-            if native else
-            "bestvideo[height<=720][protocol=https]+bestaudio[protocol=https]/best[height<=720][protocol=https]"
-        ),
-        browser_profile=browser_profile,
-        youtube_picture=native and youtube_recording_id(url) is not None,
-    )
-    return _selected_video_tracks(info, info.get("requested_formats") or [info], native=native)
+    selector = "bestvideo[protocol=https]/best[protocol=https]/bestvideo[protocol=http]/best[protocol=http]"
+    if native:
+        hint = _take_available_picture(url, browser_profile, terminal_picture=terminal_picture)
+        if hint is not None:
+            return hint
+        supported = '[protocol=https][vcodec~="^(avc1|h264|av01|av1|vp0?9)"]'
+        selector = f"bestvideo{supported}/best{supported}"
+        if terminal_picture:
+            # Match the terminal's render budget before falling back to an uncapped format.
+            fit = supported + "[height<=720][fps<=?30]"
+            selector = f"bestvideo{fit}/best{fit}/{selector}"
+    try:
+        info = _playback_extract(
+            url,
+            format=selector,
+            browser_profile=browser_profile,
+            youtube_picture=native and youtube_recording_id(url) is not None,
+        )
+    except YouTubeError as error:
+        if "requested format is not available" in str(error).casefold():
+            from mariana.video_sources import VideoSourceError
+
+            raise VideoSourceError(
+                "No compatible direct picture was available. For a completed recording, "
+                "use download-ml current mkv and open the saved file."
+            ) from None
+        raise
+    return _selected_video_tracks(info, info.get("requested_formats") or [info])
 
 
-def _selected_video_tracks(info, selected, *, native: bool) -> VideoTracks:
+def _selected_video_tracks(info, selected) -> VideoTracks:
     from mariana.provider_captions import provider_caption_tracks
     from mariana.video_sources import VideoSourceError, VideoTrack
 
-    if info.get("is_live") or info.get("live_status") == "is_live" or info.get("has_drm"):
+    if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming"} or info.get("has_drm"):
         raise VideoSourceError("Live or protected video is not supported by this transport")
     rows = [row for row in selected if isinstance(row, Mapping)]
     picture = next((row for row in rows if row.get("vcodec") not in {None, "none"}), None)
+    if picture is None:
+        # Generic HTML video sources often provide a container but omit codec metadata.
+        # FFprobe checks the actual streams before the player publishes the picture.
+        picture = next((row for row in rows if row.get("vcodec") is None
+                        and row.get("video_ext") in {"mp4", "webm", "mkv", "mov", "avi", "flv"}), None)
     audio = next((row for row in rows if row.get("acodec") not in {None, "none"}), None)
-    if picture is None or (not native and audio is None):
-        raise VideoSourceError("This source has no supported audiovisual file")
+    if picture is None:
+        raise VideoSourceError("This source has no supported picture file")
 
     def track(row: Mapping[str, Any]) -> VideoTrack:
+        if row.get("has_drm"):
+            raise VideoSourceError("The selected format is protected")
         uri = str(row.get("url") or "")
         if not uri.startswith(("https://", "http://")) or row.get("protocol") not in {None, "http", "https"}:
             raise VideoSourceError("This source requires an unsupported video transport")

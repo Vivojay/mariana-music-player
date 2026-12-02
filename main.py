@@ -141,7 +141,7 @@ from mariana.chapters import normalize_chapters
 from mariana.canonical_media import find_canonical_media, find_duplicate_favorites
 from mariana.command_catalog import serialize_command_catalog
 from mariana.effect_studio import EffectStudio
-from mariana.extractor_urls import extractor_command, youtube_recording_id
+from mariana.extractor_urls import extractor_command, is_web_media_url, youtube_recording_id
 from mariana.equalizer import EqualizerService, command_intent as equalizer_command_intent
 from mariana.focus_mode import (
     FirebaseFocusTransport,
@@ -240,6 +240,7 @@ from mariana.play_regions import (
     format_region_time,
     parse_region_time,
 )
+from mariana.recording_releases import album_details, lookup_album
 from mariana.preferences import MediaPreferences, PreferenceEntry, PreferenceState
 from mariana.presence import PresenceCoordinator, PresencePrivacyMode, sanitize_presence_text
 from mariana.queueing import PersistentQueue, QueueError
@@ -912,14 +913,16 @@ def _video_executable(name):
 
 
 CLI_VIDEO = CliVideoWindow(
-    video_status=lambda: VIDEO.host_status(), cache=RUNTIME_PATHS.state('cache', 'video'),
+    video_status=lambda: VIDEO.host_status(include_clock=True), cache=RUNTIME_PATHS.state('cache', 'video'),
     ffmpeg=lambda: _video_executable('ffmpeg'), on_close=_cli_picture_closed, allowed=_cli_video_allowed,
 )
 VIDEO = LocalVideo(
     RUNTIME_PATHS.state('cache', 'video'), lambda: vas.controller.snapshot(),
     _publish_video_state,
-    resolve_video=lambda media, resolved: vas.controller.resolvers.resolve_video(media, resolved),
+    resolve_video=lambda media, resolved: vas.controller.resolvers.resolve_video(
+        media, resolved, terminal_picture=not DESKTOP_CONTROL.enabled),
     download_folder=lambda: _download_destination(),
+    local_viewer=lambda: "electron" if DESKTOP_CONTROL.enabled else "cli",
     enabled=lambda: DESKTOP_CONTROL.enabled or CLI_VIDEO.is_open,
     executable=_video_executable,
     youtube_cache_settings=SETTINGS.get('youtube video cache') if isinstance(SETTINGS.get('youtube video cache'), dict) else None,
@@ -1361,7 +1364,7 @@ def reload_sounds(quick_load = True, full = False):
         indexed_paths = LIBRARY.paths()
         if indexed_paths:
             _sound_files = indexed_paths
-        elif SOUND_CACHE_PATH.is_file():
+        elif SOUND_CACHE_PATH.is_file() and not RUNTIME_PATHS.library_file.is_file():
             with SOUND_CACHE_PATH.open(encoding="utf-8") as fp:
                 _sound_files = json.load(fp)
 
@@ -3911,7 +3914,7 @@ def download_media_link_command(arguments):
     yes, values = _command_flag(values, '--yes')
     if len(values) not in (1, 2, 3):
         raise DownloadError(
-            'Usage: download-ml <current|URL> [mp3|flac|wav|m4a|opus] [output path] [--yes]'
+            'Usage: download-ml <current|URL> [mp3|flac|wav|m4a|opus|mp4|mkv] [output path] [--yes]'
         )
     media_url = values[0]
     output_format = values[1].lower() if len(values) >= 2 else 'mp3'
@@ -5896,7 +5899,7 @@ def recycle_library_media(arguments):
 
 HELP_GROUPS = (
     ('Getting started', 'help <topic>, tui, web session, all, ls, <number>, now, progress'),
-    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, .., play @name, forward help'),
+    ('Playback', 'play <number>, pause, stop, next, prev, mute, volume, autonext, loop status/once/infinite/off, reset, .reset, restart, ..'),
     ('Private catalog', 'catalog play <recording-id>/<edition-id>'),
     ('Seek and fade', 'seek <time>, fade in/out, fade to <volume>, fade from <v1> to <v2>'),
     ('Video and captions', 'play <number|path|current> --audio|--video|--auto, captions status/tracks/select/auto/language/load/replace/on/off/clear/offset/shift, avsync status/set/shift/reset, chapters list/current/show/find/goto/next/prev/first/last/restart/help'),
@@ -5934,7 +5937,7 @@ HELP_EXAMPLES = {
     'Sound design': ('fx preset choir', 'soundbank play glass-opal 330', 'speed 0.8'),
     'Listener profiles': ('profile list', 'accounts setup karaoke'),
     'Getting started': ('all', '1', 'now', 'help playback', 'web session'),
-    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..', 'forward resolve evening'),
+    'Playback': ('play 4', 'p', '+', 'autonext on', 'loop once', 'reset', '.reset', 'restart', '..'),
     'Session recipes': ('session record evening', 'session stop', 'session inspect evening',
                         'session play evening', 'session seek 01:30'),
     'Music wall': ('wall help', 'wall add track "Artist" "Title"', 'fanroom help'),
@@ -6423,7 +6426,7 @@ def restart_command(arguments, *, start_playing=False):
         raise ValueError('No finite audio is available to restart')
     region = PLAY_REGIONS.get(snapshot.media) if snapshot.media is not None else None
     target = region.start_seconds if region is not None and region.start_seconds is not None else 0.0
-    if not song_seek(timeval=target, start_playing=start_playing, respect_region_start=snapshot.media is None):
+    if not song_seek(timeval=target, start_playing=start_playing):
         raise ValueError('The current source rejected the restart seek')
     _sync_legacy_playback_state()
     return target
@@ -7754,6 +7757,7 @@ def _media_info(arguments):
         'stream_title': snapshot.stream_title if media == snapshot.media else None,
     }
     metadata.update(normalized_provider_metadata(media.resolver_data.get('provider_metadata')))
+    metadata.update(album_details(DATABASE, media))
     if media.source == MediaSource.PODCAST:
         librivox_book_id = media.resolver_data.get('librivox_book_id')
         librivox_section_id = media.resolver_data.get('librivox_section_id')
@@ -7880,6 +7884,14 @@ def media_command(arguments):
         'listen', 'start', 'status', 'stop', 'cancel',
     }:
         return _adhoc_identification_command(arguments[1:])
+    if operation == 'video-cache':
+        if len(arguments) != 2 or arguments[1].casefold() not in {'status', 'clear'}:
+            raise ValueError('Usage: media video-cache status|clear')
+        stats = VIDEO.cache_status(clear=arguments[1].casefold() == 'clear')
+        IPrint(f"Picture cache: {stats['cached_bytes']:,} of {stats['limit_bytes']:,} bytes"
+               f" | fetched {stats['downloaded_bytes']:,} | read ahead {stats['prefetched_bytes']:,}"
+               f" | reused {stats['reused_bytes']:,}", visible=visible)
+        return stats
     if operation == 'advisory':
         tail = arguments[1:]
         if tail and tail[0].casefold() == 'set':
@@ -7893,6 +7905,12 @@ def media_command(arguments):
         rows = advisory_rows(DATABASE, media, info)
         IPrint(tbl(rows, tablefmt='plain'), visible=visible)
         return dict(rows)
+    if operation == 'album':
+        if len(arguments) > 2 or (len(arguments) == 2 and arguments[1].casefold() != 'current'):
+            raise ValueError('Usage: media album [current]')
+        message = lookup_album(DATABASE, vas.controller.snapshot().media)
+        IPrint(message, visible=visible)
+        return message
     if operation == 'local-match':
         if len(arguments) != 2 or arguments[1].casefold() != 'current':
             raise ValueError('Usage: media local-match current')
@@ -7943,7 +7961,7 @@ def media_command(arguments):
         return identity
     raise ValueError(
         'Usage: media [info|probe|metadata|fingerprint|identify] [current|index|path] [--full] '
-        '| media local-match current | media advisory [target]'
+        '| media album [current] | media local-match current | media advisory [target]'
     )
 
 
@@ -10227,7 +10245,7 @@ def reset_playback(*, start_playing=False):
         not media.capabilities.finite or media.capabilities.live or not media.capabilities.seekable
     ):
         return False
-    if not song_seek('0', respect_region_start=media is None):
+    if not song_seek('0'):
         return False
 
     restored = _sync_legacy_playback_state()
@@ -10237,20 +10255,22 @@ def reset_playback(*, start_playing=False):
     return True
 
 
-def song_seek(timeval=None, rel_val=None, *, start_playing=False, respect_region_start=True):
+def song_seek(timeval=None, rel_val=None, *, start_playing=False):
     global currentsong
 
     if timeval is not None:
         try:
             target = float(timeval)
-            if start_playing or not respect_region_start:
-                vas.controller.seek(target, origin='cli', start_playing=start_playing,
-                                    respect_region_start=respect_region_start)
+            if start_playing:
+                vas.controller.seek(target, origin='cli', start_playing=True)
             else:
                 vas.player.set_time(int(target * 1000))
-            media = vas.controller.snapshot().media
-            if media:
-                RECOMMENDER.record_event(media, 'seek', context={'target': target})
+            try:
+                media = vas.controller.snapshot().media
+                if media:
+                    RECOMMENDER.record_event(media, 'seek', context={'target': target})
+            except Exception:
+                playback_diagnostics.record(2, 'seek.history_write_failed')
             return True
         except Exception:
             return None
@@ -10876,13 +10896,23 @@ def video_command(arguments):
         state = VIDEO.status()
         if not DESKTOP_CONTROL.enabled:
             state = {**state, 'window': CLI_VIDEO.status()}
+        window = state.get('window', {})
+        measures = []
+        if window.get('revision') == state.get('revision'):
+            for key, label, unit in [('first_frame_ms', 'first picture', ' ms'),
+                                     ('last_seek_ms', 'seek to picture', ' ms'), ('stalls', 'picture stalls', ''),
+                                     ('decoder_starts', 'picture decoder starts', '')]:
+                if key in window:
+                    measures.append(f"{label} {window[key]}{unit}")
         IPrint(
             f"Video: {state['state']}"
             + (f" | {state['stage']} ({state.get('elapsed_seconds', 0)}s)" if state.get('stage') else '')
+            + (f" | picture {state['picture_height']}p" if state.get('picture_height') else '')
             + (f" | window {state['window']['state']}" if 'window' in state else '')
             + (f" | {state['error']}" if state.get('error') else '')
             + (f" | {state['window']['error']}" if state.get('window', {}).get('error') else '')
-            + (f" | {state['media_id'][:8]}" if state.get('media_id') else ''),
+            + (f" | {state['media_id'][:8]}" if state.get('media_id') else '')
+            + ''.join(f' | {measure}' for measure in measures),
             visible=visible,
         )
         return state
@@ -11925,7 +11955,7 @@ def process(command):
                     if song_seek(timeval=target.seconds):
                         IPrint(f"Seeking to: {target.display}", visible=visible)
                     else:
-                        raise SeekSyntaxError("The current source rejected the seek operation")
+                        raise SeekSyntaxError(f"Could not seek to {target.display}.")
                 except SeekSyntaxError as error:
                     SAY(
                         visible=visible,
@@ -12726,7 +12756,7 @@ def process(command):
         elif commandslist[0] in ['/ml', '/media-link']:
             if len(commandslist) == 2:
                 user_aud_url = commandslist[1]
-                if url_is_valid(user_aud_url):
+                if is_web_media_url(user_aud_url):
                     try:
                         play_vas_media(media_url=commandslist[1], media_type='general',
                                        **_presentation_options(presentation))
@@ -12752,7 +12782,7 @@ def process(command):
                         )
                 else:
                     SAY(visible=visible,
-                        display_message = "Invalid or unreachable media link",
+                        display_message = "Enter a valid HTTP(S) media link without embedded credentials",
                         log_message = "Invalid or unreachable media link",
                         log_priority = 2)
             else:

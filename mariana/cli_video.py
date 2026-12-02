@@ -53,6 +53,10 @@ def _picture_sample(status, cache, sampled_at):
     if not isinstance(absolute, (float, int)) or not math.isfinite(absolute):
         return sample
     absolute = max(0.0, absolute)
+    clock_id = status.get("audio_clock_id")
+    if isinstance(clock_id, str) and _HANDLE.fullmatch(clock_id):
+        sample["audio_clock_id"] = clock_id
+        sample["audio_offset_ms"] = status.get("audio_offset_ms", 0)
     source = status.get("resource")
     relative = absolute
     if status.get("transport") == "source":
@@ -62,6 +66,9 @@ def _picture_sample(status, cache, sampled_at):
         if not match or int(match.group(1)) > 65535:
             sample["message"] = _UNAVAILABLE
             return sample
+        duration = status.get("online_duration_seconds")
+        if isinstance(duration, (float, int)) and math.isfinite(duration) and duration > 0:
+            sample["online_duration_seconds"] = duration
     else:
         handle = status.get("handle")
         start, end = status.get("window_start_seconds"), status.get("window_end_seconds")
@@ -93,6 +100,7 @@ class _Window:
     started: bool = False
     error: str | None = None
     manual: bool = False
+    timing: dict[str, int] = field(default_factory=dict)
 
 
 class CliVideoWindow:
@@ -126,7 +134,7 @@ class CliVideoWindow:
         with self._lock:
             window = self._window
             if window is not None and not window.stop.is_set():
-                return {"state": "open" if window.started else "starting", "error": window.error}
+                return {"state": "open" if window.started else "starting", "error": window.error, **window.timing}
             return {"state": "error" if self._last_error else "closed", "error": self._last_error}
 
     def open(self):
@@ -201,6 +209,11 @@ class CliVideoWindow:
                     elif kind == "showing":
                         with self._lock:
                             window.error = None
+                    elif kind == "picture_timing":
+                        with self._lock:
+                            fields = ("revision", "first_frame_ms", "last_seek_ms", "stalls", "decoder_starts")
+                            window.timing = {k: event[k] for k in fields
+                                             if type(event.get(k)) is int and event[k] >= 0}
                     elif kind == "detector":
                         state = event.get("state")
                         with self._lock:
