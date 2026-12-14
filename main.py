@@ -220,6 +220,8 @@ from mariana.output_targets import OutputTargetError, bind_output_target
 from mariana.artist_watch import run_artist_command
 from mariana.speech_capture import SpeechCapture, show_live
 from mariana.karaoke import KaraokeSession, USAGE as KARAOKE_USAGE, read_score
+from mariana.online_loudness import OnlineLoudnessAnalyzer
+from mariana.online_prefetch import OnlinePrefetch, matches_filter
 from mariana.paths import initialize_runtime_paths
 from mariana.platform import PlatformCapabilityError, open_path, reveal_path
 from mariana.playlists import PlaylistError, PlaylistStore
@@ -1219,6 +1221,7 @@ def refresh_runtime_configuration(*, show_report=False):
         play_region_provider=PLAY_REGIONS.get,
         playback_event_sink=_capture_committed_playback_event,
     )
+    _connect_online_audio()
     PLAYBACK_EVENTS.configure(**_configured_playback_events(SETTINGS))
     if equalizer_service := globals().get('EQUALIZER'):
         equalizer_service.restore_processor()
@@ -1305,7 +1308,34 @@ def ensure_managed_tool_migration():
                 IPrint('Managed media tools are ready.', visible=visible)
     return status
 
-vas.controller.loudness_repository = LIBRARY.loudness
+ONLINE_LOUDNESS = OnlineLoudnessAnalyzer(
+    LIBRARY.loudness,
+    controller_provider=lambda: vas.controller,
+    resolvers_provider=lambda: vas.controller.resolvers,
+    analyzer_provider=lambda: LIBRARY.rsgain,
+    enabled_provider=lambda: vas.controller.replaygain_enabled,
+)
+ONLINE_PREFETCH = OnlinePrefetch(
+    RUNTIME_PATHS.state('cache', 'prefetch'),
+    resolvers_provider=lambda: vas.controller.resolvers,
+)
+
+
+def _connect_online_audio():
+    controller = vas.controller
+    controller.loudness_repository = LIBRARY.loudness
+    controller.add_active_media_sink(ONLINE_LOUDNESS.observe)
+    def cached_recording(media):
+        if SETTINGS.get('playback', {}).get('online prefetch') is True:
+            return ONLINE_PREFETCH.complete_path_for(media)
+        return None
+
+    controller.offline_provider = cached_recording
+    if complete := globals().get('_on_queue_item_complete'):
+        controller.on_complete = complete
+
+
+_connect_online_audio()
 LIBRARY_SERVICE = LibraryProfilerService(
     LIBRARY,
     playback_state=lambda: vas.controller.snapshot().state,
@@ -2016,12 +2046,24 @@ def _set_current_media_state(media):
 _autofill_preview = None
 
 
+def _lookahead_queue_medias(count=4, *, current=None):
+    """Read upcoming queue items without advancing the cursor."""
+    items = QUEUE.items()
+    current = current if current is not None else QUEUE.current()
+    position = next((i for i, item in enumerate(items) if item.queue_id == getattr(current, 'queue_id', None)), -1)
+    return [item.media for item in items[position + 1:position + 1 + max(0, count)]]
+
+
 def _prefetch_after(item):
     global _autofill_preview
     if _SESSION_REPLAY_ACTIVE.is_set() or not AUTOPLAY_ENABLED:
         return
     try:
         _autofill_preview = None
+        if SETTINGS.get('playback', {}).get('online prefetch') is True:
+            ONLINE_PREFETCH.warm([
+                media for media in _lookahead_queue_medias(current=item) if not _is_media_blocked(media)
+            ])
         candidate = _queue_candidate_after(item)
         if candidate is not None:
             media = candidate.media
@@ -2575,15 +2617,21 @@ def _step_queue_playback(operation, count=1):
 def queue_command(arguments):
     operation = arguments[0].lower() if arguments else 'list'
     if operation == 'list':
+        values, search = _list_filter(arguments[1:])
+        if values:
+            raise QueueError('Usage: queue list [--filter text]')
         rows = []
         for index, item in enumerate(QUEUE.items()):
+            label = _media_display_label(item.media)
+            if not matches_filter(label, filt=search):
+                continue
             size, media_type = _media_listing_fields(item.media)
             rows.append((
                 index + 1,
                 '*' if QUEUE.current() and QUEUE.current().queue_id == item.queue_id else '',
                 _active_media_marker(item.media),
                 item.priority,
-                _blocked_label(_media_display_label(item.media), item.media),
+                _blocked_label(label, item.media),
                 *_preference_markers(item.media),
                 size,
                 media_type,
@@ -5317,8 +5365,8 @@ def favorite_command(arguments, *, play=False):
             visible=visible,
         )
         return current
-    if arguments == ['list']:
-        return list_preferences(PreferenceState.FAVORITE, [], default_limit=None)
+    if arguments[:1] == ['list']:
+        return list_preferences(PreferenceState.FAVORITE, arguments[1:], default_limit=None)
     if len(arguments) == 1 and arguments[0] in {'!', '+', '-'}:
         return preference_command(arguments, PreferenceState.FAVORITE)
     if len(arguments) == 1 and arguments[0].isdigit() and int(arguments[0]) > 0:
@@ -5401,7 +5449,17 @@ def ratings_command(arguments):
     return list_preferences(PreferenceState.FAVORITE, arguments, default_limit=None, rated=True)
 
 
+def _list_filter(arguments):
+    if '--filter' not in arguments:
+        return arguments, None
+    index = arguments.index('--filter')
+    if index + 1 != len(arguments) - 1 or not arguments[-1].strip():
+        raise ValueError('--filter accepts one search string')
+    return arguments[:index], arguments[-1]
+
+
 def list_preferences(state, arguments, *, default_limit=MAX_RESULT_COUNT, rated=False):
+    arguments, search = _list_filter(arguments)
     if len(arguments) > 1 or (arguments and not arguments[0].isdigit()):
         raise ValueError('Preference list accepts an optional numeric limit')
     limit = int(arguments[0]) if arguments else default_limit
@@ -5443,11 +5501,14 @@ def list_preferences(state, arguments, *, default_limit=MAX_RESULT_COUNT, rated=
                 stable_id=entry.stable_id,
                 provenance='library',
             )
+        label = _favorite_display_label(entry, listing_media)
+        if not matches_filter(label, filt=search):
+            continue
         size, media_type = _media_listing_fields(listing_media)
         row = (
             index + 1,
             _active_media_marker(listing_media),
-            _blocked_label(_favorite_display_label(entry, listing_media), listing_media),
+            _blocked_label(label, listing_media),
             *((_favorite_marker(listing_media),) if show_hearts else ()),
             '★' * entry.rating,
             reference(entry),
@@ -9192,6 +9253,8 @@ def exitplayer(sys_exit=False):
         ('release selection', DISCOVERY.close),
         ('artwork', _close_artwork_controller),
         ('playback events', PLAYBACK_EVENTS.close),
+        ('online loudness', ONLINE_LOUDNESS.close),
+        ('online prefetch', ONLINE_PREFETCH.close),
         ('timed lyrics', TIMED_LYRICS.close),
         ('desktop control', DESKTOP_CONTROL.close),
         ('playback', vas.supervisor.close),

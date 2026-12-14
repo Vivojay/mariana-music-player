@@ -620,6 +620,7 @@ class PlaybackController:
         output_device_provider: Callable[[], OutputDeviceInfo] | None = None,
         play_region_provider: Callable[[MediaRef], PlayRegion | None] | None = None,
         playback_event_sink: Callable[..., bool] | None = None,
+        offline_provider: Callable[[MediaRef], str | None] | None = None,
     ):
         self.ffmpeg_bin = ffmpeg_bin
         self.ffprobe_bin = ffprobe_bin
@@ -628,6 +629,7 @@ class PlaybackController:
         self._native_output = output_factory is None and output_device_provider is None
         self.resolvers = resolvers or ResolverRegistry()
         self.loudness_repository = loudness_repository
+        self.offline_provider = offline_provider
         self.replaygain_enabled = bool(replaygain_enabled)
         self.replaygain_mode = replaygain_mode
         self.replaygain_preamp_db = float(replaygain_preamp_db)
@@ -1246,6 +1248,23 @@ class PlaybackController:
             raise ValueError("Playback request generation must be an integer")
         return self._stop_playback(expected_generation=request)
 
+    def _resolve_with_offline(self, media: MediaRef) -> ResolvedMedia:
+        """Use a complete cached recording when available."""
+        if self.offline_provider is not None and not media.capabilities.live:
+            try:
+                cached = self.offline_provider(media)
+                path = Path(cached) if cached else None
+                if path is not None and path.is_file() and path.stat().st_size > 0:
+                    return ResolvedMedia(
+                        media, str(path), media.original_uri,
+                        MediaCapabilities(finite=True, seekable=True, fingerprintable=True,
+                                          downloadable=False, metadata_available=bool(media.title)),
+                        headers={}, expires_at=None, metadata={},
+                    )
+            except (OSError, ValueError, RuntimeError):
+                pass
+        return self.resolvers.resolve(media)
+
     def _prepare_media(
         self, media: MediaRef, *, probe: bool, resolved: ResolvedMedia | None, generation: int,
     ) -> MediaRef:
@@ -1279,7 +1298,7 @@ class PlaybackController:
     def _resolve_for_play(
         self, media: MediaRef, resolved: ResolvedMedia | None, probe: bool, generation: int,
     ) -> tuple[MediaRef, ResolvedMedia]:
-        resolved = resolved if resolved is not None else self.resolvers.resolve(media)
+        resolved = resolved if resolved is not None else self._resolve_with_offline(media)
         with self._lock:
             if generation != self._request_generation:
                 raise PlaybackError("Playback attempt was replaced")
@@ -1627,7 +1646,7 @@ class PlaybackController:
             ticket = self._prefetch_generation
             active = self._active
             generation = self._request_generation
-        resolved = self.resolvers.resolve(media)
+        resolved = self._resolve_with_offline(media)
         media.capabilities = resolved.capabilities
         media = (
             probe_media(

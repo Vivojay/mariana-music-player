@@ -53,6 +53,7 @@ playback:
   crossfade seconds: 0
   buffer seconds: 8
   autoplay: true
+  online prefetch: false
 
 playback events:
   enabled: false
