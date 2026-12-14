@@ -1,7 +1,7 @@
 """Capture consent, live composition, and trusted control-origin boundaries."""
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import pytest
 
@@ -84,9 +84,12 @@ def test_runtime_refresh_reuses_capture_worker_and_rebinds_replacement_controlle
     settings.update({"playback events": {"enabled": enabled, "retention days": 7, "forward to log": False}, "loglevel": 0})
     service = SimpleNamespace(capture=Mock(), configure=Mock())
     controllers = []
+    loudness_repository = object()
 
     def configure(**kwargs):
-        controllers.append(SimpleNamespace(sink=kwargs["playback_event_sink"]))
+        controller = SimpleNamespace(sink=kwargs["playback_event_sink"], add_active_media_sink=Mock())
+        main.vas.controller = controller
+        controllers.append(controller)
 
     monkeypatch.setattr(main, "SETTINGS", {})
     monkeypatch.setattr(main, "load_user_settings", lambda: settings)
@@ -96,12 +99,16 @@ def test_runtime_refresh_reuses_capture_worker_and_rebinds_replacement_controlle
         configure=configure,
         controller=SimpleNamespace(add_active_media_sink=Mock(return_value=lambda: None)),
     ))
+    monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_REMOVERS", [])
+    monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_GENERATION", None)
     monkeypatch.setattr(main, "YT_query", SimpleNamespace(configure=Mock()))
     monkeypatch.setattr(main, "IDENTITY", SimpleNamespace(fpcalc_bin=None))
-    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(ffmpeg_bin=None, fpcalc_bin=None, rsgain=None))
+    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(
+        ffmpeg_bin=None, fpcalc_bin=None, rsgain=None, loudness=loudness_repository,
+    ))
     monkeypatch.setattr(main, "check_runtime", lambda *_args: SimpleNamespace(errors=[]))
     monkeypatch.setattr(main, "RSGainAnalyzer", Mock())
-    for name in ("EQUALIZER", "ARTWORK", "HOMEPAGE"):
+    for name in ("EQUALIZER", "FX", "ARTWORK", "HOMEPAGE"):
         monkeypatch.setattr(main, name, None)
     for name in ("MEDIA_TOOLS", "RUNTIME_REPORT", "FATAL_ERROR_INFO", "AUTOPLAY_ENABLED", "visible", "loglevel", "DEFAULT_EDITOR"):
         monkeypatch.setattr(main, name, getattr(main, name))
@@ -109,6 +116,9 @@ def test_runtime_refresh_reuses_capture_worker_and_rebinds_replacement_controlle
     main.refresh_runtime_configuration()
     assert len(controllers) == 2
     assert all(controller.sink is main._capture_committed_playback_event for controller in controllers)
+    for controller in controllers:
+        assert controller.loudness_repository is loudness_repository
+        assert controller.add_active_media_sink.call_args_list.count(call(main.ONLINE_LOUDNESS.observe)) == 1
     service.configure.assert_called_with(enabled=enabled, retention_days=7, forward_to_log=False)
     assert service.configure.call_count == 2
     service.capture.assert_not_called()
