@@ -43,6 +43,39 @@ class LibraryError(RuntimeError):
     pass
 
 
+def _musicbrainz_details(identity: dict[str, Any]) -> dict[str, str]:
+    """Project recording credits and credits for each performed work separately."""
+    if identity.get("status") != "identified":
+        return {}
+    recording = (identity.get("metadata") or {}).get("musicbrainz") or {}
+    details = {}
+    credit = "".join(
+        (part.get("name") or (part.get("artist") or {}).get("name") or "") + (part.get("joinphrase") or "")
+        for part in recording.get("artist-credit") or []
+    ).strip()
+    if credit:
+        details["musicbrainz_recording_artist"] = credit
+    genres = [item["name"] for item in recording.get("genres") or [] if item.get("name") and item.get("count", 0) >= 0]
+    if genres:
+        details["musicbrainz_genres"] = ", ".join(dict.fromkeys(genres))
+    works = [
+        relation["work"] for relation in recording.get("relations") or []
+        if relation.get("type") == "performance" and relation.get("work")
+    ]
+    roles = {"composer": "composer", "lyricist": "lyricist", "writer": "songwriter"}
+    contributions: dict[str, list[str]] = {}
+    for work in works:
+        for relation in work.get("relations") or []:
+            role = roles.get(relation.get("type"))
+            name = relation.get("target-credit") or (relation.get("artist") or {}).get("name")
+            if role and name:
+                label = f"{name} ({work['title']})" if len(works) > 1 and work.get("title") else name
+                contributions.setdefault(role, []).append(label)
+    for role, names in contributions.items():
+        details[f"musicbrainz_{role}"] = ", ".join(dict.fromkeys(names))
+    return details
+
+
 @dataclass(frozen=True, slots=True)
 class ScanResult:
     scan_id: str
@@ -1013,6 +1046,13 @@ class LibraryCatalog:
             Path(result["canonical_path"]),
             metadata,
         )
+        if result.get("fingerprint"):
+            match = self.database.fetchone(
+                "SELECT identity_json FROM track_identities WHERE stable_id=? AND fingerprint=?",
+                (result["library_id"], result["fingerprint"]),
+            )
+            if match:
+                result["metadata"].update(_musicbrainz_details(json.loads(match["identity_json"])))
         result["features"] = json.loads(result.pop("features_json") or "{}")
         profile = self.loudness.get(result["library_id"])
         result["loudness"] = asdict(profile) if profile else None

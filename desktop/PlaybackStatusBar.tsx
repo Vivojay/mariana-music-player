@@ -15,6 +15,15 @@ type PlaybackStatusBarProps = {
   timeline?: ReactNode
 }
 
+function FavoriteHeart({ liked = false }: { liked?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M12 20.5C10.5 19.3 3 14.4 3 8.8a4.9 4.9 0 0 1 9-2.7 4.9 4.9 0 0 1 9 2.7c0 5.6-7.5 10.5-9 11.7Z"
+        fill={liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  )
+}
+
 function finiteNumber(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
   const number = Number(value)
@@ -111,7 +120,7 @@ export function PlaybackStatusBar({
           title="Favourite state unavailable while the backend is starting"
           disabled
         >
-          ♡
+          <FavoriteHeart />
         </button>
         <span className="playback-state">{unavailableReason || 'Waiting for backend'}</span>
       </section>
@@ -221,7 +230,7 @@ export function PlaybackStatusBar({
         disabled={!favoriteEnabled || favoritePending}
         onClick={onToggleFavorite}
       >
-        {favorite?.is_favorite ? '♥' : '♡'}
+        <FavoriteHeart liked={favorite?.is_favorite === true} />
       </button>
 
       <span className="playback-state" data-state={status.state}>

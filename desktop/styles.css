@@ -157,7 +157,9 @@ button { cursor: pointer; }
 .playback-identity { display: flex; align-items: baseline; gap: 8px; min-width: 0; overflow: hidden; }
 .playback-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: 11px; }
 .playback-source, .playback-state, .playback-queue { flex: none; color: var(--muted); white-space: nowrap; }
-.favorite-toggle { width: 25px; padding: 0; border: 0; background: transparent; font-size: 17px; line-height: 1; }
+button.favorite-toggle { display: inline-grid; place-items: center; width: 28px; padding: 0; background: transparent; line-height: 1; }
+.favorite-toggle svg { display: block; width: 19px; height: 19px; }
+.favorite-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .favorite-toggle.active { color: #ff6f9f !important; }
 .favorite-toggle:disabled { cursor: not-allowed; opacity: .42; }
 .playback-policy { color: #ff8d7a; font-weight: 700; }
@@ -186,8 +188,9 @@ button { cursor: pointer; }
 .playback-buffered-region.has-video-buffer { top: calc(50% - 1.5px); height: 2px; }
 .playback-video-buffered-region { top: calc(50% + 1.5px); height: 2px; background: var(--accent); }
 .playback-position-dot {
-  position: absolute; z-index: 2; top: 50%; width: 7px; height: 7px;
-  transform: translate(-50%, -50%); border-radius: 50%; background: var(--accent); pointer-events: none;
+  position: absolute; z-index: 3; top: 50%; width: 2px; height: 16px;
+  transform: translate(-50%, -50%); border-radius: 1px; background: var(--text);
+  box-shadow: 0 0 0 1px var(--panel); pointer-events: none;
 }
 .playback-preferred-region { position: absolute; top: -1px; bottom: -1px; z-index: 1; border-inline: 2px solid color-mix(in srgb, var(--accent) 82%, var(--text) 18%); border-radius: 3px; background: color-mix(in srgb, var(--accent) 12%, transparent); pointer-events: none; }
 .playback-chapter-markers { position: absolute; inset: 0; z-index: 2; overflow: hidden; border-radius: 999px; pointer-events: none; }

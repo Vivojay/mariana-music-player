@@ -235,7 +235,7 @@ class MusicBrainzClient:
     def recording(self, mbid: str, refresh: bool = False) -> dict[str, Any] | None:
         return self._request(
             f"recording/{mbid}",
-            params={"fmt": "json", "inc": "artists+releases+work-rels+tags"},
+            params={"fmt": "json", "inc": "artists+releases+work-rels+work-level-rels+artist-rels+tags+genres"},
             cache_key=mbid,
             refresh=refresh,
         )
