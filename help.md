@@ -351,6 +351,7 @@ remain available; hyphens inside a pattern are not numeric ranges.
 | `rating clear` | Clear the current media rating |
 | `rating <current|library-index> <1-5|clear>` | Set or clear a durable rating for current or indexed media |
 | `ratings [count]` | List positively rated media, highest ratings first |
+| `ratings --stars 5`, `ratings --stars 4-5` | List an exact star rating or an inclusive range. Add an optional count to limit matches. Use the displayed number with `.rating` to play. |
 | `rating show <rated-index>` | Inspect one entry using its stable number from `ratings` |
 | `.rating <rated-index>` | Immediately play that rated entry |
 | `fav`, `fav current` | Inspect the current media's saved-favourite heart without changing it |

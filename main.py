@@ -5482,10 +5482,24 @@ def _list_filter(arguments):
 
 def list_preferences(state, arguments, *, default_limit=MAX_RESULT_COUNT, rated=False):
     arguments, search = _list_filter(arguments)
+    stars = None
+    if rated and '--stars' in arguments:
+        import re
+
+        position = arguments.index('--stars')
+        value = arguments[position + 1] if position + 1 < len(arguments) else ''
+        match = re.fullmatch(r'([1-5])(?:-([1-5]))?', value)
+        if not match or arguments.count('--stars') != 1:
+            raise ValueError('Use --stars 5 for an exact rating or --stars 4-5 for an inclusive range.')
+        low, high = int(match[1]), int(match[2] or match[1])
+        if low > high:
+            raise ValueError('Give the lower star rating first, for example --stars 4-5.')
+        stars = range(low, high + 1)
+        arguments = arguments[:position] + arguments[position + 2:]
     if len(arguments) > 1 or (arguments and not arguments[0].isdigit()):
         raise ValueError('Preference list accepts an optional numeric limit')
     limit = int(arguments[0]) if arguments else default_limit
-    entries = PREFERENCES.list_rated(limit) if rated else PREFERENCES.list(state, limit)
+    entries = PREFERENCES.list_rated(None if stars is not None else limit) if rated else PREFERENCES.list(state, limit)
     show_hearts = rated or PreferenceState(state) != PreferenceState.FAVORITE
 
     def reference(entry):
@@ -5513,7 +5527,13 @@ def list_preferences(state, arguments, *, default_limit=MAX_RESULT_COUNT, rated=
         return origin
 
     rows = []
+    matched_entries = []
     for index, entry in enumerate(entries):
+        if stars is not None:
+            if limit is not None and len(matched_entries) >= limit:
+                break
+            if entry.rating not in stars:
+                continue
         media = PREFERENCES.media(entry.stable_id)
         listing_media = media
         if listing_media is None and entry.source == MediaSource.LOCAL and entry.uri:
@@ -5538,16 +5558,18 @@ def list_preferences(state, arguments, *, default_limit=MAX_RESULT_COUNT, rated=
             media_type,
         )
         rows.append(row)
+        if stars is not None:
+            matched_entries.append(entry)
     headers = ('#', 'Now', 'Title', *(('Fav',) if show_hearts else ()), 'Rating', 'Source', 'Size', 'Media format')
     IPrint(
         tbl(
             rows,
             headers=headers,
             tablefmt='plain',
-        ) if entries else '(none)',
+        ) if rows else '(none)',
         visible=visible,
     )
-    return entries
+    return matched_entries if stars is not None else entries
 
 
 def set_download_library_inclusion(enabled):
