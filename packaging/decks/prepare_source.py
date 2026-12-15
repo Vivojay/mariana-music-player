@@ -55,6 +55,19 @@ def prepare(source: Path) -> None:
             b'#endif')
     replace(source / "src/main.cpp", b'QCoreApplication::setOrganizationDomain("mixxx.org");',
             b'QCoreApplication::setOrganizationDomain("github.com/Vivojay");')
+    splash_name = "mariana-decks-splash.svg"
+    splash = Path(__file__).with_name(splash_name)
+    (source / "res/images" / splash_name).write_bytes(splash.read_bytes())
+    launch_resource = b'        <file>images/mixxx-icon-logo-symbolic.svg</file> <!-- default launch image -->\n'
+    replace(source / "res/mixxx.qrc", launch_resource,
+            launch_resource + f"        <file>images/{splash_name}</file>\n".encode("ascii"))
+    # A skin may set its own launch image. Set the image on the label so that
+    # the skin's remaining styles, including the progress bar, still apply.
+    launch_label = b"    QLabel *label = new QLabel(this);\n"
+    replace(source / "src/skin/legacy/launchimage.cpp", launch_label,
+            launch_label + (
+                f'    label->setStyleSheet(QStringLiteral("image: url(:/images/{splash_name});"));\n'
+            ).encode("ascii"))
     rc = source / "src/mixxx.rc"
     replace(rc, b'IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/ic_mixxx.ico"',
             b'// The application has its own window icon and inherits no upstream executable icon.')
