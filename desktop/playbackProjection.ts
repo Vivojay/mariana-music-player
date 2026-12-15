@@ -256,6 +256,7 @@ export function projectPlaybackStatus(value: unknown): PlaybackStatus | null {
       duration_seconds: duration,
       percent,
       buffered_seconds: number(candidate.buffered_seconds, 0, MAX_SECONDS),
+      playback_rate: candidate.playback_rate === undefined ? 1 : number(candidate.playback_rate, 0.5, 2),
       finite,
       live,
       seekable,

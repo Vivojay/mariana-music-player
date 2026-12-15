@@ -51,6 +51,7 @@ export type PlaybackStatus = {
   duration_seconds: number | null
   percent: number | null
   buffered_seconds: number
+  playback_rate?: number
   finite: boolean
   live: boolean
   seekable: boolean
