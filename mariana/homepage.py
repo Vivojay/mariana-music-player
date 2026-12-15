@@ -798,7 +798,7 @@ class PitchforkNewsProvider:
                 "Read at Pitchfork", self.source_name, link, None, image_url=image,
             )
             for link, (title, image) in rows.items() if title
-        )[:DEFAULT_MAX_ITEMS]
+        )[:8]
 
 
 class BandcampDailyProvider:
@@ -1202,10 +1202,6 @@ def _article_from_cache(value: object) -> HomepageArticle | None:
         or not link
         or not title
         or not excerpt
-        or source not in {
-            BandcampDailyProvider.source_name,
-            ListenBrainzFreshReleasesProvider.source_name,
-        }
     ):
         return None
     return HomepageArticle(
@@ -1319,9 +1315,11 @@ class HomepageService:
         if set(raw) != {"schema_version", "sources", "fetched_at", "items"}:
             return
         fetched_at = raw.get("fetched_at")
+        providers = self._provider_sources()
+        previous_providers = [name for name in providers if name != PitchforkNewsProvider.source_name]
         if (
             raw.get("schema_version") != HOMEPAGE_SCHEMA_VERSION
-            or raw.get("sources") != self._provider_sources()
+            or raw.get("sources") not in (providers, previous_providers)
             or isinstance(fetched_at, bool)
             or not isinstance(fetched_at, (int, float))
         ):
