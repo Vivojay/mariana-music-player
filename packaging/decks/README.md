@@ -14,7 +14,9 @@ contributor attribution. Distribute the source archive next to the binary.
    before running the companion because they share the existing Windows Mixxx
    settings directory. Check startup, window and taskbar identity, About,
    controller setup, speaker output, and both deck loads. Verify an attempted
-   replacement of a playing deck is refused. Review any remaining upstream
+   replacement of a playing deck is refused. Verify `dj mixxx state` sees a
+   crossfader move from Mixxx, then test seek, cue, loop, mixer, FX, recording,
+   and `dj mixxx receive` while the other deck keeps playing. Review any remaining upstream
    logo use in visible skins and the licenses of bundled dependencies before release.
 3. Use `sign_candidate.ps1` in an SDK shell with SignTool and the chosen
    code-signing certificate installed. Provide the candidate folder, a fresh

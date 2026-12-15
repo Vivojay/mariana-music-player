@@ -20,6 +20,7 @@
 #include "control/controlobject.h"
 #include "library/library.h"
 #include "library/trackcollectionmanager.h"
+#include "mariana_deck_controls.h"
 #include "mixer/basetrackplayer.h"
 #include "mixer/playermanager.h"
 #include "track/track.h"
@@ -49,8 +50,8 @@ void loadTrack(QTcpSocket* socket,
         Library* library,
         const QJsonObject& request) {
     const int deck = request.value(QStringLiteral("deck")).toInt();
-    if (deck < 1 || deck > 2 || deck > players->numberOfDecks()) {
-        sendError(socket, QStringLiteral("Choose a Mixxx deck that exists, A or B."));
+    if (deck < 1 || deck > 4 || deck > players->numberOfDecks()) {
+        sendError(socket, QStringLiteral("Choose a Mixxx deck that exists."));
         return;
     }
     const QFileInfo file(request.value(QStringLiteral("path")).toString());
@@ -95,8 +96,13 @@ void loadTrack(QTcpSocket* socket,
     };
     QObject::connect(player, &BaseTrackPlayer::newTrackLoaded, deadline,
             [finish, deck, group, path](const TrackPointer& loaded) {
+#ifdef Q_OS_WIN
+                constexpr auto kPathCase = Qt::CaseInsensitive;
+#else
+                constexpr auto kPathCase = Qt::CaseSensitive;
+#endif
                 if (!loaded || QFileInfo(loaded->getLocation()).canonicalFilePath().compare(
-                                       path, Qt::CaseInsensitive) != 0) {
+                                       path, kPathCase) != 0) {
                     finish({{QStringLiteral("error"), QStringLiteral("Another track replaced the requested load.")}});
                     return;
                 }
@@ -146,9 +152,16 @@ void startLiveLoader(QObject* parent, const QString& settingsPath, PlayerManager
         delete server;
         return;
     }
+#ifdef Q_OS_UNIX
+    if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+        delete server;
+        return;
+    }
+#endif
     const auto info = QJsonDocument(QJsonObject{{QStringLiteral("version"), 1},
             {QStringLiteral("port"), static_cast<int>(server->serverPort())},
-            {QStringLiteral("token"), token}}).toJson(QJsonDocument::Compact);
+            {QStringLiteral("token"), token},
+            {QStringLiteral("controls"), 1}}).toJson(QJsonDocument::Compact);
     if (file.write(info) != info.size() || !file.commit()) {
         delete server;
         return;
@@ -185,7 +198,20 @@ void startLiveLoader(QObject* parent, const QString& settingsPath, PlayerManager
                             sendError(socket, QStringLiteral("Mixxx live loading is disabled or access was denied."));
                             return;
                         }
-                        loadTrack(socket, server, players, library, request);
+                        const QString operation = request.value(QStringLiteral("operation")).toString();
+                        if (operation == QStringLiteral("state")) {
+                            sendReply(socket, stateSnapshot(players));
+                        } else if (operation == QStringLiteral("control")) {
+                            auto result = applyOperation(players, request);
+                            if (!result.contains(QStringLiteral("error"))) {
+                                result.insert(QStringLiteral("state"), stateSnapshot(players));
+                            }
+                            sendReply(socket, result);
+                        } else if (operation.isEmpty() || operation == QStringLiteral("load")) {
+                            loadTrack(socket, server, players, library, request);
+                        } else {
+                            sendError(socket, QStringLiteral("Unsupported bridge request."));
+                        }
                     };
                     QObject::connect(socket, &QTcpSocket::readyRead, socket, receive);
                     inputTimeout->start(3000);

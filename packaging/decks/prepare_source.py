@@ -28,18 +28,16 @@ def replace(path: Path, old: bytes, new: bytes) -> None:
 def prepare(source: Path) -> None:
     main_window = source / "src/mixxxmainwindow.cpp"
     include = b'#include "library/library_prefs.h"\n'
-    replace(main_window, include, include +
-            b'#ifdef Q_OS_WIN\n#include "mariana_live_loader.h"\n#endif\n')
+    replace(main_window, include, include + b'#include "mariana_live_loader.h"\n')
     start_auto_dj = b"    // Start Auto DJ if the cmdline arg is passed.\n"
     replace(main_window, start_auto_dj,
-            b"#ifdef Q_OS_WIN\n"
             b"    mariana::startLiveLoader(this,\n"
             b"            m_pCoreServices->getSettings()->getSettingsPath(),\n"
             b"            pPlayerManager.get(),\n"
-            b"            m_pCoreServices->getLibrary().get());\n"
-            b"#endif\n\n" + start_auto_dj)
-    loader = Path(__file__).with_name("mariana_live_loader.h")
-    (main_window.parent / loader.name).write_bytes(loader.read_bytes())
+            b"            m_pCoreServices->getLibrary().get());\n\n" + start_auto_dj)
+    for name in ("mariana_live_loader.h", "mariana_deck_controls.h"):
+        header = Path(__file__).with_name(name)
+        (main_window.parent / name).write_bytes(header.read_bytes())
     replace(source / "src/util/versionstore.cpp",
             b'const QString kMixxx = QStringLiteral("Mixxx");',
             b'const QString kMixxx = QStringLiteral("Mariana Decks");')
@@ -49,6 +47,8 @@ def prepare(source: Path) -> None:
             b'#ifdef Q_OS_WIN\n'
             b'                  QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))\n'
             b'                          .filePath(QStringLiteral("Mixxx/")))\n'
+            b'#elif defined(Q_OS_MACOS)\n'
+            b'                  QDir::homePath().append("/Library/Application Support/Mariana Decks/"))\n'
             b'#else\n'
             b'                  QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)\n'
             b'                          .append("/"))\n'
