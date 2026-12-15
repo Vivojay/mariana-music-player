@@ -3,6 +3,8 @@
 import sys
 from pathlib import Path
 
+from package_skins import bundle_skins
+
 APP = "Mariana Decks"
 COPYRIGHT = "Original DJ engine and application based on Mixxx 2.5.6. See LICENSE."
 MARK = (
@@ -26,6 +28,7 @@ def replace(path: Path, old: bytes, new: bytes) -> None:
 
 
 def prepare(source: Path) -> None:
+    bundle_skins(source / "res/skins")
     main_window = source / "src/mixxxmainwindow.cpp"
     include = b'#include "library/library_prefs.h"\n'
     replace(main_window, include, include + b'#include "mariana_live_loader.h"\n')
@@ -96,6 +99,8 @@ def prepare(source: Path) -> None:
         "The script uses the pinned build environment in tools/windows_buildenv.bat.\n\n"
         "The upstream license and notices remain in LICENSE. Contributor attribution is available "
         "in the app and upstream source.\n\n"
+        "Choose Mariana Studio or Mariana Dreamscape under Preferences > Interface > Skin. "
+        "Skin credits and licenses are in their respective skins folders.\n\n"
         "This companion uses the existing Windows Mixxx settings directory so the "
         "user keeps their controller mappings, audio setup, and library. Close the "
         "stock application before opening this build.\n",
