@@ -222,7 +222,7 @@ export function HomepagePanel({
                       </details>
                       {selectionApi && <button type="button" disabled={!homepage?.online_enabled || !backendReady || Boolean(boundItem)}
                         onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedItem(item) }}>
-                        {item.catalogue.kind === 'station' ? 'Inspect live station' : 'Browse episodes'}
+                        {item.catalogue.kind === 'station' ? 'Listen live' : 'Browse episodes'}
                       </button>}
                     </>
                   )}

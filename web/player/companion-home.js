@@ -178,7 +178,7 @@
             } catch {}
           }
           if (item.selectable && validChoiceId(item.id)) {
-            const label = item.kind === 'station' ? 'Live station' :
+            const label = item.kind === 'station' ? 'Listen live' :
               item.id.startsWith('catalogue:') ? 'Browse episodes' : 'Find playable versions';
             card.append(action(label, `home pick ${item.id}`));
           }

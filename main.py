@@ -8096,12 +8096,12 @@ def _catalogue_choices(identifier, cancelled):
         raise ValueError('Catalogue selection is unavailable')
     if entry.kind == 'programme':
         choices = CATALOGUE_READER.episodes(entry, cancelled)
-    elif entry.kind == 'station' and entry.station_id:
-        station = RADIO.get(entry.station_id)
-        endpoints = RADIO.endpoints(station)
+    elif entry.kind == 'station':
+        # WFMU has a published endpoint in the catalogue without a radio registry entry.
+        endpoints = [entry.endpoint] if entry.endpoint else RADIO.endpoints(RADIO.get(entry.station_id))
         choices = [MediaRef(
-            MediaSource.RADIO, endpoints[0], title=station.name,
-            resolver_data={'station_id': station.station_id, 'endpoints': endpoints},
+            MediaSource.RADIO, endpoints[0], title=entry.title, artist=entry.publisher,
+            resolver_data={'station_id': entry.station_id, 'endpoints': endpoints},
             capabilities=MediaCapabilities(finite=False, live=True, seekable=False, downloadable=False),
         )]
     else:

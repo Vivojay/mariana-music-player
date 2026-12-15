@@ -127,7 +127,8 @@ class DiscoverySelection:
             self._state.pop("has_more", None)
             self._change(
                 "loading", request_id=request_id, item_id=item_id, tracks=[], candidates=[],
-                title="Loading this release edition", artist=None, message=None,
+                title="Opening published media" if is_catalogue else "Loading this release edition",
+                artist=None, message=None,
             )
             self._schedule("catalogue", (binding[0], page)) if is_catalogue else self._schedule("release", binding[0])
         self._notify()
@@ -207,7 +208,10 @@ class DiscoverySelection:
                 # Provider messages can contain local paths and signed URLs.
                 with self._condition:
                     if not self._closed and generation == self._generation:
-                        self._change("error", candidates=[], message="Could not complete selection; try again")
+                        message = ("Published media unavailable. Try the official source."
+                                   if self._state["item_id"].startswith("catalogue:")
+                                   else "Could not complete selection; try again")
+                        self._change("error", candidates=[], message=message)
             finally:
                 with self._condition:
                     if (not self._closed and generation == self._generation
@@ -239,8 +243,9 @@ class DiscoverySelection:
                     return
                 self._candidates = {uuid.uuid4().hex: PlaybackCandidate(media, "published-media")
                                     for media in media_choices[page * 15:(page + 1) * 15]}
+                live = bool(media_choices) and all(media.capabilities.live for media in media_choices)
                 self._change(
-                    "choices", title="Published media choices", page=page,
+                    "choices", title="Live radio" if live else "Published media choices", page=page,
                     has_more=(page + 1) * 15 < min(len(media_choices), 120),
                     candidates=[{
                         "id": key, "title": _text(candidate.media.title, "Published media"),
@@ -250,7 +255,7 @@ class DiscoverySelection:
                         "published_at": _text(candidate.media.resolver_data.get("published"), "Date unknown", 100),
                         "explicit": candidate.media.resolver_data.get("explicit") in (True, "true", "yes", "explicit"),
                     } for key, candidate in self._candidates.items()],
-                    message="Publisher order; up to 120 entries. Live radio is not a finite download. Nothing plays until selected.",
+                    message=("Choose Play now to tune in." if live else "Choose an episode to play or queue."),
                 )
         elif operation == "release":
             assert isinstance(argument, str)

@@ -86,7 +86,7 @@ export function ReleaseSelection({ itemId, api, onClose }: {
       </div>
       <p role="status">{selection?.message ?? (error ? 'No selection started; playback is unchanged' : 'Loading metadata; playback is unchanged')}</p>
       {error && <p role="alert">{error}</p>}
-      {catalogue && selection?.page !== undefined && (
+      {catalogue && selection?.page !== undefined && (selection.has_more || selection.page > 0) && (
         <nav aria-label="Episode pages" className="homepage-actions">
           <button type="button" disabled={busy || selection.page === 0} onClick={() => { setSelection(null); setPage(page - 1) }}>Previous episodes</button>
           <span>Page {selection.page + 1}</span>
