@@ -1,4 +1,4 @@
-"""Apply the public-facing companion branding to the pinned Mixxx source."""
+"""Prepare the native loader and companion branding on the pinned Mixxx source."""
 
 import sys
 from pathlib import Path
@@ -17,12 +17,29 @@ MARK = (
 
 def replace(path: Path, old: bytes, new: bytes) -> None:
     contents = path.read_bytes()
+    if b"\r\n" in contents:
+        old = old.replace(b"\n", b"\r\n")
+        new = new.replace(b"\n", b"\r\n")
     if contents.count(old) != 1:
-        raise ValueError(f"Cannot apply audited branding change to {path}")
+        raise ValueError(f"Cannot apply audited companion source change to {path}")
     path.write_bytes(contents.replace(old, new))
 
 
 def prepare(source: Path) -> None:
+    main_window = source / "src/mixxxmainwindow.cpp"
+    include = b'#include "library/library_prefs.h"\n'
+    replace(main_window, include, include +
+            b'#ifdef Q_OS_WIN\n#include "mariana_live_loader.h"\n#endif\n')
+    start_auto_dj = b"    // Start Auto DJ if the cmdline arg is passed.\n"
+    replace(main_window, start_auto_dj,
+            b"#ifdef Q_OS_WIN\n"
+            b"    mariana::startLiveLoader(this,\n"
+            b"            m_pCoreServices->getSettings()->getSettingsPath(),\n"
+            b"            pPlayerManager.get(),\n"
+            b"            m_pCoreServices->getLibrary().get());\n"
+            b"#endif\n\n" + start_auto_dj)
+    loader = Path(__file__).with_name("mariana_live_loader.h")
+    (main_window.parent / loader.name).write_bytes(loader.read_bytes())
     replace(source / "src/util/versionstore.cpp",
             b'const QString kMixxx = QStringLiteral("Mixxx");',
             b'const QString kMixxx = QStringLiteral("Mariana Decks");')
