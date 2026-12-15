@@ -81,6 +81,7 @@ def test_unchanged_current_probe_schema_does_not_reschedule_probe(monkeypatch, t
                 (library_id, stage)
             ),
         )
+        monkeypatch.setattr(library, "_discover_file", lambda *_args: pytest.fail("Unchanged file was rediscovered"))
 
         result = library.scan("changed")
 

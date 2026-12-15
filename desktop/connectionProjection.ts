@@ -8,6 +8,7 @@ export interface AccountRow {
   linked: boolean
   available: boolean
   pending: boolean
+  notice?: string
 }
 export interface AccountReply extends DesktopControlResult {
   rows?: AccountRow[]
@@ -21,6 +22,7 @@ export function projectAccounts(payload: Record<string, unknown>): AccountReply 
       if (typeof item.name !== 'string' || typeof item.hint !== 'string') continue
       rows.push({ id:item.id, name:item.name.slice(0,80), hint:item.hint.slice(0,80),
         verified:typeof item.identity?.name === 'string' ? item.identity.name.slice(0,200) : '',
+        ...(typeof item.notice === 'string' && item.notice ? { notice: item.notice.slice(0, 300) } : {}),
         linked:Boolean(item.link), available:item.available === true, pending:item.pending === true })
     }
   }

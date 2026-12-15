@@ -116,6 +116,8 @@ class PlaybackStatusProjection:
     policy: PlaybackPolicyProjection = field(default_factory=PlaybackPolicyProjection)
     region: PlaybackRegionProjection = field(default_factory=PlaybackRegionProjection)
 
+    playback_rate: float = 1.0
+
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-safe payload for local presentation surfaces."""
         return asdict(self)
@@ -371,6 +373,7 @@ def project_playback_status(
         duration_seconds=duration,
         percent=percent,
         buffered_seconds=_finite_nonnegative(snapshot.buffered_seconds),
+        playback_rate=min(2.0, max(0.5, _finite_number(snapshot.playback_rate, default=1.0))),
         finite=finite,
         live=live,
         seekable=seekable,

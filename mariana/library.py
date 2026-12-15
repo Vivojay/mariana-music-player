@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable
@@ -37,10 +38,44 @@ from .playback import CREATE_NO_WINDOW, find_executable
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_LIBRARY_FILE = APP_DIR / "lib.lib"
 PROBE_VERSION = 3
+_SCAN_BATCH_SIZE = 256
 
 
 class LibraryError(RuntimeError):
     pass
+
+
+def _musicbrainz_details(identity: dict[str, Any]) -> dict[str, str]:
+    """Project recording credits and credits for each performed work separately."""
+    if identity.get("status") != "identified":
+        return {}
+    recording = (identity.get("metadata") or {}).get("musicbrainz") or {}
+    details = {}
+    credit = "".join(
+        (part.get("name") or (part.get("artist") or {}).get("name") or "") + (part.get("joinphrase") or "")
+        for part in recording.get("artist-credit") or []
+    ).strip()
+    if credit:
+        details["musicbrainz_recording_artist"] = credit
+    genres = [item["name"] for item in recording.get("genres") or [] if item.get("name") and item.get("count", 0) >= 0]
+    if genres:
+        details["musicbrainz_genres"] = ", ".join(dict.fromkeys(genres))
+    works = [
+        relation["work"] for relation in recording.get("relations") or []
+        if relation.get("type") == "performance" and relation.get("work")
+    ]
+    roles = {"composer": "composer", "lyricist": "lyricist", "writer": "songwriter"}
+    contributions: dict[str, list[str]] = {}
+    for work in works:
+        for relation in work.get("relations") or []:
+            role = roles.get(relation.get("type"))
+            name = relation.get("target-credit") or (relation.get("artist") or {}).get("name")
+            if role and name:
+                label = f"{name} ({work['title']})" if len(works) > 1 and work.get("title") else name
+                contributions.setdefault(role, []).append(label)
+    for role, names in contributions.items():
+        details[f"musicbrainz_{role}"] = ", ".join(dict.fromkeys(names))
+    return details
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +258,7 @@ class LibraryCatalog:
         self.rsgain = RSGainAnalyzer(rsgain_bin)
         self.analyze_loudness = analyze_loudness
         self.managed_roots = managed_roots or (lambda: ())
+        self._scan_lock = threading.Lock()
 
     def roots(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self.database.fetchall("SELECT * FROM library_roots ORDER BY path_key")]
@@ -356,9 +392,50 @@ class LibraryCatalog:
             self._schedule(connection, library_id, "probe", priority=100)
         return True, library_id
 
+    def _discover_batch(
+        self, root_id: str, entries: list[tuple[Path, os.stat_result]], generation: str, full: bool,
+    ) -> int:
+        keys = [path_key(path) for path, _ in entries]
+        if full or len(set(keys)) != len(keys):
+            return sum(self._discover_file(root_id, path, stat, generation, full)[0] for path, stat in entries)
+
+        pending = []
+        seen = []
+        needs_probe = []
+        now = time.time()
+        placeholders = ",".join("?" for _ in keys)
+        with self.database.transaction() as connection:
+            indexed = {
+                row["path_key"]: row
+                for row in connection.execute(
+                    "SELECT library_id,path_key,size,mtime_ns,probe_version FROM library_files "
+                    f"WHERE path_key IN ({placeholders})", keys,
+                )
+            }
+            for key, (path, stat) in zip(keys, entries, strict=True):
+                row = indexed.get(key)
+                if row is None or row["size"] != stat.st_size or row["mtime_ns"] != stat.st_mtime_ns:
+                    pending.append((path, stat))
+                    continue
+                seen.append((generation, now, row["library_id"]))
+                if int(row["probe_version"] or 0) < PROBE_VERSION:
+                    needs_probe.append(row["library_id"])
+            connection.executemany(
+                "UPDATE library_files SET state='available',missing_since=NULL,scan_generation=?,updated_at=? "
+                "WHERE library_id=?", seen,
+            )
+            for library_id in needs_probe:
+                self._schedule(connection, library_id, "probe", priority=100)
+        return sum(self._discover_file(root_id, path, stat, generation, full)[0] for path, stat in pending)
+
     def scan(self, mode: str = "changed") -> ScanResult:
         if mode not in {"changed", "full"}:
             raise LibraryError("Library scan mode must be 'changed' or 'full'")
+        # The watcher and a manual reload must not replace each other's scan markers.
+        with self._scan_lock:
+            return self._scan(mode)
+
+    def _scan(self, mode: str) -> ScanResult:
         scan_id = uuid.uuid4().hex
         now = time.time()
         with self.database.transaction() as connection:
@@ -380,14 +457,17 @@ class LibraryCatalog:
                         (availability_error or "root unavailable", now + 60, root["root_id"]),
                     )
                 continue
+            entries = []
             try:
-                for media_path, stat in self._walk(root_path):
+                for entry in self._walk(root_path):
                     discovered += 1
-                    was_changed, _ = self._discover_file(
-                        root["root_id"], media_path, stat, scan_id, mode == "full"
-                    )
-                    changed += int(was_changed)
+                    entries.append(entry)
+                    if len(entries) == _SCAN_BATCH_SIZE:
+                        changed += self._discover_batch(root["root_id"], entries, scan_id, mode == "full")
+                        entries.clear()
             except LibraryError as error:
+                if entries:
+                    changed += self._discover_batch(root["root_id"], entries, scan_id, mode == "full")
                 errors += 1
                 with self.database.transaction() as connection:
                     connection.execute(
@@ -395,6 +475,8 @@ class LibraryCatalog:
                         (str(error), root["root_id"]),
                     )
                 continue
+            if entries:
+                changed += self._discover_batch(root["root_id"], entries, scan_id, mode == "full")
             with self.database.transaction() as connection:
                 connection.execute(
                     "UPDATE library_roots SET available=1, last_seen=?, last_scan=?, backoff_until=NULL, error=NULL "
@@ -876,6 +958,15 @@ class LibraryCatalog:
             )
         ]
 
+    def jobs_for(self, library_id: str) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in self.database.fetchall(
+                "SELECT stage,status,attempts,next_retry,error_text FROM library_jobs WHERE library_id=? ORDER BY stage",
+                (library_id,),
+            )
+        ]
+
     def retry(self, library_id: str | None = None) -> int:
         with self.database.transaction() as connection:
             if library_id:
@@ -1013,6 +1104,13 @@ class LibraryCatalog:
             Path(result["canonical_path"]),
             metadata,
         )
+        if result.get("fingerprint"):
+            match = self.database.fetchone(
+                "SELECT identity_json FROM track_identities WHERE stable_id=? AND fingerprint=?",
+                (result["library_id"], result["fingerprint"]),
+            )
+            if match:
+                result["metadata"].update(_musicbrainz_details(json.loads(match["identity_json"])))
         result["features"] = json.loads(result.pop("features_json") or "{}")
         profile = self.loudness.get(result["library_id"])
         result["loudness"] = asdict(profile) if profile else None

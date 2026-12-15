@@ -1,0 +1,77 @@
+"""Apply the public-facing companion branding to the pinned Mixxx source."""
+
+import sys
+from pathlib import Path
+
+APP = "Mariana Decks"
+COPYRIGHT = "Original DJ engine and application based on Mixxx 2.5.6. See LICENSE."
+MARK = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">'
+    '<rect x="3" y="3" width="94" height="94" rx="19" fill="#18304b"/>'
+    '<circle cx="34" cy="50" r="18" fill="none" stroke="#c9eeff" stroke-width="5"/>'
+    '<circle cx="66" cy="50" r="18" fill="none" stroke="#53ccb1" stroke-width="5"/>'
+    '<circle cx="34" cy="50" r="4" fill="#c9eeff"/>'
+    '<circle cx="66" cy="50" r="4" fill="#53ccb1"/></svg>\n'
+)
+
+
+def replace(path: Path, old: bytes, new: bytes) -> None:
+    contents = path.read_bytes()
+    if contents.count(old) != 1:
+        raise ValueError(f"Cannot apply audited branding change to {path}")
+    path.write_bytes(contents.replace(old, new))
+
+
+def prepare(source: Path) -> None:
+    replace(source / "src/util/versionstore.cpp",
+            b'const QString kMixxx = QStringLiteral("Mixxx");',
+            b'const QString kMixxx = QStringLiteral("Mariana Decks");')
+    replace(source / "src/util/cmdlineargs.cpp",
+            b'                  QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)\n'
+            b'                          .append("/"))',
+            b'#ifdef Q_OS_WIN\n'
+            b'                  QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation))\n'
+            b'                          .filePath(QStringLiteral("Mixxx/")))\n'
+            b'#else\n'
+            b'                  QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)\n'
+            b'                          .append("/"))\n'
+            b'#endif')
+    replace(source / "src/main.cpp", b'QCoreApplication::setOrganizationDomain("mixxx.org");',
+            b'QCoreApplication::setOrganizationDomain("github.com/Vivojay");')
+    rc = source / "src/mixxx.rc"
+    replace(rc, b'IDI_ICON1               ICON    DISCARDABLE     "res/images/icons/ic_mixxx.ico"',
+            b'// The application has its own window icon and inherits no upstream executable icon.')
+    replace(rc, b'#define VER_PRODUCTNAME_STR         "Mixxx\\0"',
+            b'#define VER_PRODUCTNAME_STR         "Mariana Decks\\0"')
+    replace(rc, b'#define VER_FILEDESCRIPTION_STR     "Mixxx digital DJ software"',
+            b'#define VER_FILEDESCRIPTION_STR     "Mariana Decks DJ companion"')
+    replace(rc, b'#define VER_COMPANYNAME_STR         "The Mixxx Development Team"',
+            b'#define VER_COMPANYNAME_STR         "Mariana Decks contributors"')
+    for asset in (
+        "res/images/icons/scalable/apps/mixxx.svg",
+        "res/images/mixxx_logo.svg",
+        "res/images/mixxx-icon-logo-symbolic.svg",
+        "res/images/mixxx-icon-logo-christmas.svg",
+    ):
+        path = source / asset
+        if not path.is_file():
+            raise ValueError(f"Expected branded asset is missing: {path}")
+        path.write_text(MARK, encoding="utf-8")
+    (source / "README-Mariana-Decks.md").write_text(
+        f"# {APP}\n\n{COPYRIGHT}\n\n"
+        "This independent companion adds an opt-in local track loader and distinct product branding.\n"
+        "It is maintained separately from the upstream project.\n\n"
+        "Build it on Windows x64 with Visual Studio 2022 C++ tools and Python 3.12. "
+        "Open the x64 Native Tools prompt and run windows-build.cmd from this source directory. "
+        "The script uses the pinned build environment in tools/windows_buildenv.bat.\n\n"
+        "The upstream license and notices remain in LICENSE. Contributor attribution is available "
+        "in the app and upstream source.\n\n"
+        "This companion uses the existing Windows Mixxx settings directory so the "
+        "user keeps their controller mappings, audio setup, and library. Close the "
+        "stock application before opening this build.\n",
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    prepare(Path(sys.argv[1]))

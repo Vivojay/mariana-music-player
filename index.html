@@ -4,13 +4,17 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; media-src 'self' mariana-video://current; connect-src 'self' ws://127.0.0.1:*"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: https://images.unsplash.com/photo-1738174722315-e2b7bf1a28c8; media-src 'self' mariana-video://current https://www.brooklynvegan.com https://cdn.brooklynvegan.com https://media.pitchfork.com https://pitchfork.com https://daily.bandcamp.com; frame-src 'self' https:; connect-src 'self' ws://127.0.0.1:*"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/res/mariana-wave.png">
+    <link rel="stylesheet" href="/desktop/launch/view.css">
     <title>Mariana</title>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><div class="mariana-launch" role="status">
+      <span class="launch-disc" aria-hidden="true"></span><strong>mariana</strong><small>Opening player…</small>
+    </div></div>
     <script type="module" src="/desktop/renderer.tsx"></script>
   </body>
 </html>

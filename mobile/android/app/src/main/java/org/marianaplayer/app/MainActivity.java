@@ -68,6 +68,8 @@ public final class MainActivity extends Activity {
         ASSETS.put("effect-worklet.js","application/javascript");
         ASSETS.put("workspace.js","application/javascript");
         ASSETS.put("workspace.css","text/css");
+        ASSETS.put("library-view.js","application/javascript");
+        ASSETS.put("library-view.css","text/css");
         ASSETS.put("platform.js","application/javascript");
         ASSETS.put("tone.js","application/javascript");
         ASSETS.put("speech-capture.js","application/javascript");
@@ -86,6 +88,18 @@ public final class MainActivity extends Activity {
         ASSETS.put("directory-data.js","application/javascript");
         ASSETS.put("directory.json","application/json");
         ASSETS.put("player.css","text/css");
+        ASSETS.put("editorial-home.css","text/css");
+        ASSETS.put("publisher-viewer.css","text/css");
+        ASSETS.put("terminal-xterm.css","text/css");
+        ASSETS.put("terminal-chrome.css","text/css");
+        ASSETS.put("editorial-flow.js","application/javascript");
+        ASSETS.put("publisher-viewer.js","application/javascript");
+        ASSETS.put("terminal-transcript.js","application/javascript");
+        ASSETS.put("terminal-xterm.js","application/javascript");
+        ASSETS.put("home-cover.webp","image/webp");
+        ASSETS.put("mariana-brand.png","image/png");
+        ASSETS.put("fonts/instrument-serif.woff2","font/woff2");
+        ASSETS.put("fonts/newsreader.woff2","font/woff2");
         ASSETS.put("manifest.webmanifest","application/manifest+json");
         ASSETS.put("icon-192.png","image/png");
         ASSETS.put("icon-512.png","image/png");
@@ -143,7 +157,7 @@ public final class MainActivity extends Activity {
                 if (!HOST.equals(url.getHost())) return null;
                 String name = url.getPath() == null ? "" : url.getPath().replaceFirst("^/", "");
                 String mime = ASSETS.get(name);
-                if (mime != null) try { return new WebResourceResponse(mime, mime.startsWith("image/") ? null : "UTF-8", getAssets().open(name)); }
+                if (mime != null) try { return new WebResourceResponse(mime, (mime.startsWith("image/") || mime.startsWith("font/")) ? null : "UTF-8", getAssets().open(name)); }
                 catch (IOException ignored) { /* return a local miss */ }
                 return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
             }
@@ -168,7 +182,7 @@ public final class MainActivity extends Activity {
                 if (chooser != null) chooser.onReceiveValue(null);
                 chooser = next;
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/mp4","application/octet-stream","application/json","text/json","text/plain","application/javascript","text/javascript","application/xml","text/xml","application/ttml+xml"})
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/mp4","application/zip","application/octet-stream","application/json","text/json","text/plain","application/javascript","text/javascript","application/xml","text/xml","application/ttml+xml"})
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 try { startActivityForResult(pick, PICK_AUDIO); }
                 catch (android.content.ActivityNotFoundException e) { chooser.onReceiveValue(null); chooser = null; }

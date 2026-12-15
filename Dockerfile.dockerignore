@@ -16,6 +16,10 @@
 !mariana/**
 !desktop/
 !desktop/culture_sources.json
+!desktop/editorialHome.css
+!desktop/home-cover.webp
+!desktop/fonts/
+!desktop/fonts/**
 !res/
 !res/**
 !packaging/

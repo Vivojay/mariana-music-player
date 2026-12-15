@@ -1,0 +1,76 @@
+name: Mariana Decks Windows build
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - decks-build-preview
+    paths:
+      - .github/workflows/mariana-decks-windows.yml
+      - packaging/decks/**
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          repository: mixxxdj/mixxx
+          ref: 3ebac449e7e5fe2a0186596657696e87ce8b0e56
+          path: decks-source
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Prepare source archive
+        shell: pwsh
+        run: |
+          git -C decks-source apply --check "$PWD/packaging/decks/native-live-load.patch"
+          if ($LASTEXITCODE -ne 0) { throw "The native loader patch did not match the pinned source." }
+          git -C decks-source apply "$PWD/packaging/decks/native-live-load.patch"
+          if ($LASTEXITCODE -ne 0) { throw "Could not apply the native loader." }
+          python packaging/decks/prepare_source.py decks-source
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare companion branding." }
+          Copy-Item packaging/decks/windows-build.cmd decks-source/windows-build.cmd
+          New-Item -ItemType Directory -Path candidate | Out-Null
+          git -C decks-source add -A
+          if ($LASTEXITCODE -ne 0) { throw "Could not stage the companion source." }
+          $tree = git -C decks-source write-tree
+          if ($LASTEXITCODE -ne 0) { throw "Could not snapshot the companion source." }
+          git -C decks-source archive --format=zip --prefix=mariana-decks-source/ -o "$PWD/candidate/mariana-decks-source.zip" "$tree"
+          if ($LASTEXITCODE -ne 0) { throw "Could not archive the companion source." }
+      - name: Build Windows x64
+        shell: cmd
+        working-directory: decks-source
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "MSVC=%%i"
+          if not defined MSVC exit /b 1
+          call "%MSVC%\VC\Auxiliary\Build\vcvars64.bat"
+          if errorlevel 1 exit /b 1
+          call windows-build.cmd
+      - name: Archive build candidate
+        shell: pwsh
+        run: |
+          $stage = "$PWD/decks-source/install/decks"
+          $exe = Join-Path $stage mixxx.exe
+          $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductName
+          if ($product -ne 'Mariana Decks') { throw "Unexpected companion executable branding: $product" }
+          Copy-Item decks-source/LICENSE $stage
+          Copy-Item decks-source/README-Mariana-Decks.md $stage
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::CreateFromDirectory($stage, "$PWD/candidate/mariana-decks-win-x64.zip")
+          Get-ChildItem candidate -Filter *.zip | Get-FileHash -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLowerInvariant())  $(Split-Path $_.Path -Leaf)" } |
+            Set-Content candidate/SHA256SUMS -Encoding ascii
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: mariana-decks-unsigned-windows-candidate
+          path: candidate/
+          if-no-files-found: error

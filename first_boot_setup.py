@@ -160,14 +160,9 @@ def fbs(about, store: SetupStateStore | None = None):
         state = store.load()
         if state.status == "complete":
             return False
-        greet = f"Welcome to Mariana Player v{about['ver']['maj']}.{about['ver']['min']}.{about['ver']['rel']}"
-        print(f"\n\n{'=' * (len(greet) + 8)}")
-        print(f"||  {' ' * len(greet)}  ||\n||  {greet}  ||\n||  {' ' * len(greet)}  ||")
-        print("=" * (len(greet) + 8))
-        print(
-            "\nHome opens at startup by default. Online discovery and automatic online artwork "
-            "stay off until you enable them in Settings or with the home/thumb commands."
-        )
+        version = about["ver"]
+        print(f"Mariana {version['maj']}.{version['min']}.{version['rel']} setup")
+        print("Set up media tools and your music folders. Online discovery and artwork are opt-in.\n")
 
         try:
             state = store.begin("tools")

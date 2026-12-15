@@ -1,6 +1,7 @@
 name: Mariana portable and native previews
 on: workflow_dispatch
 permissions:
+  actions: read
   contents: read
 
 jobs:
@@ -44,6 +45,11 @@ jobs:
           python tools/check_web_release.py build/windows-web/Mariana-Web.exe
       - name: Freeze the portable web facade
         run: python -m PyInstaller --noconfirm --clean --onefile --name Mariana-Web --add-data "build/web-player:web-player" --distpath build/native packaging/web/portable_web.py
+      - name: Stage the Windows DJ companion
+        if: runner.os == 'Windows'
+        run: python tools/decks/stage.py --refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Freeze the standalone player and TUI
         run: python -m PyInstaller --noconfirm --clean --distpath build/native mariana-cli.spec
       - name: Test native entry points and archive with permissions

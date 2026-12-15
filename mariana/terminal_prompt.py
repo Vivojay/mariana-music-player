@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from collections.abc import Iterable
 
@@ -15,9 +16,24 @@ from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.bindings.named_commands import get_by_name
 from prompt_toolkit.output import Output
 from prompt_toolkit.patch_stdout import patch_stdout
+from prompt_toolkit.styles import Style
 
 from mariana.command_assist import Suggestion, ValueProvider, command_corrections, command_suggestions
+from mariana.command_parser import CommandSyntaxError, split_command
+from mariana.commands import is_search_command
 from mariana.terminal_history import SessionHistory
+
+
+COMMAND_COMPLETION_STYLE = Style.from_dict({
+    "completion-menu": "bg:#141925 #eef2f9",
+    "completion-menu.completion": "bg:#141925 #eef2f9",
+    "completion-menu.completion.current": "bg:#1b3138 #85e6cc bold noreverse",
+    "completion-menu.meta.completion": "bg:#141925 #b5c0d2",
+    "completion-menu.meta.completion.current": "bg:#1b3138 #d2efe8 noreverse",
+    "completion-menu scrollbar.background": "bg:#1d2635",
+    "completion-menu scrollbar.button": "bg:#566378",
+    "bottom-toolbar": "bg:#141925 #b5c0d2 noreverse",
+})
 
 
 def _windows_word_erase_key(input: Input) -> str:
@@ -116,6 +132,15 @@ class CommandCompleter(Completer):
         if self.offered_for == text and self.corrections:
             names = ", ".join(row.label for row in self.corrections)
             return f"Did you mean {names}?  Tab to edit · Esc to keep your text"
+        command, _, query = text.lstrip().partition(" ")
+        if self.value_provider is not None and query.strip() and is_search_command(command):
+            try:
+                tokens = split_command(text)
+            except CommandSyntaxError:
+                return ""
+            results = tuple(self.value_provider("find-preview", "", tokens))
+            if results:
+                return "Matches · " + "  │  ".join(results)
         return ""
 
 
@@ -139,7 +164,7 @@ def command_key_bindings(completer: CommandCompleter) -> KeyBindings:
 
     @bindings.add("enter")
     def submit(event: KeyPressEvent) -> None:
-        if not completer.offer(event.current_buffer):
+        if os.environ.get("MARIANA_DESKTOP") == "1" or not completer.offer(event.current_buffer):
             event.current_buffer.validate_and_handle()
 
     @bindings.add("escape")
@@ -156,6 +181,7 @@ class TerminalCommandReader:
         self.session: PromptSession[str] = PromptSession(
             completer=completer, key_bindings=bindings, history=SessionHistory(),
             complete_while_typing=True, reserve_space_for_menu=4,
+            style=COMMAND_COMPLETION_STYLE,
             bottom_toolbar=lambda: completer.notice(get_app().current_buffer.text),
             enable_system_prompt=False, enable_suspend=False, enable_open_in_editor=False,
             mouse_support=False, input=input, output=output,

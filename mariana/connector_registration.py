@@ -5,7 +5,7 @@ import json
 
 from .paths import runtime_paths
 
-SUPPORTED = {"spotify", "lastfm", "youtube", "tiktok", "musicbrainz"}
+SUPPORTED = {"spotify", "lastfm", "youtube", "tiktok", "musicbrainz", "soundcloud"}
 
 
 def marker(provider):

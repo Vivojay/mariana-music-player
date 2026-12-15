@@ -8,7 +8,7 @@
   "main": "dist-electron/main.js",
   "private": true,
   "scripts": {
-    "dev": "node tools/transpile-electron.mjs && concurrently -k \"vite\" \"wait-on http-get://127.0.0.1:5173 && electron .\"",
+    "dev": "electron tools/dev/start.cjs",
     "dev:web": "vite",
     "typecheck": "tsc --noEmit -p desktop/tsconfig.json && tsc -p desktop/tsconfig.electron.json",
     "build": "npm run typecheck && vite build",
@@ -63,7 +63,7 @@
   "build": {
     "appId": "io.github.vivojay.mariana",
     "productName": "Mariana",
-    "icon": "res/welcome_banner.png",
+    "icon": "res/mariana-wave.png",
     "asar": true,
     "npmRebuild": false,
     "asarUnpack": [
@@ -77,7 +77,8 @@
       "dist/**",
       "dist-electron/**",
       "desktop/culture_sources.json",
-      "package.json"
+      "package.json",
+      "desktop/launch/**"
     ],
     "extraResources": [
       {
@@ -96,7 +97,7 @@
         "to": "tools/bootstrap-manifest.json"
       },
       {
-        "from": "res/welcome_banner.png",
+        "from": "res/mariana-wave.png",
         "to": "tray-icon.png"
       }
     ],
@@ -115,7 +116,8 @@
           ]
         }
       ],
-      "artifactName": "Mariana-${version}-windows-${arch}.${ext}"
+      "artifactName": "Mariana-${version}-windows-${arch}.${ext}",
+      "icon": "res/mariana-wave.ico"
     },
     "mac": {
       "target": [
@@ -149,6 +151,7 @@
       ],
       "category": "AudioVideo;Audio;Player",
       "artifactName": "Mariana-${version}-linux-${arch}.${ext}"
-    }
+    },
+    "afterPack": "./tools/decks/after-pack.cjs"
   }
 }

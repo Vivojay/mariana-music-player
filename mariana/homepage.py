@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -25,9 +26,10 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Literal, NotRequired, Protocol, TypedDict
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import feedparser
 import requests
@@ -40,11 +42,26 @@ from mariana.artwork import (
     validate_artwork_image,
 )
 from mariana.entertainment_catalog import BY_ID, ENTRIES
+from mariana.homepage_directory_art import DirectoryArtwork
+from mariana.homepage_events import FollowedShows
 
 HOMEPAGE_SCHEMA_VERSION = 2
 HOMEPAGE_CACHE_STATE_KEY = "homepage.discovery.v2"
 BANDCAMP_DAILY_FEED_URL = "https://daily.bandcamp.com/feed"
 LISTENBRAINZ_FRESH_RELEASES_URL = "https://api.listenbrainz.org/1/explore/fresh-releases/"
+
+NEWS_FEEDS = {
+    "Pitchfork": ("https://pitchfork.com/feed/feed-news/rss", {"media.pitchfork.com"}),
+    "BrooklynVegan": ("https://www.brooklynvegan.com/feed/", {"www.brooklynvegan.com", "cdn.brooklynvegan.com"}),
+}
+PUBLISHER_PAGES = {
+    "Bandcamp Daily": "https://daily.bandcamp.com/",
+    "ListenBrainz fresh releases": "https://listenbrainz.org/",
+    "Pitchfork": "https://pitchfork.com/",
+    "BrooklynVegan": "https://www.brooklynvegan.com/",
+    "Ticketmaster": "https://www.ticketmaster.com/",
+}
+FRONT_PAGE_DESTINATIONS = {"destination:pitchfork", "destination:sxsw", "destination:sxsw-schedule"}
 
 DEFAULT_CACHE_TTL_SECONDS = 6 * 60 * 60
 DEFAULT_CACHE_MAX_AGE_SECONDS = 30 * 24 * 60 * 60
@@ -81,6 +98,7 @@ HomepageState = Literal["offline", "loading", "ready", "stale", "partial", "erro
 
 class HomepageItemProjection(TypedDict):
     catalogue: NotRequired[dict[str, str]]
+    logo_key: NotRequired[str]
     id: str
     title: str
     summary: str | None
@@ -210,6 +228,39 @@ def _plain_text(value: object, *, maximum: int, reject_private: bool = True) -> 
     if len(cleaned) > maximum:
         cleaned = cleaned[: maximum - 1].rstrip() + "…"
     return cleaned or None
+
+
+def official_news_link(value, source=None):
+    if not isinstance(value, str) or len(value) > 2048 or re.search(r"[\s\\\x00-\x1f]", value):
+        return None
+    try:
+        url = urlsplit(value)
+        if url.scheme != "https" or url.port not in {None, 443} or url.username is not None or url.password is not None:
+            return None
+        host = url.hostname or ""
+        if host.removeprefix("www.") == "pitchfork.com":
+            good = (source in {None, "Pitchfork"} and re.fullmatch(r"/news/[^/]+/?", url.path))
+        elif host.removeprefix("www.") == "brooklynvegan.com":
+            good = (source in {None, "BrooklynVegan"} and re.fullmatch(r"/[a-z0-9][a-z0-9%_-]{3,}/?", url.path, re.I)
+                    and url.path.rstrip("/") not in {"/feed", "/category", "/about", "/contact"})
+        else:
+            return None
+        return urlunsplit(("https", host, url.path, "", "")) if good else None
+    except ValueError:
+        return None
+
+
+def _news_image(value, source):
+    if not isinstance(value, str) or len(value) > 2048 or re.search(r"[\s\\\x00-\x1f]", value):
+        return None
+    try:
+        url = urlsplit(value)
+        if (url.scheme == "https" and url.hostname in NEWS_FEEDS[source][1] and url.port in {None, 443}
+                and url.username is None and url.password is None):
+            return urlunsplit(("https", url.hostname, url.path, url.query, ""))
+    except ValueError:
+        pass
+    return None
 
 
 def _official_bandcamp_link(value: object) -> str | None:
@@ -355,11 +406,12 @@ class HomepageLocalItem:
     kind: str
     title: str
     subtitle: str | None = None
+    card_id: str | None = None
 
     def to_projection_item(self) -> HomepageItemProjection:
         identity = f"{self.kind}\0{self.title}\0{self.subtitle or ''}"
         return {
-            "id": f"local:{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:20]}",
+            "id": self.card_id or f"local:{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:20]}",
             "title": self.title,
             "summary": self.subtitle,
             "source": f"Mariana {self.kind}",
@@ -499,6 +551,7 @@ class HomepageImageCache:
             raise ValueError("Homepage image cache lifetime must be positive")
         self.cache_dir = Path(cache_dir).resolve(strict=False)
         self.cache_dir.mkdir(parents=True, exist_ok=True)
+        self.directory: DirectoryArtwork | None = None
         self._owns_fetcher = fetcher is None
         self._fetcher = fetcher or SafeArtworkFetcher(timeout=(3.0, 6.0), total_timeout=8.0)
         self._max_encoded_bytes = min(int(max_encoded_bytes), int(max_cache_bytes))
@@ -519,6 +572,7 @@ class HomepageImageCache:
         identity: str,
         image_url: str,
         cancelled: threading.Event,
+        *, publisher_icon: bool = False,
     ) -> HomepageImageRef:
         """Return a validated cache entry for one provider-bound public image."""
 
@@ -536,11 +590,25 @@ class HomepageImageCache:
         fetched = self._fetcher.fetch(
             image_url,
             cancel=cancelled,
-            max_bytes=self._max_encoded_bytes,
+            max_bytes=min(256 * 1024, self._max_encoded_bytes) if publisher_icon else self._max_encoded_bytes,
         )
+        encoded, content_type = fetched.data, fetched.content_type
+        if publisher_icon and encoded.startswith(b"\x00\x00\x01\x00"):
+            from PIL import Image
+            try:
+                with Image.open(io.BytesIO(encoded), formats=["ICO"]) as icon:
+                    if not (1 <= icon.width <= 256 and 1 <= icon.height <= 256):
+                        raise ValueError("Unsupported favicon size")
+                    output = io.BytesIO()
+                    icon.convert("RGBA").save(output, format="PNG")
+                    encoded, content_type = output.getvalue(), "image/png"
+            except (OSError, SyntaxError) as error:
+                raise ValueError("Could not decode publisher favicon") from error
         validated = validate_artwork_image(
-            fetched.data,
-            fetched.content_type,
+            encoded,
+            None if publisher_icon and content_type in {
+                "image/x-icon", "image/vnd.microsoft.icon", "application/octet-stream"
+            } else content_type,
             max_encoded_bytes=self._max_encoded_bytes,
             max_dimension=MAX_HOMEPAGE_IMAGE_DIMENSION,
             max_pixels=MAX_HOMEPAGE_IMAGE_PIXELS,
@@ -589,6 +657,18 @@ class HomepageImageCache:
             data, mime_type, max_encoded_bytes=self._max_encoded_bytes,
             max_dimension=MAX_HOMEPAGE_IMAGE_DIMENSION, max_pixels=MAX_HOMEPAGE_IMAGE_PIXELS,
         ).data
+
+    def has_image(self, key: object, mime: object) -> bool:
+        if not isinstance(key, str) or not _IMAGE_CACHE_NAME.fullmatch(key):
+            return False
+        if HOMEPAGE_IMAGE_MIME[key.rsplit(".", 1)[-1]] != mime:
+            return False
+        try:
+            info = (self.cache_dir / key).lstat()
+        except OSError:
+            return False
+        return (stat.S_ISREG(info.st_mode) and 0 < info.st_size <= self._max_encoded_bytes
+                and self._now() - info.st_mtime <= self._cache_ttl_seconds)
 
     def read(self, cache_key: str, mime_type: str) -> bytes | None:
         """Read a published image from disk without starting a provider request."""
@@ -662,6 +742,8 @@ class HomepageImageCache:
             if self._closed:
                 return
             self._closed = True
+        if self.directory is not None:
+            self.directory.close()
         if self._owns_fetcher:
             close = getattr(self._fetcher, "close", None)
             if callable(close):
@@ -833,6 +915,119 @@ class BandcampDailyProvider:
         return tuple(article for _, article in articles[: self.max_items])
 
 
+class _PitchforkNewsParser(HTMLParser):
+    """Collect only anchors to official news articles and their linked artwork."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.articles = {}
+        self.link = None
+        self.text = []
+        self.title = None
+        self.image = None
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "a":
+            self.handle_endtag("a")
+            self.link = official_news_link(urljoin("https://pitchfork.com/news/", values.get("href") or ""), "Pitchfork")
+            self.text = []
+            self.title = values.get("aria-label")
+            self.image = None
+        elif self.link and tag in {"img", "source"} and self.image is None:
+            srcset = values.get("srcset") or values.get("data-srcset") or ""
+            for src in (values.get("src"), values.get("data-src"), srcset.split()[0] if srcset.split() else None):
+                if src and (image := _news_image(urljoin("https://pitchfork.com/", src), "Pitchfork")):
+                    self.image = image
+                    break
+
+    def handle_data(self, data):
+        if self.link:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "a" or self.link is None:
+            return
+        title = _plain_text(" ".join(self.text), maximum=180) or _plain_text(self.title, maximum=180)
+        previous_title, previous_image = self.articles.get(self.link, (None, None))
+        self.articles[self.link] = (previous_title or title, previous_image or self.image)
+        self.link = None
+
+
+class MusicNewsProvider:
+    def __init__(self, source: str):
+        self.source_name = source
+        self.feed = NEWS_FEEDS[source][0]
+        self._fetcher = SafeArtworkFetcher(
+            accept="text/html,application/rss+xml,application/atom+xml,application/xml",
+            timeout=(2, 4), total_timeout=5,
+        )
+
+    def close(self):
+        self._fetcher.close()
+
+    def fetch(self, cancelled):
+        if self.source_name == "Pitchfork":
+            try:
+                data = self._fetcher.fetch(
+                    "https://pitchfork.com/news/", max_bytes=2_000_000, cancel=cancelled,
+                ).data
+                parser = _PitchforkNewsParser()
+                parser.feed(data.decode("utf-8", errors="replace"))
+                articles = tuple(
+                    HomepageArticle(hashlib.sha256(link.encode()).hexdigest()[:20], title,
+                                    "Read at Pitchfork", self.source_name, link, None, image_url=image)
+                    for link, (title, image) in parser.articles.items() if title
+                )
+                if articles:
+                    from mariana.homepage_directory_art import publisher_images
+                    picked = list(articles[:DEFAULT_MAX_ITEMS])
+                    for index, article in enumerate(picked[:2]):
+                        if article.image_url or cancelled.is_set():
+                            continue
+                        try:
+                            page = self._fetcher.fetch(article.link, max_bytes=512_000, cancel=cancelled).data
+                            previews, _ = publisher_images(article.link, page.decode("utf-8", errors="replace"))
+                            if image := next((candidate for value in previews
+                                              if (candidate := _news_image(value, self.source_name))), None):
+                                picked[index] = replace(article, image_url=image)
+                        except ArtworkCancelled:
+                            raise
+                        except (ArtworkError, OSError, ValueError):
+                            pass
+                    return tuple(picked)
+            except ArtworkCancelled:
+                raise _RefreshCancelled from None
+            except (ArtworkError, OSError, ValueError):
+                pass
+        payload = self._fetcher.fetch(self.feed, max_bytes=MAX_FEED_BYTES, cancel=cancelled).data
+        if re.search(br"<!\s*(?:DOCTYPE|ENTITY)\b", payload, re.I):
+            raise HomepageProviderError("Unsupported news feed")
+        document = feedparser.parse(payload)
+        if not document.version:
+            raise HomepageProviderError("Invalid news feed")
+        articles = {}
+        for entry in document.entries[:100]:
+            if cancelled.is_set():
+                raise _RefreshCancelled
+            link = official_news_link(entry.get("link"), self.source_name)
+            title = _plain_text(entry.get("title"), maximum=180)
+            if not link or not title or link in articles:
+                continue
+            # Show only one brief feed-supplied excerpt; the publisher hosts the article.
+            summary = _plain_text(entry.get("summary") or entry.get("description"), maximum=120)
+            images = (*entry.get("media_content", []), *entry.get("media_thumbnail", []), *entry.get("links", []))
+            image = next((url for item in images if isinstance(item, Mapping)
+                          if (url := _news_image(item.get("url") or item.get("href"), self.source_name))
+                          and (str(item.get("type") or "").startswith("image/") or item.get("url"))), None)
+            _, published = BandcampDailyProvider._published(entry)
+            articles[link] = HomepageArticle(
+                hashlib.sha256(link.encode()).hexdigest()[:20], title, summary or f"Read at {self.source_name}",
+                self.source_name, link, published, image_url=image,
+            )
+        return tuple(sorted(articles.values(), key=lambda row: row.published_at or "", reverse=True)[:DEFAULT_MAX_ITEMS])
+
+
 class ListenBrainzFreshReleasesProvider:
     """Fetch recent release metadata with stable MusicBrainz identities."""
 
@@ -989,10 +1184,12 @@ def _local_content(value: object) -> HomepageLocalContent:
         for candidate in raw_items[:MAX_LOCAL_ITEMS]:
             if isinstance(candidate, HomepageLocalItem):
                 kind, title, subtitle = candidate.kind, candidate.title, candidate.subtitle
+                card_id = candidate.card_id
             elif isinstance(candidate, Mapping):
                 kind = candidate.get("kind")
                 title = candidate.get("title")
                 subtitle = candidate.get("subtitle")
+                card_id = candidate.get("card_id")
             else:
                 continue
             if kind not in _LOCAL_KINDS:
@@ -1000,7 +1197,8 @@ def _local_content(value: object) -> HomepageLocalContent:
             safe_title = _plain_text(title, maximum=160)
             safe_subtitle = _plain_text(subtitle, maximum=160) if subtitle is not None else None
             if safe_title:
-                items.append(HomepageLocalItem(kind, safe_title, safe_subtitle))
+                valid_id = card_id if isinstance(card_id, str) and re.fullmatch(r"local:[0-9a-f]{20}", card_id) else None
+                items.append(HomepageLocalItem(kind, safe_title, safe_subtitle, valid_id))
     return HomepageLocalContent(
         library_count=_bounded_count(raw.get("library_count")),
         favorite_count=_bounded_count(raw.get("favorite_count")),
@@ -1034,6 +1232,7 @@ def _article_from_cache(value: object) -> HomepageArticle | None:
         if source == BandcampDailyProvider.source_name and section == "culture"
         else _official_musicbrainz_link(value.get("link"))
         if source == ListenBrainzFreshReleasesProvider.source_name and section == "releases"
+        else official_news_link(value.get("link"), source) if source in NEWS_FEEDS and section == "culture"
         else None
     )
     article_id = value.get("article_id")
@@ -1070,10 +1269,6 @@ def _article_from_cache(value: object) -> HomepageArticle | None:
         or not link
         or not title
         or not excerpt
-        or source not in {
-            BandcampDailyProvider.source_name,
-            ListenBrainzFreshReleasesProvider.source_name,
-        }
     ):
         return None
     return HomepageArticle(
@@ -1102,6 +1297,9 @@ def _safe_provider_article(value: object) -> HomepageArticle | None:
     elif value.source == ListenBrainzFreshReleasesProvider.source_name and value.section == "releases":
         link = _official_musicbrainz_link(value.link)
         image_url = _official_cover_art_image(value.image_url)
+    elif value.source in NEWS_FEEDS and value.section == "culture":
+        link = official_news_link(value.link, value.source)
+        image_url = _news_image(value.image_url, value.source)
     else:
         return None
     title = _plain_text(value.title, maximum=180)
@@ -1146,6 +1344,8 @@ class HomepageService:
     additional_providers: tuple[HomepageProvider, ...] = ()
     image_cache: HomepageImageCache | None = None
     on_update: Callable[[HomepageProjection], None] | None = None
+    follows: Callable[[], Mapping[str, str]] = field(default=dict)
+    shows: FollowedShows | None = None
     now: Callable[[], float] = time.time
     cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS
     cache_max_age_seconds: float = DEFAULT_CACHE_MAX_AGE_SECONDS
@@ -1156,6 +1356,10 @@ class HomepageService:
         self._generation = 0
         self._workers: set[threading.Thread] = set()
         self._cancel_events: set[threading.Event] = set()
+        self._shows_worker: threading.Thread | None = None
+        self._directory_worker: threading.Thread | None = None
+        self._directory_cancel = threading.Event()
+        self._shows_cancel = threading.Event()
         self._articles: tuple[HomepageArticle, ...] = ()
         self._fetched_at: float | None = None
         self._online_state: HomepageState = "offline"
@@ -1185,7 +1389,11 @@ class HomepageService:
         fetched_at = raw.get("fetched_at")
         if (
             raw.get("schema_version") != HOMEPAGE_SCHEMA_VERSION
-            or raw.get("sources") != self._provider_sources()
+            or (
+                raw.get("sources") != self._provider_sources()
+                and not (raw.get("sources") == [BandcampDailyProvider.source_name, ListenBrainzFreshReleasesProvider.source_name]
+                         and all(source in self._provider_sources() for source in NEWS_FEEDS))
+            )
             or isinstance(fetched_at, bool)
             or not isinstance(fetched_at, (int, float))
         ):
@@ -1230,9 +1438,19 @@ class HomepageService:
                 return None
             mime_type = next((a.image_mime for a in self._articles if a.image_key == cache_key), None)
             image_cache = self.image_cache
+            directory = image_cache.directory if self.configuration.online_enabled else None
+        if mime_type is None and directory is not None:
+            return directory.read(cache_key)
         if mime_type and (data := image_cache.read(cache_key, mime_type)) is not None:
             return data, mime_type
         return None
+
+    def _followed(self):
+        try:
+            return {identifier: name for identifier, raw in self.follows().items()
+                    if (name := _plain_text(raw, maximum=120))}
+        except Exception:
+            return {}
 
     def snapshot(self, *, include_local: bool = True) -> HomepageProjection:
         """Return the allowlisted, JSON-safe renderer projection."""
@@ -1244,18 +1462,34 @@ class HomepageService:
             articles = self._articles
             startup = self.configuration.show_on_startup
             online_enabled = self.configuration.online_enabled
+            directory = self.image_cache.directory if online_enabled and self.image_cache is not None else None
         local_sections = []
         local_error = None
         if include_local:
             local_section, local_error = self._local_section()
             local_sections.append(local_section)
+        editorial = sorted(
+            (article for article in articles if article.section == "culture"),
+            key=lambda row: row.published_at or "", reverse=True,
+        )
         editorial_section: HomepageSectionProjection = {
-            "key": "culture",
-            "title": "Music, art, and culture",
-            "items": [
-                article.to_projection_item() for article in articles if article.section == "culture"
-            ],
+            "key": "culture", "title": "Music news",
+            "items": [row.to_projection_item() for row in editorial if row.source != "Pitchfork"][:30],
         }
+        personalized: list[HomepageSectionProjection] = []
+        if include_local and online_enabled and (followed := self._followed()):
+            names = [re.compile(r"(?<!\w)" + re.escape(name) + r"(?!\w)", re.I) for name in set(followed.values())]
+            headlines = []
+            for row in editorial:
+                if any(name.search(row.title) for name in names):
+                    card = row.to_projection_item()
+                    headlines.append({**card, "id": "follow:" + card["id"]})
+            personalized.append({"key": "following-news", "title": "Artists you follow", "items": headlines[:12]})
+            concerts = []
+            if self.shows:
+                with suppress(Exception):
+                    concerts = self.shows.cards(followed, _plain_text)
+            personalized.append({"key": "on-tour", "title": "On tour", "items": concerts})
         release_section: HomepageSectionProjection = {
             "key": "releases",
             "title": "New releases",
@@ -1282,6 +1516,36 @@ class HomepageService:
         spotlight_section: HomepageSectionProjection = {
             "key": "artist-spotlight", "title": "Artist spotlight · fresh releases", "items": spotlight_cards,
         }
+        directory_sections = [*catalogue_sections(), *official_destination_sections()]
+        desks: HomepageSectionProjection = {"key": "publisher-editions", "title": "From the publishers", "items": []}
+        for section in directory_sections:
+            desks["items"].extend(item for item in section["items"] if item["id"] in FRONT_PAGE_DESTINATIONS)
+            section["items"] = [item for item in section["items"] if item["id"] not in FRONT_PAGE_DESTINATIONS]
+        pitchfork = [row for row in editorial if row.source == "Pitchfork"][:5]
+        if cover := next((row for row in pitchfork if row.image_key), None):
+            for item in desks["items"]:
+                if item["id"] == "destination:pitchfork":
+                    item.update(image_key=cover.image_key, image_mime=cover.image_mime)
+        pitchfork_section: HomepageSectionProjection = {
+            "key": "pitchfork-news", "title": "Pitchfork news",
+            "items": [row.to_projection_item() for row in pitchfork],
+        }
+        sections = [
+            *local_sections, editorial_section, release_section, *personalized, desks,
+            *([pitchfork_section] if pitchfork else []),
+            *([spotlight_section] if spotlight_cards else []), *directory_sections,
+        ]
+        if directory is not None:
+            images = directory.snapshot()
+            for section in sections:
+                for item in section["items"]:
+                    card_id = item["id"]
+                    if image := images.get(card_id):
+                        item.update(image_key=image[0], image_mime=image[1])
+                    publisher = item["source"].partition(" · ")[0]
+                    logo = images.get(card_id + ":logo") or images.get(f"brand:{publisher}:logo")
+                    if logo:
+                        item["logo_key"] = logo[0]
         if not online_enabled:
             state: HomepageState = "offline"
             message = local_error or "Online discovery is off"
@@ -1301,10 +1565,7 @@ class HomepageService:
             "state": state,
             "refreshed_at": fetched_at,
             "safe_message": message,
-            "sections": [
-                *local_sections, editorial_section, release_section,
-                *([spotlight_section] if spotlight_cards else []), *catalogue_sections(), *official_destination_sections(),
-            ],
+            "sections": sections,
         }
 
     def release_target(self, item_id: str) -> tuple[str, str] | None:
@@ -1344,6 +1605,8 @@ class HomepageService:
             )
             online = self.configuration.online_enabled if online_enabled is None else online_enabled
             if self.configuration.online_enabled and not online:
+                self._directory_cancel.set()
+                self._shows_cancel.set()
                 self._generation += 1
                 for event in self._cancel_events:
                     event.set()
@@ -1375,7 +1638,7 @@ class HomepageService:
             # A slow provider must never create an unbounded pile of refresh
             # workers. The current projection already reports ``loading``;
             # callers can retry after that bounded request settles.
-            if any(worker.is_alive() for worker in self._workers):
+            if any(worker.is_alive() for worker in self._workers if worker not in {self._directory_worker, self._shows_worker}):
                 return False
             self._generation += 1
             generation = self._generation
@@ -1393,14 +1656,52 @@ class HomepageService:
             )
             self._workers.add(worker)
             worker.start()
+            if self.shows and (self._shows_worker is None or not self._shows_worker.is_alive()):
+                self._shows_cancel = threading.Event()
+                self._shows_worker = threading.Thread(
+                    target=self._refresh_shows, args=(self._shows_cancel,),
+                    name="mariana-homepage-dates", daemon=True,
+                )
+                self._workers.add(self._shows_worker)
+                self._shows_worker.start()
+            directory = self.image_cache.directory if self.image_cache is not None else None
+            if directory and (self._directory_worker is None or not self._directory_worker.is_alive()):
+                self._directory_cancel = threading.Event()
+                self._directory_worker = threading.Thread(
+                    target=self._refresh_directory, args=(directory, self._directory_cancel),
+                    name="mariana-homepage-publishers", daemon=True,
+                )
+                self._workers.add(self._directory_worker)
+                self._directory_worker.start()
         self._notify()
         return True
+
+    def _refresh_shows(self, cancelled):
+        try:
+            if self.shows:
+                with suppress(Exception):
+                    self.shows.refresh(self._followed(), cancelled)
+                if not cancelled.is_set():
+                    self._notify()
+        finally:
+            with self._lock:
+                self._workers.discard(threading.current_thread())
+
+    def _refresh_directory(self, directory: DirectoryArtwork, cancelled: threading.Event) -> None:
+        try:
+            directory.refresh(cancelled, self._notify)
+        finally:
+            with self._lock:
+                self._workers.discard(threading.current_thread())
 
     def _refresh_worker(self, generation: int, cancelled: threading.Event) -> None:
         try:
             if cancelled.is_set():
                 raise _RefreshCancelled
             collected: list[HomepageArticle] = []
+            with self._lock:
+                previous = self._articles
+            available_sources: set[str] = set()
             provider_failed = False
             failures_were_offline = True
             for provider in self._provider_tuple():
@@ -1424,8 +1725,15 @@ class HomepageService:
                     provider_failed = True
                     failures_were_offline = False
                     continue
+                available_sources.add(provider.source_name)
                 collected.extend(usable)
             articles = tuple(collected)
+            if articles and provider_failed:
+                # Carry forward cache-backed cards from failed providers only for
+                # their original freshness window, never as fresh news indefinitely.
+                cutoff = datetime.fromtimestamp(self.now() - self.cache_max_age_seconds, UTC).isoformat()
+                articles += tuple(row for row in previous
+                                  if row.source not in available_sources and row.published_at and row.published_at >= cutoff)
             if not articles:
                 self._finish_failure(
                     generation,
@@ -1570,6 +1878,8 @@ class HomepageService:
             if self._closed:
                 return
             self._closed = True
+            self._directory_cancel.set()
+            self._shows_cancel.set()
             self._generation += 1
             for event in self._cancel_events:
                 event.set()
@@ -1593,6 +1903,21 @@ def create_homepage_image_cache(
     """Create the optional visual cache without making homepage startup fragile."""
 
     try:
-        return HomepageImageCache(cache_dir)
+        cache = HomepageImageCache(cache_dir)
     except (OSError, ValueError):
         return None
+
+    sections = [*official_destination_sections(), *catalogue_sections()]
+    cards = ((item["id"], item["link"]) for group in zip_longest(*(s["items"] for s in sections))
+             for item in group if item and item["link"])
+    try:
+        publishers = HomepageImageCache(Path(cache_dir) / "publishers", max_cache_entries=384)
+    except (OSError, ValueError):
+        return cache
+    try:
+        cache.directory = DirectoryArtwork(
+            (*((f"brand:{name}", url) for name, url in PUBLISHER_PAGES.items()), *cards), publishers,
+        )
+    except (OSError, ValueError):
+        publishers.close()
+    return cache

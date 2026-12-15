@@ -1191,6 +1191,81 @@ def test_play_buffer_failure_is_typed(controller):
     assert Session.created[-1].stopped
 
 
+@pytest.mark.parametrize("crossfade", [False, True])
+def test_failed_stream_url_survives_stop_and_next_track(controller, crossfade):
+    url = "https://stream.example/videoplayback?sig=a%2Bb%3D&itag=251&itag=140"
+    media = MediaRef(MediaSource.YOUTUBE, "https://www.youtube.com/watch?v=abcdefghijk")
+    resolved = playback.ResolvedMedia(media, url, media.original_uri, media.capabilities)
+    if crossfade:
+        controller.play(finite("already-playing"), probe=False)
+    assert controller.last_failed_stream_url() is None
+    Session.wait_result = False
+    Session.error = "Server returned 403 Forbidden"
+    with pytest.raises(playback.PlaybackError, match="403 Forbidden"):
+        controller.play(media, resolved=resolved, probe=False)
+    assert controller.last_failed_stream_url() == url
+    controller.stop()
+    Session.wait_result = True
+    controller.play(finite("next-track"), probe=False)
+    assert controller.last_failed_stream_url() == url
+
+
+def test_failed_probe_captures_its_http_input(controller, monkeypatch):
+    url = "https://stream.example/episode?signature=example"
+    media = MediaRef(MediaSource.PODCAST, url)
+
+    def fail_probe(_media, *, source, **_kwargs):
+        assert source == url
+        raise playback.PlaybackError("FFprobe received HTTP 403")
+
+    monkeypatch.setattr(playback, "probe_media", fail_probe)
+    with pytest.raises(playback.PlaybackError, match="403"):
+        controller.play(media)
+    assert controller.last_failed_stream_url() == url
+
+
+@pytest.mark.parametrize(("position", "end", "failed"), [(30, None, True), (259, None, False), (30, 30, False)])
+def test_youtube_eof_only_completes_near_the_expected_end(controller, position, end, failed):
+    url = "https://rr1.googlevideo.com/videoplayback?itag=251&sig=example"
+    media = MediaRef(MediaSource.YOUTUBE, "https://www.youtube.com/watch?v=abcdefghijk", duration=261)
+    resolved = playback.ResolvedMedia(media, url, media.original_uri, media.capabilities)
+    complete = []
+    controller.on_complete = complete.append
+    controller.play(media, resolved=resolved, probe=False)
+    active = controller._active
+    active.position = position
+    active.eof = True
+    active.buffered_seconds = 0
+    if end is not None:
+        controller._active_region = PlayRegion(media.stable_id, start_seconds=0, end_seconds=end)
+
+    controller._finish_active(active)
+
+    snapshot = controller.snapshot()
+    if failed:
+        assert snapshot.state == PlaybackState.FAILED
+        assert snapshot.position == 30 and snapshot.duration == 261
+        assert "ended at 30.0s" in snapshot.error
+        assert controller.last_failed_stream_url() == url
+        assert complete == []
+    else:
+        assert snapshot.state == PlaybackState.IDLE
+        assert snapshot.position == (end if end is not None else 261)
+        assert controller.last_failed_stream_url() is None
+        assert complete == [media]
+
+
+def test_private_catalog_failure_does_not_reveal_transport(controller):
+    media = MediaRef(MediaSource.CATALOG, "catalog://recording/edition")
+    resolved = playback.ResolvedMedia(
+        media, "http://127.0.0.1:12345/private-capability", media.original_uri, media.capabilities,
+    )
+    Session.wait_result = False
+    with pytest.raises(playback.PlaybackError):
+        controller.play(media, resolved=resolved, probe=False)
+    assert controller.last_failed_stream_url() is None
+
+
 def test_audio_callback_pause_normal_crossfade_and_promotion(controller):
     out = bytearray(8 * 4)
     controller._audio_callback(out, 4, None, "underflow")
@@ -1572,6 +1647,43 @@ def test_decoder_start_http_command_errors_and_forced_kill(monkeypatch):
     monkeypatch.setattr(playback.subprocess, "Popen", lambda command, **_kwargs: commands.append(command) or process)
     playback.DecoderSession(live()).start()
     assert "-icy" in commands[-1]
+
+
+@pytest.mark.parametrize(
+    ("supported", "url", "headers", "expected"),
+    [
+        (True, "https://rr1.googlevideo.com/videoplayback?itag=251", {}, True),
+        (False, "https://rr1.googlevideo.com/videoplayback?itag=251", {}, False),
+        (True, "https://rr1.googlevideo.com/videoplayback?itag=251", {"Range": "bytes=20-100"}, False),
+        (True, "https://other.example/videoplayback?itag=251", {}, False),
+    ],
+)
+def test_decoder_bounds_googlevideo_requests(monkeypatch, supported, url, headers, expected):
+    command = []
+    monkeypatch.setattr(playback, "find_executable", lambda *_args: "ffmpeg")
+    monkeypatch.setattr(
+        playback, "_ffmpeg_http_options",
+        lambda _executable: {"request_size", "initial_request_size", "short_seek_size"} if supported else set(),
+    )
+    monkeypatch.setattr(playback, "WindowsJob", lambda _process: None)
+    monkeypatch.setattr(playback.threading, "Thread", lambda **_kwargs: SimpleNamespace(start=lambda: None))
+    monkeypatch.setattr(
+        playback.subprocess, "Popen",
+        lambda arguments, **_kwargs: command.extend(arguments) or SimpleNamespace(),
+    )
+    media = MediaRef(MediaSource.YOUTUBE, "https://www.youtube.com/watch?v=abcdefghijk")
+    resolved = playback.ResolvedMedia(media, url, media.original_uri, media.capabilities, headers=headers)
+    playback.DecoderSession(media, resolved=resolved).start()
+
+    assert ("-request_size" in command) == expected
+    if expected:
+        assert command[command.index("-initial_request_size") + 1] == "10241"
+        assert command.index("-request_size") < command.index("-i")
+    if url.startswith("https://rr1.googlevideo.com/"):
+        assert "Accept-Encoding: identity\r\n" in command[command.index("-headers") + 1]
+    if headers:
+        assert "Range: bytes=20-100\r\n" in command[command.index("-headers") + 1]
+        assert resolved.headers == headers
 
 
 def test_decoder_parses_unique_icy_title_updates(monkeypatch):

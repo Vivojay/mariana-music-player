@@ -122,6 +122,7 @@ class CurrentArtwork:
 class FetchedArtwork:
     data: bytes
     content_type: str | None = None
+    source_url: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,6 +221,7 @@ class SafeArtworkFetcher:
         monotonic: Callable[[], float] = time.monotonic,
         accept: str = "image/jpeg,image/png,image/webp",
         user_agent: str = "Mariana-Artwork/1",
+        read_html_head: bool = False,
     ) -> None:
         self._owns_session = session is None
         self._closed = False
@@ -236,6 +238,7 @@ class SafeArtworkFetcher:
         self.monotonic = monotonic
         self.accept = accept
         self.user_agent = user_agent
+        self.read_html_head = read_html_head
 
     def close(self) -> None:
         """Cancel active response reads and release the owned HTTP session."""
@@ -302,10 +305,13 @@ class SafeArtworkFetcher:
                 except requests.RequestException as error:
                     raise ArtworkFetchError("Artwork provider rejected the request") from error
 
+                content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip() or None
+                if self.read_html_head and (content_type or "").lower() not in {"text/html", "application/xhtml+xml"}:
+                    raise ArtworkValidationError("Publisher page is not HTML")
                 content_length = response.headers.get("Content-Length")
                 if content_length:
                     try:
-                        if int(content_length) > max_bytes:
+                        if int(content_length) > max_bytes and not self.read_html_head:
                             raise ArtworkValidationError("Artwork exceeds the encoded size limit")
                     except ValueError as error:
                         raise ArtworkValidationError("Artwork has an invalid encoded size") from error
@@ -318,11 +324,16 @@ class SafeArtworkFetcher:
                         raise ArtworkFetchError("Artwork request exceeded its time limit")
                     if not chunk:
                         continue
+                    if self.read_html_head:
+                        start = len(payload)
+                        payload.extend(chunk[:max_bytes - start])
+                        if len(payload) >= max_bytes or b"</head" in payload[max(0, start - 5):].lower():
+                            break
+                        continue
                     payload.extend(chunk)
                     if len(payload) > max_bytes:
                         raise ArtworkValidationError("Artwork exceeds the encoded size limit")
-                content_type = str(response.headers.get("Content-Type") or "").split(";", 1)[0].strip() or None
-                return FetchedArtwork(bytes(payload), content_type)
+                return FetchedArtwork(bytes(payload), content_type, current if self.read_html_head else None)
             finally:
                 with self._response_lock:
                     self._active_responses.pop(id(response), None)

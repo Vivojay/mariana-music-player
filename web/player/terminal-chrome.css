@@ -1,0 +1,51 @@
+/* Kitty-style terminal chrome: a flat viewport, real ANSI cells when available,
+   monospace command line, and no Flow cards in Console mode. */
+body[data-mode=console] :is(#player-console,#native-console) {
+  --terminal-ink: #cdd6f4;
+  --terminal-bg: #11111b;
+  color: var(--terminal-ink);
+  background: var(--terminal-bg);
+  border: 1px solid #303345;
+  border-radius: 7px;
+  font: 14px/1.25 "Cascadia Code", "SFMono-Regular", "DejaVu Sans Mono", Consolas, monospace;
+  min-width: 0;
+}
+body[data-mode=console] :is(.console-head,.console-heading) {
+  background: #1e1e2e; color: #cdd6f4; border: 0;
+  border-bottom: 1px solid #303345; border-radius: 6px 6px 0 0;
+  box-shadow: none; letter-spacing: .005em; min-height: 33px;
+}
+body[data-mode=console] .terminal-mark { color: #94e2d5; background: transparent; }
+body[data-mode=console] :is(#transcript,#native-log) {
+  color: var(--terminal-ink); font: inherit; background: var(--terminal-bg); box-shadow: none;
+}
+body[data-mode=console] :is(#command,#native-command) {
+  background: var(--terminal-bg); border: 0; color: #94e2d5; box-shadow: none;
+}
+body[data-mode=console] :is(#cmd,#native-text) {
+  color: var(--terminal-ink); background: var(--terminal-bg); border: 0;
+  caret-color: #f5e0dc; font: inherit; min-width: 0;
+}
+body[data-mode=console] .terminal-mirrored { display: none !important; }
+body:not([data-mode=console]) .mariana-terminal-grid { display: none; }
+body[data-mode=console] .mariana-terminal-grid {
+  display: block; min-width: 0; height: clamp(13rem, 54vh, 38rem); overflow: hidden;
+  padding: 4px .55rem 1px; color: var(--terminal-ink); background: var(--terminal-bg);
+}
+body[data-mode=console] .mariana-terminal-grid .xterm { height: 100%; }
+body[data-mode=console] :is(#native-console,#player-console) ::selection { background: #41475b; color: #fff; }
+
+.mariana-desktop-terminal.terminal-frame {
+  border-radius: 7px; box-shadow: none; backdrop-filter: none; background: var(--app-bg);
+}
+.mariana-desktop-terminal .terminal-lights {
+  height: 33px; background: var(--panel); box-shadow: none;
+}
+.mariana-desktop-terminal .terminal-lights i { background: transparent; }
+
+body[data-mode=console] .player-workspace {
+  display: block; padding: .65rem; max-width: none; margin: 0;
+}
+body[data-mode=console] .player-workspace > :not(#player-console) { display: none; }
+body[data-mode=console] #player-console { min-height: calc(100dvh - 6rem); }
+body[data-mode=console] #player-console .mariana-terminal-grid { height: max(14rem, calc(100dvh - 14rem)); }

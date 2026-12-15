@@ -142,6 +142,7 @@ test('packaged YouTube downloads stay in the current PTY session', async () => {
     const page = await application.firstWindow()
     const terminal = page.getByLabel('Terminal output')
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 45_000 })
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
     await expect(terminal).toContainText(`v ${expectedVersion}`)
     await writeCommand(page, 'youtube auth status')
     await expect(terminal).toContainText('YouTube browser profile: not configured')
@@ -201,6 +202,7 @@ test('packaged live YouTube audio download completes in the current session', as
     const page = await application.firstWindow()
     const terminal = page.getByLabel('Terminal output')
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 45_000 })
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
     await writeCommand(page, 'clear')
     await expect(terminal).not.toContainText('Loaded 1/31', { timeout: 10_000 })
     await writeCommand(page, `download-ya ${liveUrl}`)
@@ -248,6 +250,7 @@ test('first boot completes once and does not return on relaunch', async () => {
   try {
     const page = await second.firstWindow()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 45_000 })
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
     await writeCommand(page, 'setup status')
     const terminal = page.getByLabel('Terminal output')
     await expect(terminal).toContainText('Setup: complete', { timeout: 10_000 })

@@ -1,10 +1,9 @@
 (() => {
   'use strict';
 
-  function mount({root, request, submit, requestArtwork}) {
+  function mount({root, request, submit, requestArtwork, requestMedia}) {
     if (!root) return null;
     let visible = false, busy = false, hostBusy = false, timer, model, modelKey, generation = 0;
-    const expanded = new Set();
 
     function make(tag, label, className) {
       const el = document.createElement(tag);
@@ -21,7 +20,7 @@
       artworkBatch = null;
     }
 
-    async function addArtwork(card, key) {
+    async function addArtwork(card, key, isLogo = false) {
       const batch = artworkBatch;
       if (!batch || typeof key !== 'string' || !/^[a-f0-9]{64}\.(jpg|png|webp)$/.test(key)) return;
       const {controller:{signal}, urls, pending} = batch;
@@ -34,13 +33,15 @@
       }).catch(() => null));
       const url = await pending.get(key);
       if (!url || signal.aborted || !card.isConnected) return;
-      const image = make('img', '', 'paired-home-artwork');
+      const image = make('img', '', isLogo ? 'editorial-logo-image' : 'editorial-card-photo');
       image.alt = '';
+      if (isLogo) { image.width = 20; image.height = 20; }
       image.loading = 'lazy';
       image.decoding = 'async';
       image.addEventListener('error', () => image.remove(), {once:true});
       image.src = url;
-      card.prepend(image);
+      if (isLogo) card.replaceChildren(image);
+      else card.prepend(image);
     }
 
     function action(label, command) {
@@ -71,24 +72,13 @@
       }
     }
 
-    const heading = make('h2', 'Home');
-    const onlineStatus = make('p', '', 'paired-home-status');
-    onlineStatus.setAttribute('role', 'status');
     const commandStatus = make('p', '', 'paired-home-command-status');
     commandStatus.setAttribute('role', 'status');
-    const controls = make('div', '', 'paired-home-controls');
-    const query = make('input');
-    query.type = 'search';
-    query.maxLength = 160;
-    query.placeholder = 'Search news, releases, sources';
-    query.setAttribute('aria-label', 'Search Home');
+    const controls = make('div', '', 'homepage-actions');
     const discovery = make('div', '', 'paired-home-selection');
-    const rows = make('div');
-    const detail = make('div');
-    detail.append(heading, onlineStatus);
-    const bar = make('header', '', 'paired-home-bar');
-    bar.append(detail, controls);
-    root.append(bar, commandStatus, query, discovery, rows);
+    const feedback = make('div');
+    feedback.append(commandStatus, discovery);
+    const front = globalThis.MarianaEditorialFlow.mount(root, {controls, selection:feedback});
 
     const validChoiceId = value => typeof value === 'string' && value.length <= 128 &&
       /^(release|catalogue):[A-Za-z0-9_.:-]+$/.test(value);
@@ -96,7 +86,7 @@
     function drawDiscovery() {
       discovery.replaceChildren();
       const selection = model.discovery;
-      if (!selection) return;
+      if (!selection) { delete discovery.dataset.item; return; }
       const {itemId, revision, state, title, message, page, hasMore} = selection;
       if (!validChoiceId(itemId) ||
           !Number.isSafeInteger(revision) || revision <= 0) return;
@@ -122,26 +112,22 @@
         list.append(li);
       }
       if (list.childElementCount) discovery.append(list);
+      if (discovery.dataset.item !== itemId) discovery.scrollIntoView({block:'center'});
+      discovery.dataset.item = itemId;
     }
 
-    function draw() {
+    function startArtwork() {
       clearArtwork();
       if (visible && requestArtwork) artworkBatch = {controller: new AbortController(), urls: new Set(), pending: new Map()};
-      rows.replaceChildren();
-      if (!model) {
-        onlineStatus.textContent = 'Reading the native homepage…';
-        return;
-      }
+    }
+    function draw() {
+      if (!model) { front.clear(); front.status.textContent = 'Reading the native homepage…'; return; }
       const labels = {
-        loading: 'Refreshing discovery',
-        ready: 'Online discovery on',
-        stale: 'Showing cached discoveries',
-        partial: 'Some discovery sources unavailable',
-        error: 'Online discovery unavailable',
-        offline: 'Local and cached sources',
+        loading: 'Refreshing discovery', ready: 'Online discovery on', stale: 'Showing cached discoveries',
+        partial: 'Some discovery sources unavailable', error: 'Online discovery unavailable', offline: 'Local and cached sources',
       };
       const stateLabel = model.onlineEnabled ? labels[model.state] : 'Online discovery off';
-      onlineStatus.textContent = [stateLabel, model.message !== stateLabel ? model.message : null].filter(Boolean).join(' · ');
+      const status = [stateLabel, model.message !== stateLabel ? model.message : null].filter(Boolean).join(' · ');
       const consent = action(model.onlineEnabled ? 'Turn online discovery off' : 'Enable online discovery',
         model.onlineEnabled ? 'home online disable' : 'home online enable');
       const update = action('Refresh news and releases', 'home refresh');
@@ -149,55 +135,14 @@
       update.disabled = update.disabled || update.dataset.homeUnavailable === 'true';
       controls.replaceChildren(consent, update);
       drawDiscovery();
-
-      const terms = query.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
-      for (const section of model.sections) {
-        const matches = section.items.filter(item => terms.every(term =>
-          [item.title, item.summary, item.source, section.title].join(' ').toLocaleLowerCase().includes(term)));
-        if (terms.length && !matches.length) continue;
-        const part = make('section', '', 'paired-home-section');
-        part.append(make('h3', section.title));
-        const limit = terms.length || expanded.has(section.key) ? matches.length : 6;
-        const cards = make('div', '', 'paired-home-cards');
-        for (const item of matches.slice(0, limit)) {
-          const card = make('article', '', 'paired-home-card');
-          void addArtwork(card, item.artwork);
-          card.append(make('small', [item.source, item.published].filter(Boolean).join(' · ')));
-          card.append(make('h4', item.title));
-          if (item.summary) card.append(make('p', item.summary));
-          if (item.link) {
-            try {
-              const url = new URL(item.link);
-              if (url.protocol === 'https:' && !url.username && !url.password) {
-                const link = make('a', 'Open source');
-                link.href = url.href;
-                link.target = '_blank';
-                link.rel = 'noopener noreferrer';
-                card.append(link);
-              }
-            } catch {}
-          }
-          if (item.selectable && validChoiceId(item.id)) {
-            const label = item.kind === 'station' ? 'Live station' :
-              item.id.startsWith('catalogue:') ? 'Browse episodes' : 'Find playable versions';
-            card.append(action(label, `home pick ${item.id}`));
-          }
-          cards.append(card);
-        }
-        if (matches.length) part.append(cards);
-        else if (['culture', 'releases'].includes(section.key)) {
-          part.append(make('p', model.onlineEnabled ? 'No cached items yet. Try Refresh.' :
-            'Enable online discovery to retrieve this feed.'));
-        }
-        if (matches.length > limit) {
-          const more = make('button', `Show all ${matches.length}`);
-          more.type = 'button';
-          more.onclick = () => { expanded.add(section.key); draw(); };
-          part.append(more);
-        }
-        rows.append(part);
-      }
-      if (terms.length && !rows.childElementCount) rows.append(make('p', 'No cached or bundled cards match.'));
+      front.update({...model, status}, {
+        requestMedia,
+        beforeDraw: startArtwork,
+        artwork: (node,key,isLogo) => void addArtwork(node,key,isLogo),
+        select: item => item.selectable && validChoiceId(item.id)
+          ? action(item.kind === 'station' ? 'Live station' : item.id.startsWith('catalogue:') ? 'Browse episodes' : 'Find playable versions',
+            `home pick ${item.id}`) : null,
+      });
     }
 
     let requestGeneration = null;
@@ -218,7 +163,7 @@
           draw();
         }
       } catch {
-        if (visible && generation === epoch && !model) onlineStatus.textContent = 'Home is temporarily unavailable.';
+        if (visible && generation === epoch && !model) front.status.textContent = 'Home is temporarily unavailable.';
       } finally {
         if (requestGeneration === epoch) requestGeneration = null;
         if (visible && generation === epoch) {
@@ -228,7 +173,6 @@
       }
     }
 
-    query.addEventListener('input', draw);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) void refresh(true); });
 
     return {
@@ -255,11 +199,10 @@
         commandStatus.textContent = message || '';
       },
       clear() {
+        globalThis.MarianaListening?.close();
         commandStatus.textContent = '';
         hostBusy = false;
         model = modelKey = null;
-        query.value = '';
-        expanded.clear();
         discovery.replaceChildren();
         controls.replaceChildren();
         draw();

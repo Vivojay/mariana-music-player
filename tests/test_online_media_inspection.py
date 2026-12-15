@@ -28,6 +28,47 @@ PAGE = "https://www.youtube.com/watch?v=abcdefghijk"
 STREAM = "https://cdn.example.test/videoplayback?signature=secret&ip=private&expire=9999999999"
 
 
+def test_identification_candidates_show_close_matches_without_choosing(monkeypatch):
+    calls = []
+    payload = {"status": "ok", "results": [
+        {"id": "unlinked", "score": 0.966},
+        {"id": "linked", "score": 0.974,
+         "recordings": [{"id": "recording", "title": "Song", "duration": 333, "artists": [{"name": "Artist"}]}]},
+    ]}
+
+    def get(_url, **kwargs):
+        calls.append(kwargs["params"])
+        return SimpleNamespace(json=lambda: payload, raise_for_status=lambda: None)
+
+    client = AcoustIDClient("test-key", session=SimpleNamespace(get=get))
+    assert client.identify(329.5, "fingerprint").status == IdentityStatus.AMBIGUOUS
+    media = MediaRef(MediaSource.LOCAL, "C:/music/song.wma")
+    monkeypatch.setattr(main, "IDENTITY", SimpleNamespace(acoustid=client))
+    monkeypatch.setattr(main, "_media_info", lambda _: (media, {"fingerprint": "fingerprint", "fingerprint_duration": 329.5}))
+    output = []
+    monkeypatch.setattr(main, "IPrint", lambda value, **_kwargs: output.append(value))
+    rows = main.media_command(["identify", "30", "--candidates"])
+    assert rows[0][:4] == ("0.974", "Artist", "Song", 333)
+    assert rows[1][0] == "0.966" and rows[1][2] == "(no linked title)"
+    assert [call["meta"] for call in calls] == ["recordings releasegroups compress", "recordings"]
+    assert "test-key" not in output[0] and "fingerprint" not in output[0]
+
+
+def test_identification_key_uses_hidden_native_prompt(monkeypatch):
+    acoustid = SimpleNamespace(api_key=None)
+    output, prompts = [], []
+    monkeypatch.setattr(main, "IDENTITY", SimpleNamespace(acoustid=acoustid))
+    monkeypatch.setattr(main, "visible", True)
+    monkeypatch.setattr(main, "IPrint", lambda value, **_kwargs: output.append(value))
+    monkeypatch.setattr(main, "getpass", lambda prompt: prompts.append(prompt) or "private-test-key")
+
+    main.media_command(["identify", "key"])
+    assert not prompts and acoustid.api_key is None
+    main.media_command(["identify", "key"], native_terminal=True)
+    assert len(prompts) == 1 and acoustid.api_key == "private-test-key"
+    assert all("private-test-key" not in line for line in output)
+
+
 @pytest.fixture
 def stream_registry():
     registry = ResolverRegistry()

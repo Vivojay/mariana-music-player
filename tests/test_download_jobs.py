@@ -392,6 +392,7 @@ def test_failed_job_resumes_without_duplicate_completed_items(tmp_path: Path):
             assert manager.wait(job.job_id).state == DownloadState.COMPLETED
             item = manager.items(job.job_id)[0]
             assert item.attempts == 2 and Path(item.output_path).is_file()
+            assert SuccessfulDownloader.last_options["http_chunk_size"] == 1024 * 1024
         finally:
             manager.close()
 

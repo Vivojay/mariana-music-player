@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 from .command_diagnostics import capture_command_failure
 from .command_parser import split_command
 from .install_prompt_context import InstallPrompt, bind_install_prompt
+from .browser_assets import browser_surface_assets
 from .terminal_player import _TERMINAL_CODES, _OutputTail
 from .web_console_style import styled_console_output
 from .web_transport import prepare as prepare_control
@@ -51,7 +52,8 @@ FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
          "/companion.js": ("companion.js", "text/javascript"),
          "/platform.js": ("platform.js", "text/javascript"),
          "/companion.css": ("companion.css", "text/css"), "/player.css": ("player.css", "text/css")}
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src blob:; "
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; font-src 'self'; frame-src https:; "
+       "media-src https://www.brooklynvegan.com https://cdn.brooklynvegan.com https://media.pitchfork.com https://pitchfork.com https://daily.bandcamp.com; "
        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
 
@@ -135,11 +137,13 @@ class NativeSession:
         self.terminal_revision = 0
         self.terminal_error = None
         self.wake = threading.Event()
+        self.history_page = None
         self.share_library = False
         self.library: Callable[[], Iterable[tuple[str, str, object, object]]] | None = None
         self.library_path = None
         self.library_request = None
         self.homepage = None
+        self.homepage_media = None
         self.homepage_image: Callable[[str], tuple[bytes, str] | None] | None = None
         self.similarity = None
         self.similarity_lock = threading.Lock()
@@ -226,23 +230,12 @@ class NativeSession:
         return hmac.new(token.encode(), str(path).encode('utf-8', 'surrogatepass'), 'sha256').hexdigest()
 
     def library_page(self, data):
-        query, offset = data.get("query", ""), data.get("offset", 0)
-        if not isinstance(query, str) or len(query) > 160 or type(offset) is not int or offset < 0:
-            raise ValueError("Invalid library search.")
-        words = query.casefold().split()
-        page = []
-        total = 0
+        from .terminal_library import library_page
+
         library = self.library
         if library is None:
             raise ValueError("The library is not available.")
-        for number, (title, detail, _, path) in enumerate(library(), 1):
-            if not all(word in (title + " " + detail).casefold() for word in words):
-                continue
-            if offset <= total < offset + 40:
-                page.append({"number": number, "title": title[:300], "detail": detail[:300],
-                             "key": self.library_key(path)})
-            total += 1
-        return {"rows": page, "total": total, "offset": offset}
+        return library_page(library(), data.get('query', ''), data.get('offset', 0), self.library_key)
 
     def library_matches(self, number, key):
         path = self.library_path(number) if self.library_path else None
@@ -328,6 +321,10 @@ class NativeSession:
                     self.browser_result = "Browser could not apply the action." if error else "Browser acknowledged the action."
                     self.browser_action = None
                 return 200, {"acknowledged": True}
+            if route == "homepage-media" and self.homepage_media:
+                if set(data) != {"id"}:
+                    return 400, {"error": "Choose a current story."}
+                return 200, self.homepage_media(data["id"])
             if route == "homepage" and self.homepage:
                 return 200, self.homepage(self.share_library)
             if route == "collections" and self.collections:
@@ -337,6 +334,13 @@ class NativeSession:
                     return 200, self.collections.read(data, self.token)
                 except ValueError as error:
                     return 400, {"error": str(error)}
+            if route == "history":
+                if not self.share_library or self.history_page is None:
+                    return 403, {"error": "Enable library sharing to view listening history."}
+                try:
+                    return 200, self.history_page(data.get("mode"), data.get("offset"))
+                except (ValueError, OSError):
+                    return 400, {"error": "Listening history is unavailable."}
             if route == "library":
                 if not self.share_library:
                     return 403, {"error": "Library browsing was not enabled at pairing."}
@@ -362,6 +366,9 @@ class NativeSession:
                 if route == "control":
                     intent = prepare_control(data, self.playback)
                 cmd = intent.label if intent else clean_command(data.get("command"))
+                if (not self.share_library and not intent and
+                        split_command(cmd)[0].casefold() in {"recent", "recents", "hist", "history"}):
+                    raise ValueError("Enable library sharing before replaying history.")
                 binding = data.get("collectionAction") if not intent else None
                 if binding is not None and (not self.share_library or not self.collections
                                             or self.collections.command(binding, self.token) != cmd):
@@ -445,6 +452,9 @@ class NativeSession:
 def make_server(session, assets: Path, catalog, available=lambda: True):
     # Read only these trusted app assets, never files named by an HTTP request.
     content = {route: ((assets / name).read_bytes(), mime) for route, (name, mime) in FILES.items()}
+    # Test and minimal host bundles may intentionally provide only FILES.
+    if (assets / "editorial-flow.js").is_file():
+        content.update({"/" + name: value for name, value in browser_surface_assets(assets.parent.parent).items()})
 
     class Handler(BaseHTTPRequestHandler):
         server: ThreadingHTTPServer
@@ -501,9 +511,9 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
                 self.reply(403, {})
                 return
-            if self.path not in {"/api/pair", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library",
+            if self.path not in {"/api/pair", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
                                  "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
-                                 "/api/similarity", "/api/homepage-image"}:
+                                 "/api/similarity", "/api/homepage-image", "/api/homepage-media"}:
                 self.reply(404, {})
                 return
             try:
@@ -649,17 +659,21 @@ def terminal_control(session, line, write):
 
 def serve_session(*, assets, catalog, project, dispatch, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
-                  control=None, homepage=None, homepage_image=None, collections=None, similarity=None, value_provider=None):
+                  control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
+                  value_provider=None, dispatch_local=None, history_page=None):
     from .terminal_io import current_session
 
     host = current_session()
+    dispatch_local = dispatch if dispatch_local is None else dispatch_local
 
     def running():
         return (host is None or not host.cancelled.is_set()) and available()
 
     session = NativeSession(trusted=trusted, share_output=share_output)
+    session.history_page = history_page
     session.library, session.library_path = library, library_path
     session.homepage, session.homepage_image, session.collections = homepage, homepage_image, collections
+    session.homepage_media = homepage_media
     session.similarity = similarity
     session.controls = control is not None
 
@@ -778,12 +792,12 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
                         if line and connected() and not terminal_control(session, line, report):
                             with capture_command_failure() as failure:
                                 if host is None:
-                                    if dispatch(line) is False:
+                                    if dispatch_local(line) is False:
                                         return False
                                 else:
                                     local_output = _OutputTail(2200)
                                     with redirect_stdout(_PublishedOutput(sys.stdout, local_output)):
-                                        if dispatch(line) is False:
+                                        if dispatch_local(line) is False:
                                             return False
                                     latest_terminal_output = local_output.text() or "Command finished."
                             if failure.summary and not failure.reported:

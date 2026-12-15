@@ -14,17 +14,42 @@
   };
   const scoped = key => window.MarianaProfiles?.key(key) ?? key;
   const pendingKey = id => scoped('mariana.'+id+'.consent.v1');
+  const tabClientKey = scoped('mariana.spotify.publicClient.v1');
+  if (!browserServices.spotify.client) {
+    try {
+      const registered = sessionStorage.getItem(tabClientKey) || '';
+      if (/^[A-Za-z0-9_-]{12,100}$/.test(registered)) browserServices.spotify.client = registered;
+    } catch { /* Session storage may be disabled. */ }
+  }
   let services = null;
   const finishing = new Map();
   const sessions = new Map(); // Access and refresh tokens live only in this document.
   let native = false;
   let pendingLink = null;
+  let accountTimer;
+  function pollSignIn(id) {
+    clearTimeout(accountTimer);
+    if (id === 'lastfm' || !native) return;
+    const stamp = generation;
+    accountTimer = setTimeout(async () => {
+      try {
+        const result = await remote(['list']);
+        if (stamp !== generation || choose.value !== id || !services?.find(s=>s.id === id)?.pending) return;
+        if (result.services.some(s=>s.id === id && s.pending)) { pollSignIn(id); return; }
+        services = result.services;
+        pendingLink = null;
+        feedback.textContent = '';
+        render();
+      } catch { feedback.textContent = 'Use Check sign-in to retry.'; }
+    },2200);
+  }
   let generation = 0;
   const linkedKey = id => scoped('mariana.profile.v1.' + id);
   const localAddress = location.protocol === 'http:' && ['127.0.0.1','localhost'].includes(location.hostname);
-  const webGrant = id => Boolean(browserServices[id]?.client && window.isSecureContext && crypto.subtle
+  const browserOrigin = id => Boolean(window.isSecureContext && crypto.subtle
     && (location.protocol === 'https:' || (localAddress && id === 'spotify' && location.hostname === '127.0.0.1'))
     && !['app.mariana.invalid','appassets.androidplatform.net'].includes(location.hostname));
+  const webGrant = id => Boolean(browserServices[id]?.client && browserOrigin(id));
   function element(tag, text) {
     const node = document.createElement(tag);
     if (text) node.textContent = text;
@@ -249,26 +274,52 @@
     const verified = row?.identity?.name || sessions.get(id)?.name;
     const online = row?.available || webGrant(id);
     const pg = row?.link || getLink(id);
-    detail.replaceChildren();
-    const status = element('p', verified ? 'Signed in as ' + verified : online ? 'Sign in through ' + definition.name + '.' : 'Public profile links available.');
+    clearTimeout(accountTimer);
+    detail.textContent = '';
+    const status = element('p', verified ? 'Signed in as ' + verified : online ? 'Sign in through ' + definition.name + '.' :
+      (native && ['spotify','lastfm','youtube','soundcloud','tiktok','musicbrainz'].includes(id))
+        ? 'To enable sign-in, run accounts setup ' + id + ' in the local Mariana console.'
+        : 'This build offers public links for ' + definition.name + '.');
     status.className = 'account-state'; detail.append(status);
     const actions = element('div'); actions.className = 'account-actions'; detail.append(actions);
     if (row?.pending) {
+      pollSignIn(id);
       if (pendingLink?.id === id) actions.append(link('Continue on ' + definition.name, pendingLink.url));
       if (id === 'lastfm') actions.append(button('Finish sign-in',()=>action(id,'finish')));
       actions.append(button('Check sign-in',reload),button('Cancel sign-in',()=>action(id,'cancel')));
     } else if (verified) {
       actions.append(button('Verify',()=>action(id,'verify')));
-      if (['lastfm','spotify','youtube'].includes(id)) actions.append(button(id === 'lastfm' ? 'Recent listens' : 'My playlists',()=>action(id,'activity')));
+      if (['lastfm','spotify','youtube','soundcloud'].includes(id)) actions.append(button(id === 'lastfm' ? 'Recent listens' : 'My playlists',()=>action(id,'activity')));
       actions.append(button('Disconnect',()=>action(id,'disconnect')));
-    } else if (online) actions.append(button('Connect ' + definition.name,()=>action(id,'connect')));
+    } else if (online) actions.append(button('Sign in with ' + definition.name,()=>action(id,'connect')));
+    if (id === 'spotify' && !online && !verified && browserOrigin(id)) {
+      status.textContent = 'Spotify sign-in needs a registered app for this web address.';
+      const setup = element('details');
+      const label = element('label','Public application Client ID');
+      const client = element('input');
+      client.maxLength = 100; client.autocomplete = 'off'; label.append(client);
+      setup.append(element('summary','Set up Spotify sign-in for this tab'),
+        element('p','For the app owner. Register this exact redirect URI in the Spotify dashboard.'),
+        element('code',redirect()), link('Open Spotify dashboard','https://developer.spotify.com/dashboard'),
+        label, button('Use for this tab and sign in', () => {
+          const publicId = client.value.trim();
+          if (!/^[A-Za-z0-9_-]{12,100}$/.test(publicId)) throw Error('Check the application Client ID.');
+          sessionStorage.setItem(tabClientKey,publicId);
+          browserServices.spotify.client = publicId;
+          render();
+          return authorizeService('spotify');
+        }));
+      detail.append(setup);
+    }
     if (id === 'listenbrainz' && pg) actions.append(button('Recent public listens',()=>action(id,'activity')));
     if (row?.notice) detail.append(element('p',row.notice));
     const input = element('input'); input.placeholder = definition.hint; input.maxLength = 80;
     const label = element('label',definition.hint); label.append(input);
     const field = element('div'); field.className = 'account-actions';
     field.append(label,button('Save profile link',()=>action(id,'link',input.value)));
-    detail.append(field);
+    const bookmark = element('details');
+    bookmark.append(element('summary','Optional public profile link'), field);
+    detail.append(bookmark);
     const destinations = element('div'); destinations.className = 'account-actions';
     destinations.append(link(pg ? 'Open saved profile' : 'Open ' + definition.name,pg || row?.identity?.url || definition.site));
     if (pg) destinations.append(button('Remove link',()=>action(id,'unlink')));
@@ -301,7 +352,7 @@
     }
     if (!Object.prototype.hasOwnProperty.call(entries, target)) throw Error('Choose a service from Guided setup.');
     choose.value = target; render(); detail.scrollIntoView({block:'center'});
-    (detail.querySelector('button') || detail.querySelector('input'))?.focus();
+    (detail.querySelector('.account-actions > button, summary, a') || detail.querySelector('input'))?.focus();
     return 'Follow the available steps for ' + entries[target].name + '.';
   }
   const guidedChoice = document.getElementById('setup-feature');

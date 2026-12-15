@@ -288,6 +288,7 @@ class LocalPlaybackEvents:
         scaling: Scaling = "linear",
         include_automatic: bool = False,
         flush_pending: bool = True,
+        seeks_only: bool = False,
     ) -> list[HotspotBin]:
         if not isinstance(stable_id, str) or not stable_id:
             raise ValueError("A stable media identity is required")
@@ -305,9 +306,10 @@ class LocalPlaybackEvents:
         if not include_automatic:
             origin_filter = " AND origin IN (?, ?, ?)"
             parameters.extend(sorted(USER_INTEREST_ORIGINS))
+        action_filter = " AND action='seek'" if seeks_only else ""
         rows = self.database.fetchall(
             "SELECT action,play_kind,position_seconds FROM playback_events "
-            f"WHERE stable_id=?{origin_filter} ORDER BY occurred_at,event_id",
+            f"WHERE stable_id=?{origin_filter}{action_filter} ORDER BY occurred_at,event_id",
             tuple(parameters),
         )
         bins: dict[int, dict[str, int]] = {}

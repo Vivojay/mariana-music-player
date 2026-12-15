@@ -1,0 +1,144 @@
+.desktop-player-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+}
+.desktop-player-view > * { grid-area: 1 / 1; min-width: 0; max-width: 100%; }
+.desktop-player-view > .terminal-frame[aria-hidden=true] { visibility: hidden; }
+.tabbar .desktop-home-button[aria-pressed=true] {
+  color: var(--text);
+  background: var(--panel);
+  border-color: var(--border);
+}
+
+.desktop-flow-view {
+  z-index: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: clip;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  color: var(--text);
+  background: transparent;
+  font-family: system-ui, sans-serif;
+  user-select: text;
+}
+.desktop-flow-view .homepage-panel {
+  width: min(100%, 80rem);
+  max-height: none;
+  margin-inline: auto;
+  overflow: visible;
+  padding: clamp(.8rem, 2.4vw, 2rem);
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.desktop-flow-view .homepage-panel button,
+.desktop-flow-view .homepage-panel input[type=search] {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+.desktop-flow-view .homepage-panel :is(button, input, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* Keep wide controls and nested results inside the scroll port at any zoom. */
+.desktop-flow-view .homepage-panel :is(input, select, button, fieldset, img, video) {
+  min-width: 0;
+  max-width: 100%;
+}
+.desktop-flow-view .homepage-panel input[type=search] { display: block; margin-inline-start: 0; }
+.desktop-flow-view .homepage-card {
+  background: var(--panel);
+  border-color: var(--border);
+}
+.desktop-flow-view .homepage-card-image.has-image {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: .45rem;
+}
+.desktop-flow-view .homepage-card-image.has-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.flow-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  overflow: hidden;
+  min-height: 18rem;
+  margin-block-end: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .85rem;
+  background: var(--panel);
+}
+.flow-hero-copy { align-self: center; min-width: 0; padding: clamp(1.25rem, 4vw, 3.25rem); }
+.flow-hero-copy h1 {
+  margin: .45rem 0;
+  color: var(--text);
+  font: 650 clamp(2rem, 4.7vw, 4.7rem)/.98 Georgia, serif;
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+.flow-hero-copy .flow-eyebrow { font-size: .72rem; font-weight: 700; letter-spacing: .13em; text-transform: uppercase; }
+.flow-transport, .flow-sections { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.flow-transport { margin-top: 1rem; }
+.flow-sections { padding-block-end: 1rem; }
+.flow-sections a { padding: .3rem .5rem; color: var(--accent); }
+.desktop-flow-view .homepage-panel .flow-primary { color: #fff; border-color: var(--text); background: #24202b; }
+
+.flow-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  overflow: hidden;
+  background: radial-gradient(circle at 85% 8%, color-mix(in srgb, var(--glow) 55%, transparent), transparent 58%),
+    linear-gradient(145deg, var(--panel), color-mix(in srgb, var(--accent) 38%, var(--app-bg)));
+}
+.flow-picture .sleeve-print { position: relative; width: min(75%, 23rem); aspect-ratio: 1.12; transform: rotate(-12deg); }
+.flow-picture :is(.vinyl-disc, .vinyl-jacket) {
+  position: absolute;
+  top: 50%;
+  width: 74%;
+  aspect-ratio: 1;
+  transform: translateY(-50%);
+}
+.flow-picture .vinyl-disc {
+  right: -4%;
+  border-radius: 50%;
+  background: radial-gradient(circle, #32283e 0 1.3%, #f5bd72 1.5% 1.9%, #ff8253 2% 13%, #ef634e 13.2% 14.4%, transparent 14.5%),
+    repeating-radial-gradient(circle, transparent 0 1px, #faf1ff30 1.3px 1.7px, transparent 2.1px 3.9px),
+    conic-gradient(from 25deg, #201725, #382e3e 12%, #a99cab 18%, #241c2c 26%, #16111d 40%, #5c4e60 58%, #241a2c 67%, #8b7d8d 80%, #201725 91%);
+  box-shadow: inset 0 0 0 2px #261b2f, .2rem .65rem .9rem #5b243e50;
+}
+.flow-picture .vinyl-jacket { left: -3%; background: var(--glow); border: 1px solid #33203e; box-shadow: .35rem .5rem 0 #442e3b; }
+.flow-picture .vinyl-jacket::before {
+  content: "";
+  position: absolute;
+  inset: 5% 5% 9%;
+  background: repeating-radial-gradient(ellipse at 5% 116%, transparent 0 4.9%, #30203f 5.2% 8.9%, transparent 9.1% 12%),
+    linear-gradient(145deg, var(--glow), var(--accent));
+}
+.flow-picture :is(.flow-cover, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #211927; }
+.flow-picture-actions { position: absolute; right: .7rem; bottom: .7rem; display: flex; gap: .5rem; align-items: center; }
+.flow-picture-actions span { color: var(--text); background: var(--panel); padding: .25rem .35rem; }
+@media (max-width: 680px) {
+  .flow-hero { grid-template-columns: minmax(0, 1fr); }
+  .flow-picture { min-height: 13rem; }
+  .flow-picture .sleeve-print { width: min(60%, 13rem); }
+}

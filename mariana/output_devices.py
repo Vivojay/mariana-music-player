@@ -133,7 +133,9 @@ def _system_mapper(outputs: list[tuple[int, dict[str, Any], str]]) -> tuple[int,
     return None
 
 
-def default_output_device(audio: Any = sounddevice, *, prefer_system_mapper: bool = False) -> OutputDeviceInfo:
+def default_output_device(
+    audio: Any = sounddevice, *, prefer_system_mapper: bool = False, required_hostapi: str | None = None
+) -> OutputDeviceInfo:
     """Return the current OS default and the best route for a new stream.
 
     On Windows, Core Audio supplies the authoritative endpoint identity and
@@ -144,6 +146,10 @@ def default_output_device(audio: Any = sounddevice, *, prefer_system_mapper: boo
     """
 
     outputs = _enumerate_outputs(audio)
+    if required_hostapi:
+        outputs = [item for item in outputs if item[2].casefold() == required_hostapi.casefold()]
+        if not outputs:
+            raise OutputDeviceError(f"No enabled audio output is available through {required_hostapi}")
     windows_endpoint = _windows_default_endpoint()
     if windows_endpoint:
         endpoint_id, endpoint_name = windows_endpoint
@@ -163,7 +169,9 @@ def default_output_device(audio: Any = sounddevice, *, prefer_system_mapper: boo
             and _normalized(str(item[1].get("name") or "")) == _normalized(str(best[1].get("name") or ""))
             for item in matching
         ) > 1
-        if prefer_system_mapper or best is None or ambiguous:
+        if required_hostapi and len(matching) > 1:
+            best = None
+        elif not required_hostapi and (prefer_system_mapper or best is None or ambiguous):
             best = _system_mapper(outputs) or (None if ambiguous else best)
         if best is None:
             raise OutputDeviceError("The current audio output has no confirmed playback route yet")
@@ -176,6 +184,16 @@ def default_output_device(audio: Any = sounddevice, *, prefer_system_mapper: boo
             hostapi=hostapi,
             endpoint_id=endpoint_id,
         )
+
+    if required_hostapi:
+        try:
+            api = next(item for item in audio.query_hostapis()
+                       if str(item["name"]).casefold() == required_hostapi.casefold())
+            index, device, hostapi = next(item for item in outputs if item[0] == api["default_output_device"])
+        except (KeyError, StopIteration, TypeError) as error:
+            raise OutputDeviceError(f"The system default output for {required_hostapi} is unavailable") from error
+        name = str(device["name"])
+        return OutputDeviceInfo(f"{hostapi}:{index}:{name}".casefold(), name, index, name, hostapi)
 
     try:
         default = dict(audio.query_devices(kind="output"))

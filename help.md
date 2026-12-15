@@ -2,11 +2,12 @@
 
 Press **Tab** in the Mariana prompt to complete a command, subcommand or flag. In the TUI press **:** first. For example, type `dj cro` then Tab to insert `dj crossfade`. See [keyboard and touch command completion](docs/COMMAND_COMPLETION.md).
 
-In native playback, `crossfade 10` sets a ten-second equal-power overlap for track selections
+Native playback defaults to a five-second equal-power crossfade for track selections
 (including `.NUMBER`, `.+` and `.-`) and prepared queue transitions. The outgoing track
 continues during source lookup. The overlap starts when the new decoder is ready and is
-limited by the audio remaining in either recording or selected region. Use `crossfade status`
-to inspect the setting or `crossfade off` for a hard switch.
+limited by the audio remaining in either recording or selected region. Use `crossfade 10`
+to change the duration, `crossfade status` to inspect it, or `crossfade off` for a hard switch.
+An existing crossfade setting is kept.
 
 Mariana is a local-first media player. Enter commands at the `)>` prompt. Use
 `help`, `h`, or `?` for the compact command map, and `help <topic>` for examples
@@ -172,10 +173,12 @@ Group paths are one-based, such as `2.3.1`; durable node IDs are also accepted.
 
 | Command | Purpose |
 | --- | --- |
-| `find <terms> [count]`, `f <terms> [count]` | Match all normalized terms in the local library |
+| `find <terms> [count]`, `f <terms> [count]` | Rank local tracks by text relevance, then plays and recommendation history |
 | `rfind <terms> [count]`, `rf <terms> [count]` | Match terms while treating numbers literally |
 | `lfind <terms> [count]`, `lf <terms> [count]` | Match any normalized term |
 | `find --regex <pattern> [count]`, `find --re <pattern> [count]` | Search the selected collection with a case-insensitive regular expression |
+| `find --exact <terms>` | Match all normalized substrings in collection order |
+| `rf --fuzzy <terms>` | Enable ranked typo tolerance from the raw command family |
 | `.fN <terms>`, `.findN <terms>` | Play the Nth matching result (one-based), collecting at most N matches |
 | `find --in favs <terms> [count]` | Search saved favourites |
 | `find --in blocked <terms> [count]` | Search playback-blocked media without making it playable |
@@ -201,6 +204,9 @@ works with `find`, `rfind`/`rf`, and `lfind`/`lf`, including explicit scopes.
 Available scopes are `library` (default), `favs`/`favorites`/`favourites`,
 `blocked`/`blacklist`, `queue`, and `playlist "<name>"`.
 Scoped matching includes trusted title, artist, album, and provenance text.
+The CLI, Electron terminal, and TUI command editor preview the top matches while you type.
+Ranked library search supports `artist:`, `title:`, and `album:`, including quoted phrases.
+For example, `find artist:"Nancy Ajram" hagta` can match “Fi Hagat.”
 Results retain collection positions, active-media markers, independent hearts
 and stars, local sizes, and detected formats. Immediate selection remains bound
 to the displayed media identity and refuses stale collection positions.
@@ -297,6 +303,8 @@ YouTube operations share one optional browser-profile reference:
 youtube auth status
 youtube auth set firefox
 youtube auth set edge:Default
+youtube auth signin firefox
+youtube auth signin edge:Default
 youtube auth clear
 youtube auth test <YouTube URL>
 ```
@@ -338,6 +346,7 @@ remain available; hyphens inside a pattern are not numeric ranges.
 | `library status` | Show file counts and profiler state |
 | `library pause`, `library resume` | Control background profiling |
 | `library errors` | Show per-file profiling failures |
+| `library jobs <index|path|library-id>` | Show one file's profiling stages, attempts, retry delay, and errors |
 | `library retry [file|all]` | Retry failed profiling stages |
 | `library verify` | Check database health and unavailable paths |
 | `library info <index|path>` | Show indexed metadata and profiler state |
@@ -351,6 +360,7 @@ remain available; hyphens inside a pattern are not numeric ranges.
 | `rating clear` | Clear the current media rating |
 | `rating <current|library-index> <1-5|clear>` | Set or clear a durable rating for current or indexed media |
 | `ratings [count]` | List positively rated media, highest ratings first |
+| `ratings --stars 5`, `ratings --stars 4-5` | List an exact star rating or an inclusive range. Add an optional count to limit matches. Use the displayed number with `.rating` to play. |
 | `rating show <rated-index>` | Inspect one entry using its stable number from `ratings` |
 | `.rating <rated-index>` | Immediately play that rated entry |
 | `fav`, `fav current` | Inspect the current media's saved-favourite heart without changing it |
@@ -489,6 +499,70 @@ or `clip export "my clip.wav"` to save audio. For YouTube or YouTube Music, `cli
 `dj mixxx` opens Mixxx and offers guided installation if it is missing. On the native host, enter **y** for the defaults, enter **folders** to choose directories, or paste an absolute folder path directly. When both locations are available, select **download**, **install**, or **both** for the pasted path. After confirmation, Mariana continues the original command in the current session. If the Windows x64 MSI download fails, the host can supply a verified installer from the official Mixxx download page and continue with the same folders.
 
 On a Mac, the wizard supports Homebrew and a verified publisher disk image. On Linux, a system package manager controls its package cache and installation paths. In the standalone browser or phone Console, `dj mixxx` opens Mariana’s portable mixer. Apple Watch and Wear OS offer stream playback. See the [installation and device matrix](docs/DJ_STUDIO.md#first-use-of-mixxx).
+
+On Windows, run `dj mixxx setup` from the native terminal. The wizard offers to install
+missing components, reuses a detected Mariana MIDI port, and can create it through Windows MIDI
+Services when its console supports basic loopbacks. With loopMIDI, the wizard opens the app and
+guides you through its one-time port creation dialog. Save your Mixxx work and close the app when
+asked. Mariana enables the mapping in Mixxx's default settings, reopens Mixxx, and checks for
+a controller reply. You can choose English and a visible menu bar for Mixxx.
+If Mixxx times out, the wizard shows relevant local controller log lines and walks
+you through selecting the mapping and retrying the connection.
+
+| Command | Control in the running Mixxx instance |
+| --- | --- |
+| `dj mixxx status` | Read both deck play states, deck volumes, and the crossfader |
+| `dj mixxx play A`, `dj mixxx pause B`, `dj mixxx cue A` | Operate either loaded deck |
+| `dj mixxx volume A 75` | Set a deck fader from 0 to 100 |
+| `dj mixxx crossfader 50` | Set the crossfader from 0 (left) to 100 (right) |
+
+On Windows, use `dj mixxx audio status` to inspect Mixxx's saved Main audio route.
+`dj mixxx audio repair` offers to route Main to the same Windows output Mariana
+detects and follow it on future launches from Mariana. It uses a confirmed stereo
+WASAPI route. `dj mixxx audio restore` restores the previous route and disables
+following. Apply a change during an existing Mixxx session by saving and reopening
+Mixxx through Mariana.
+
+On Windows x64, `dj mixxx setup companion` installs the separate Mariana Decks
+application when a verified build is pinned in your Mariana release. It is based on
+Mixxx and includes the native live loader. The installer verifies the package
+checksum and provides the matching source link. When installed, Mariana uses that
+build for its DJ commands.
+
+A compatible Mixxx build with the Mariana native live loader supports
+`dj mixxx load A 39` and `dj mixxx load B current` while Mixxx keeps running.
+Enable the loader once with `dj mixxx live-enable`, then start that Mixxx build.
+A successful response names the loaded track. A playing target deck is refused,
+leaving the other deck untouched. The bridge source and client target Windows,
+macOS, and Linux. Packaged-build support is verified separately. When using a
+custom Mixxx settings directory, set `MARIANA_MIXXX_SETTINGS_PATH` in Mariana to
+that same directory. The native companion can handle the deck commands without
+a MIDI loopback driver.
+
+On a companion build with native deck controls, `dj mixxx state` reads the current
+Mixxx UI and hardware state on demand. Add `json` for track paths, loop and hotcue
+readback, mixer routing, and meters. `dj mixxx receive B A` stages the track from
+Mixxx deck B in Mariana deck A without starting playback. Deck C and D are
+available only when the Mixxx instance has them.
+
+| Example | Operation |
+| --- | --- |
+| `dj mixxx deck A play` or `dj mixxx deck A pause` | Start or pause playback |
+| `dj mixxx deck B seek 90`, `dj mixxx deck B cue` | Seek to seconds or recall the cue |
+| `dj mixxx deck B hotcue set 1`, `dj mixxx deck B hotcue goto 1`, `dj mixxx deck B hotcue clear 1` | Edit or recall a hotcue |
+| `dj mixxx deck A loop 4`, `dj mixxx deck A loop off` | Start or stop a beat loop |
+| `dj mixxx deck A rate 1.04`, `dj mixxx deck A pitch -2`, `dj mixxx deck A sync` | Set a rate multiplier, pitch in semitones, or request native sync |
+| `dj mixxx deck B keylock on`, `dj mixxx deck B quantize on`, `dj mixxx deck B slip off` | Set deck modes |
+| `dj mixxx deck B gain 0.8`, `dj mixxx deck B volume 75`, `dj mixxx deck B eq low 0.5` | Set the input gain, fader percent, or default EQ band multiplier |
+| `dj mixxx deck B pfl on`, `dj mixxx deck B mute on`, `dj mixxx deck B eject` | Cue in headphones, mute, or eject a paused track |
+| `dj mixxx mixer crossfader 50`, `dj mixxx mixer main-gain 1`, `dj mixxx mixer headphone-mix 0`, `dj mixxx mixer headphone-gain 0.6` | Set the mix position in percent or gain multiplier |
+| `dj mixxx fx route 1 A on`, `dj mixxx fx mix 1 30` | Route a native effects unit and set its wet percent |
+| `dj mixxx record start`, `dj mixxx record status`, `dj mixxx record stop` | Control the native mix recording |
+
+Mixxx uses the audio, recording destination and effects you configured in its
+native interface. The bridge reports readback for value controls and acknowledges
+momentary operations. It does not copy cue and grid metadata into Mariana's
+library when receiving a file.
 
 Use `help dj` for two local decks, hotcues, loops, playback rate, an equal-power crossfader, stereo WAV recording and file sharing. Press **F8** in the TUI to see both decks and select mixer controls, or enter the same commands in its prompt. See [DJ Studio](docs/DJ_STUDIO.md).
 
@@ -687,7 +761,7 @@ never affects playback or startup.
 | `autonext [on|off|status]` | Configure automatic queue progression |
 | `sleep <duration> [pause|stop] [fade <duration>]` | Start a session-scoped sleep timer |
 | `sleep status`, `sleep cancel` | Inspect or cancel the sleep timer |
-| `youtube auth status|set|clear|test ...` | Configure the optional YouTube browser-profile reference |
+| `youtube auth status|set|signin|clear|test ...` | Set a browser profile, open it for guided sign-in on Windows, or verify access |
 | `replaygain on [track|album|auto]`, `replaygain off` | Enable or disable non-destructive normalization |
 | `replaygain mode <track|album|auto>`, `replaygain preamp <dB>` | Configure ReplayGain selection and preamp |
 | `output device` | Show the operating system default and Mariana's active-device handoff state |
@@ -727,8 +801,11 @@ a separate delivery.
 | `media advisory set explicit <explicit\|clean\|clear> [target]` | Save or clear your profile's explicit-content label separately from the source's declaration. |
 | `media advisory set nsfw <flagged\|unflagged\|clear> [target]` | Save or clear an NSFW label for audio or video. |
 | `media info|probe|metadata [current|index|path]` | Show catalog and FFprobe metadata |
+| `media stream-url` | Show the full HTTP(S) input URL from the last failed playback in the native terminal |
 | `media fingerprint [current|index|path] [--full]` | Show or calculate a Chromaprint fingerprint |
 | `media identify [current|index|path]` | Resolve a conservative AcoustID/MusicBrainz identity |
+| `media identify [current|index|path] --candidates` | List candidate recordings and scores without choosing an identity |
+| `media identify key` | Enter an AcoustID application key at a hidden native-terminal prompt for the current session |
 | `media local-match current` | Check for exactly one strong indexed local copy without network lookup or playback substitution |
 | `tools status` | Show FFmpeg, FFprobe, FFplay, fpcalc, rsgain, and JavaScript-runtime status |
 | `tools setup`, `tools install`, `tools repair` | Configure or provision managed media tools |

@@ -1,6 +1,32 @@
 """Present indexed recordings in the TUI using the CLI's authoritative play numbers."""
+import hashlib
 import os
+import secrets
 from pathlib import Path
+
+
+_DESKTOP_KEY = secrets.token_bytes(32)
+
+
+def desktop_library_key(path):
+    return hashlib.blake2s(os.fsencode(path), key=_DESKTOP_KEY).hexdigest()
+
+
+def library_page(rows, query, offset, key_for_path):
+    if not isinstance(query, str) or len(query) > 160 or type(offset) is not int or offset < 0:
+        raise ValueError('Invalid library search.')
+    words = query.casefold().split()
+    page = []
+    total = 0
+    for number, (title, detail, _, path) in enumerate(rows, 1):
+        if words:
+            searchable = (title + ' ' + detail).casefold()
+            if not all(word in searchable for word in words):
+                continue
+        if offset <= total < offset + 40:
+            page.append({'number': number, 'title': title[:300], 'detail': detail[:300], 'key': key_for_path(path)})
+        total += 1
+    return {'rows': page, 'total': total, 'offset': offset}
 
 
 def library_rows(database, names, paths, *, include_folder=True):

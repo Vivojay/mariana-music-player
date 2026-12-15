@@ -51,6 +51,7 @@ export type PlaybackStatus = {
   duration_seconds: number | null
   percent: number | null
   buffered_seconds: number
+  playback_rate?: number
   finite: boolean
   live: boolean
   seekable: boolean
@@ -101,6 +102,7 @@ export type PlaybackHotspots = {
   scaling: 'log1p'
   bin_seconds: number
   bins: PlaybackHotspotBin[]
+  activity?: { starts: number; finishes: number }
 }
 
 export type PlaybackResumeOffer = {
@@ -121,6 +123,7 @@ export type HomepageItem = {
   source: string
   published_at: string | null
   link: string | null
+  logo_key?: string
   image_key: string | null
   image_mime: 'image/jpeg' | 'image/png' | 'image/webp' | null
 }
@@ -164,8 +167,8 @@ export type DiscoveryTrack = {
 }
 
 export type DiscoveryCandidate = Omit<DiscoveryTrack, 'position'> & {
-  source: 'local' | 'youtube' | 'podcast' | 'radio'
-  match: 'recording-id' | 'metadata' | 'provider-result' | 'published-media'
+  source: 'local' | 'youtube' | 'url' | 'podcast' | 'radio' | 'recommendation' | 'catalog'
+  match: 'recording-id' | 'metadata' | 'provider-result' | 'published-media' | 'saved-media'
   playable: boolean
   published_at?: string
   explicit?: boolean
@@ -205,7 +208,7 @@ export function formatChapterLabel(chapter: PlaybackStatus['chapter']): string {
   return position && title ? `${position} · ${title}` : position || title
 }
 
-type BackendEventName = 'starting' | 'ready' | 'playback' | 'hotspots' | 'resume-offer' | 'video' | 'video-window' | 'desktop-download' | 'homepage' | 'discovery' | 'artwork' | 'lyrics' | 'equalizer' | 'crossfade' | 'strudel' | 'strudel-render-requested' | 'station' | 'sleep' | 'broadcast' | 'loudness' | 'queue' | 'playlist' | 'album' | 'download' | 'theme' | 'desktop-open' | 'desktop-preferences' | 'desktop-notice' | 'focus-recovery' | 'update-safe' | 'update-prepared' | 'shutdown-ack' | 'fatal-error' | 'control-result'
+type BackendEventName = 'starting' | 'ready' | 'playback' | 'hotspots' | 'resume-offer' | 'video' | 'video-window' | 'desktop-download' | 'homepage' | 'discovery' | 'artwork' | 'lyrics' | 'equalizer' | 'crossfade' | 'strudel' | 'strudel-render-requested' | 'station' | 'sleep' | 'broadcast' | 'loudness' | 'queue' | 'playlist' | 'album' | 'download' | 'theme' | 'desktop-open' | 'desktop-preferences' | 'desktop-notice' | 'publisher-blocked' | 'focus-recovery' | 'update-safe' | 'update-prepared' | 'shutdown-ack' | 'fatal-error' | 'control-result'
 
 export type BackendEvent = {
   event: Exclude<BackendEventName, 'playback'>
@@ -243,9 +246,18 @@ export type MiniPlayerSnapshot = {
   artwork?: ArtworkStatus | null
 }
 
+export type FindRow = {number:number; key:string; title:string; detail:string; mediaId:string | null;
+  liked:boolean; blocked:boolean; canLike:boolean}
+export type FindIntent = 'play' | 'like' | 'unlike' | 'block' | 'unblock'
+export type LibraryRow = { number: number; title: string; detail: string; key: string }
+export type LibraryPage = { rows: LibraryRow[]; total: number; offset: number }
+
 export type DesktopControlResult = {
   ok: boolean
   error?: string
+  library?: LibraryPage
+  players?: string[]
+  pending?: boolean
 }
 
 export type FavoriteToggleResult = DesktopControlResult
@@ -340,14 +352,23 @@ export type MarianaDesktopApi = {
     resize(cols: number, rows: number): void
     restart(): Promise<void>
     history(): Promise<string>
-    onData(callback: (data: string) => void): () => void
+    onData(callback: (data: string) => void, replayHistory?: boolean): () => void
     onExit(callback: (event: TerminalExit) => void): () => void
   }
   backend: DesktopVideoControls & {
     snapshot(): Promise<BackendSnapshot>
+    startQueue(): Promise<DesktopControlResult>
+    homepageMedia(itemId: string): Promise<DesktopControlResult>
+    findPage(line:string, offset:number): Promise<DesktopControlResult & {rows?:FindRow[]; total?:number}>
+    findAction(line:string, number:number, key:string, intent:FindIntent): Promise<DesktopControlResult>
+    listeningHistory(mode: string, offset: number): Promise<DesktopControlResult & {rows?: {key: string; title: string; detail: string; playable: boolean}[]; more?: boolean}>
+    playHistory(key: string): Promise<DesktopControlResult>
+    libraryPage(query: string, offset: number): Promise<DesktopControlResult>
+    librarySelect(number: number, key: string, intent: 'play' | 'queue'): Promise<DesktopControlResult>
     commandCatalog(options?: CommandCatalogOptions): Promise<CommandCatalogResult>
     toggleFavorite(mediaId: string): Promise<FavoriteToggleResult>
     setRating(mediaId: string, rating: number): Promise<DesktopControlResult>
+    replay(mediaId: string): Promise<DesktopControlResult>
     seek(mediaId: string, targetSeconds: number): Promise<SeekResult>
     onEvent(callback: (event: BackendEvent) => void): () => void
     play(mediaId: string): Promise<DesktopControlResult>

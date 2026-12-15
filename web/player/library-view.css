@@ -1,0 +1,101 @@
+.library-view {
+  --library-font: system-ui, "Segoe UI", sans-serif;
+  --library-ink: var(--text, #eef2f7);
+  --library-muted: var(--muted, #a8b3c4);
+  --library-line: var(--border, #344154);
+  --library-accent: var(--accent, #83eed5);
+  color: var(--library-ink);
+  font: 400 .875rem/1.45 var(--library-font);
+  min-width: 0;
+}
+.library-view h2 { margin: 0; font: 650 1.2rem/1.25 var(--library-font); }
+.library-view [role=status] { margin: .2rem 0; color: var(--library-muted); font-size: .8rem; }
+.library-view .library-search { display: flex; align-items: end; flex-wrap: wrap; gap: .55rem; margin: .75rem 0; }
+.library-view .library-search label { display: grid; gap: .25rem; color: var(--library-muted); }
+.library-view .library-search .library-query { display: block; flex: 1 1 14rem; min-width: 0; }
+#native-library-form.library-search label { flex-basis: 100%; }
+.library-view :is(input[type=search], select, button) {
+  min-height: 2.05rem; padding: .3rem .65rem; border: 1px solid var(--library-line);
+  border-radius: .45rem; background: var(--panel, #172132); color: var(--library-ink);
+  font: inherit;
+}
+.library-view input[type=search] { width: 100%; }
+.library-view button:hover:not(:disabled) { border-color: var(--library-accent); color: var(--library-accent); }
+.library-view :is(button, input, select, .library-results):focus-visible {
+  outline: 2px solid var(--library-accent); outline-offset: 2px;
+}
+.library-view .library-results {
+  display: block;
+  max-height: min(59vh, 39rem); padding: 0 .35rem; margin: 0 0 .65rem;
+  overflow: auto; scrollbar-gutter: stable; list-style: none;
+}
+.library-view :is(.library-results, #native-library-results) .library-result {
+  min-width: 0; min-height: 3.2rem; padding: .48rem .25rem; display: grid;
+  grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem;
+  border-bottom: 1px solid var(--library-line);
+}
+.library-result-identity { min-width: 0; overflow-wrap: anywhere; }
+.library-result-identity strong { font-weight: 620; }
+.library-result-identity small { display: block; color: var(--library-muted); font-size: .78rem; }
+.library-result-identity small[hidden] { display: none; }
+.library-result-actions { display: flex; flex-wrap: wrap; gap: .35rem; }
+.library-result-actions button { font-size: .8rem; }
+body[data-mode=flow] .player-dock {
+  background: color-mix(in srgb, var(--panel) 93%, var(--accent));
+  border-top-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  box-shadow: 0 -9px 28px #0006;
+}
+@media (max-width: 33rem) {
+  .library-view :is(.library-results, #native-library-results) .library-result { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
+}
+
+/* The paired player stays reachable while readers browse Home and Library. */
+body[data-mode=flow] #native-workspace #native-transport {
+  display:flex; position:fixed; z-index:14; inset:auto 0 0; justify-content:center;
+  gap:.5rem; margin:0; padding:.65rem .6rem max(.65rem,env(safe-area-inset-bottom));
+  background:var(--panel); border-top:1px solid var(--border); box-shadow:0 -6px 28px #0004;
+}
+#native-workspace #native-transport button {
+  width:auto; min-height:2.5rem; border-radius:2rem; padding:.4rem 1rem;
+  font:600 .92rem/1.15 system-ui,sans-serif;
+}
+body[data-mode=flow] #native-controls {padding-bottom:calc(4.5rem + env(safe-area-inset-bottom))}
+body[data-mode=flow] #native-home .browser-editorial {--editorial-dock:calc(4rem + env(safe-area-inset-bottom))}
+#paired-accounts {min-width:0; border:1px solid var(--border); padding:1rem}
+#paired-accounts :is(button,select) {margin-top:.55rem}
+body[data-mode=flow] .player-feature .player-dock .transport {display:flex;flex-wrap:wrap}
+@media(min-width: 900px) {
+  body[data-mode=flow] .player-feature .player-dock {grid-template-columns:minmax(7rem,1fr) minmax(10rem,1.3fr) auto}
+}
+@media(max-width: 590px) {
+  #native-workspace #native-transport button {font-size:.8rem;padding:.4rem .45rem}
+  #native-workspace #native-transport button[data-command^="seek"] {display:none}
+  body[data-mode=flow] .player-feature .player-dock .transport button {padding:.3rem .42rem;font-size:.77rem;flex:1 0 auto}
+  body[data-mode=flow] .player-feature .player-dock .transport :is(#rew,#fwd) {display:none}
+}
+.listening-history {margin:1rem 0;border-block:1px solid var(--border);padding:.7rem 0;font:400 .94rem/1.45 system-ui,sans-serif}
+.listening-history summary {cursor:pointer;font-weight:650;color:var(--text)}
+.listening-history > div {display:flex;flex-wrap:wrap;gap:.45rem;margin:.65rem 0}
+.listening-history ol {margin:0;padding:0;max-height:45vh;overflow:auto}
+.listening-history li {list-style:none;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.75rem;align-items:center;padding:.55rem .25rem;border-bottom:1px solid var(--border)}
+.listening-history li strong,.listening-history li small {display:block;overflow-wrap:anywhere}
+.listening-history li small {color:var(--muted)}
+
+/* Keep the button text accessible while the visible glyph follows playback state. */
+#native-workspace #native-transport button[data-glyph],
+body .player-feature .player-dock .transport button[data-glyph] {
+  display:inline-grid;place-items:center;box-sizing:border-box;flex:0 0 38px;width:38px;min-width:0;
+  height:38px;min-height:0;padding:0;border:0;border-radius:50%;font-size:0;background:transparent;color:var(--text);
+}
+#native-workspace #native-transport .primary[data-glyph],
+body .player-feature .player-dock .transport .primary[data-glyph] {
+  flex-basis:44px;width:44px;height:44px;background:var(--accent);color:var(--background)
+}
+.transport [data-glyph]::before {content:'';display:block;width:19px;height:19px;background:currentColor}
+.transport [data-glyph=play]::before {clip-path:polygon(20% 5%,95% 50%,20% 95%)}
+.transport [data-glyph=pause]::before {clip-path:polygon(12% 8%,40% 8%,40% 92%,12% 92%,12% 8%,60% 8%,88% 8%,88% 92%,60% 92%,60% 8%)}
+.transport [data-glyph=next]::before,.transport [data-glyph=previous]::before {
+  clip-path:polygon(6% 12%,72% 50%,6% 88%,6% 12%,78% 12%,94% 12%,94% 88%,78% 88%,78% 12%)
+}
+.transport [data-glyph=previous]::before {transform:rotate(180deg)}
+body[data-mode=flow] .player-feature .player-dock .transport button[data-glyph] {font-size:0;padding:0;min-height:0}

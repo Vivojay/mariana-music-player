@@ -9,10 +9,13 @@ from .homepage import (
     HOMEPAGE_IMAGE_MIME,
     _official_bandcamp_link,
     _official_musicbrainz_link,
+    official_news_link,
     _plain_text,
     catalogue_sections,
     official_destination_sections,
 )
+from .homepage_events import official_ticket_link
+
 
 CARD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 STATES = {"offline", "loading", "ready", "stale", "partial", "error"}
@@ -28,7 +31,7 @@ def _public_link(link):
         return None
     if link.startswith("https://") and link in OFFICIAL_DESTINATIONS:
         return link
-    return _official_bandcamp_link(link) or _official_musicbrainz_link(link)
+    return _official_bandcamp_link(link) or _official_musicbrainz_link(link) or official_news_link(link) or official_ticket_link(link)
 
 
 def _picker_projection(picker, published, share_library):
@@ -66,8 +69,8 @@ def browser_homepage(home, share_library=False, picker=None):
     sections = []
     published = set()
     enabled = current["online_enabled"] is True
-    for section in current["sections"][:16]:
-        if section["key"] == "local" and not share_library:
+    for section in current["sections"][:24]:
+        if section["key"] in {"local", "on-tour", "following-news"} and not share_library:
             continue
         items = []
         for card in section["items"][:30]:
@@ -82,6 +85,8 @@ def browser_homepage(home, share_library=False, picker=None):
             image = card.get("image_key")
             artwork = (isinstance(image, str) and _IMAGE_CACHE_NAME.fullmatch(image)
                        and HOMEPAGE_IMAGE_MIME.get(image.rsplit(".", 1)[-1]) == card.get("image_mime"))
+            logo = card.get("logo_key")
+            branded = isinstance(logo, str) and _IMAGE_CACHE_NAME.fullmatch(logo)
             items.append({
                 "id": card_id,
                 "title": title,
@@ -91,7 +96,8 @@ def browser_homepage(home, share_library=False, picker=None):
                 "link": _public_link(card.get("link")),
                 "selectable": selectable,
                 "kind": "station" if (card.get("catalogue") or {}).get("kind") == "station" else None,
-                **({"artwork": image} if artwork and section["key"] in {"culture", "releases", "artist-spotlight"} else {}),
+                **({"artwork": image} if artwork else {}),
+                **({"logo": logo} if branded else {}),
             })
         sections.append({"key": section["key"], "title": section["title"], "items": items})
     return {

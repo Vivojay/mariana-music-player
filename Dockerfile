@@ -13,7 +13,8 @@ COPY --from=pattern-runtime /src/build/strudel-runtime build/strudel-runtime
 COPY version.json .
 COPY web/player/ web/player/
 COPY mariana/ mariana/
-COPY desktop/culture_sources.json desktop/
+COPY desktop/ desktop/
+COPY --from=pattern-runtime /src/node_modules/@xterm/xterm/ node_modules/@xterm/xterm/
 COPY res/ res/
 ARG MARIANA_SPOTIFY_WEB_CLIENT_ID
 ARG MARIANA_SNAPCHAT_WEB_CLIENT_ID

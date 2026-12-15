@@ -33,7 +33,7 @@ from prompt_toolkit.widgets import TextArea
 
 from .terminal_io import TerminalIO, current_session
 from .terminal_palette import CommandPalette
-from .terminal_prompt import CommandCompleter, SessionHistory, _windows_word_erase_key
+from .terminal_prompt import COMMAND_COMPLETION_STYLE, CommandCompleter, SessionHistory, _windows_word_erase_key
 from .terminal_workspace import TerminalWorkspace
 from .theme_palette import PRESETS, active_theme, resolved_theme
 
@@ -43,6 +43,19 @@ def clock(seconds):
         return "–"
     minutes, seconds = divmod(max(0, int(seconds)), 60)
     return f"{minutes}:{seconds:02}"
+
+
+def _library_draft(text):
+    match = re.fullmatch(r'\s*(?:find|f)(?:\s+(\S.*?))?\s*', text, flags=re.IGNORECASE)
+    if not match:
+        return None
+    query = match.group(1) or ''
+    words = query.split()
+    if any(word.startswith('-') or ':' in word for word in words) or '"' in query or (
+        len(words) > 1 and words[-1].isdecimal()
+    ):
+        return None
+    return query
 
 
 def player_lines(playback, palette_name):
@@ -193,7 +206,7 @@ class _Transcript:
             return self.revision, document, self.command, _TERMINAL_CODES.sub("", self.tail.text())
 
 
-def run_player(project, appearance, dispatch, *, library_rows=None, queue_rows=None, dj_status=None, value_provider=None,
+def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows=None, library_rows=None, queue_rows=None, dj_status=None, value_provider=None,
                is_visible=lambda: True, input=None, output=None, direct=False, recovery_view=None, startup_notices=()):
     """Keep one screen and serial native dispatcher for the lifetime of a workspace."""
     bindings = KeyBindings()
@@ -283,11 +296,20 @@ def run_player(project, appearance, dispatch, *, library_rows=None, queue_rows=N
         if restricted and recovery_view is not None:
             return recovery_view(play)
         return TerminalWorkspace(project, lambda: PRESETS[active_theme(appearance())]["name"], edit,
-                                 library_rows=library_rows, queue_rows=queue_rows, on_run=play,
+                                 history_rows=history_rows, archive_rows=archive_rows, library_rows=library_rows, queue_rows=queue_rows, on_run=play,
                                  dj_status=dj_status, on_output=open_output, on_palette=lambda: open_palette("Commands"))
 
     workspace = make_workspace()
     browsing = available & Condition(lambda: get_app().layout.has_focus(workspace.focus_control))
+
+    def preview_library(_buffer):
+        if editing() and (query := _library_draft(editor.text)):
+            workspace.filter_library(query)
+
+    editor.buffer.on_text_changed += preview_library
+    library_draft = editing & Condition(lambda: bool(_library_draft(editor.text)))
+    for key, direction in (('pageup', -1), ('pagedown', 1)):
+        bindings.add(key, filter=library_draft)(lambda _event, step=direction: workspace.move_result_page(step))
 
     def choose_from_palette(command):
         nonlocal palette, palette_origin
@@ -383,6 +405,12 @@ def run_player(project, appearance, dispatch, *, library_rows=None, queue_rows=N
     @bindings.add("enter", filter=editing)
     def submit(_event):
         command = editor.text
+        if (query := _library_draft(command)) is not None:
+            if workspace.page != 'Library' or workspace.query_by_page.get('Library') != query:
+                workspace.filter_library(query)
+            editor.buffer.reset(append_to_history=True)
+            app.layout.focus(workspace.focus_control)
+            return
         if command.strip() and not completer.offer(editor.buffer):
             editor.buffer.reset(append_to_history=True)
             open_output()
@@ -456,10 +484,17 @@ def run_player(project, appearance, dispatch, *, library_rows=None, queue_rows=N
 
     @lru_cache(maxsize=16)
     def cached_style(background, text, accent, muted, panel):
-        return Style.from_dict({"": f"bg:{background} {text}", "accent": f"bold {accent}",
-                                "title": "bold", "muted": muted, "key": f"bold {accent}",
-                                "panel": f"bg:{panel} {text}", "bar": f"bg:{panel} {text}",
-                                "selected": f"bg:{accent} {background} bold"})
+        base = Style.from_dict({
+            "": f"bg:{background} {text}",
+            "accent": f"bold {accent}",
+            "title": "bold",
+            "muted": muted,
+            "key": f"bold {accent}",
+            "panel": f"bg:{panel} {text}",
+            "bar": f"bg:{panel} {text}",
+            "selected": f"bg:{accent} {background} bold",
+        })
+        return merge_styles([base, COMMAND_COMPLETION_STYLE])
 
     def style():
         colors = resolved_theme({} if restricted else appearance())["chrome"]
@@ -489,8 +524,9 @@ def run_player(project, appearance, dispatch, *, library_rows=None, queue_rows=N
                 ConditionalContainer(workspace.container, ~reading),
                 ConditionalContainer(output_view, reading),
                 ConditionalContainer(editor, editing),
-                ConditionalContainer(Window(FormattedTextControl(lambda: completer.notice(editor.text)), height=1),
-                                     editing & Condition(lambda: bool(completer.notice(editor.text)))),
+                ConditionalContainer(Window(FormattedTextControl(lambda: completer.notice(editor.text)),
+                                            height=1, style="class:bottom-toolbar"),
+                                     editing & ~library_draft & Condition(lambda: bool(completer.notice(editor.text)))),
             ]), floats=[Float(xcursor=True, ycursor=True, content=CompletionsMenu(max_height=5))])
 
         # Keep the native handler's printed options visible while it waits. A

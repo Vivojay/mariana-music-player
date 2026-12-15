@@ -639,6 +639,8 @@ class DownloadManager:
             "logger": MediaDiagnosticLogger(__name__),
             "noplaylist": True,
             "format": f"{quality}audio/{quality}",
+            # Keep YouTube CDN reads bounded like playback's HTTP transport.
+            "http_chunk_size": 1024 * 1024,
             "outtmpl": str(staging / f"item-{item.position}.%(ext)s"),
             "continuedl": True,
             "progress_hooks": [lambda payload: self._progress_hook(item, payload)],

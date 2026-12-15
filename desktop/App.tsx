@@ -1,5 +1,7 @@
+import { InlineFind, isInlineFind, isNumberCommand } from './InlineFind'
+import { PlayerIcon } from './PlayerIcon'
 import { exploreCommandSuggestions } from './commandExplorer'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   isCommandSuggestionProjectionCurrent,
   type CommandSuggestionProjection,
@@ -9,21 +11,23 @@ import { projectPlaybackHotspots } from './playbackHotspots'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
 import { PlaybackTimeline } from './PlaybackTimeline'
 import { MediaStudio } from './MediaStudio'
+import '../web/player/terminal-chrome.css'
 import { HomepagePanel } from './HomepagePanel'
 import { projectLocalVideo, type LocalVideoStatus } from './localVideo'
-import { projectHomepage } from './discoveryProjection'
+import { projectArtworkStatus, projectHomepage } from './discoveryProjection'
 import { StrudelPanel } from './StrudelPanel'
 import { projectStrudelProjection, type StrudelProjection } from './strudelProjects'
 import { ListeningControls } from './ListeningControls'
+import { LibraryWorkspace, libraryView } from './LibraryWorkspace'
 import { validateSeekIntent } from './playbackSeek'
 import { readChapterSnapping, SNAP_CHAPTERS_KEY } from './seekPreferences'
-import { TerminalSurface } from './TerminalSurface'
 import { isThemeName, readSelection, resolveTheme, selection, themes, themeStyle, type ThemeName } from './themes'
 import { AccountConnections } from './AccountConnections'
 import { PaletteEditor } from './PaletteEditor'
 import {
   formatChapterLabel,
   trimDisplayCells,
+  type ArtworkStatus,
   type BackendEvent,
   type CommandCatalogResult,
   type CommandCatalogSnapshot,
@@ -33,9 +37,11 @@ import {
   type UpdateState,
 } from './shared'
 
+const appIcon = new URL('../res/mariana-wave.png', import.meta.url).href
+const TerminalSurface = lazy(() => import('./TerminalSurface').then(({ TerminalSurface }) => ({ default: TerminalSurface })))
 const TIMER_PRESETS = [15, 30, 45, 60, 90]
 
-type MediaView = 'queue' | 'playlists' | 'albums' | 'downloads'
+type MediaView = 'queue' | 'playlists' | 'albums' | 'downloads' | 'audio'
 
 type QueueNode = {
   type: 'group' | 'item'
@@ -81,6 +87,10 @@ function quoteCommand(value: string): string {
   return `"${value.replaceAll('"', '""')}"`
 }
 
+function queueTitle(value = ''): string {
+  return /^(?:[a-z]:[\\/]|\\\\|\/|file:\/\/)/i.test(value) ? value.split(/[\\/]/).at(-1) || value : value
+}
+
 function QueueTree({ nodes }: { nodes: QueueNode[] }) {
   if (!nodes.length) return <p className="empty-state">The queue is empty.</p>
   return (
@@ -89,7 +99,7 @@ function QueueTree({ nodes }: { nodes: QueueNode[] }) {
         <li key={node.id} className={node.active ? 'active' : ''}>
           <span className={`queue-node ${node.type}`}>
             <code>{node.path}</code>
-            <strong>{node.type === 'group' ? node.name : node.title}</strong>
+            <strong title={node.type === 'item' ? node.title : undefined}>{node.type === 'group' ? node.name : queueTitle(node.title)}</strong>
             {node.artist && <small>{node.artist}</small>}
             {node.type === 'group' && <small>{node.strategy}{node.atomic ? ' / atomic' : ''}</small>}
           </span>
@@ -122,12 +132,17 @@ export default function App() {
   const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [homepage, setHomepage] = useState<HomepageProjection | null>(null)
   const [homeVideo, setHomeVideo] = useState<LocalVideoStatus | null>(null)
-  const [homeOpen, setHomeOpen] = useState(false)
+  const [homeOpen, setHomeOpen] = useState(true)
+  const [consoleVisited, setConsoleVisited] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [librarySearch, setLibrarySearch] = useState({ query: '', revision: 0, focus: false })
+  const commandInput = useRef<HTMLInputElement>(null)
+  const [homeArtwork, setHomeArtwork] = useState<ArtworkStatus | null>(null)
+  const viewChosen = useRef(false)
   const [homeSettingsOpen, setHomeSettingsOpen] = useState(false)
   const [homeRefreshing, setHomeRefreshing] = useState(false)
   const [homeConfiguring, setHomeConfiguring] = useState(false)
   const [homeError, setHomeError] = useState<string | null>(null)
-  const homeButtonRef = useRef<HTMLButtonElement>(null)
   const [strudel, setStrudel] = useState<StrudelProjection | null>(null)
   const [strudelOpen, setStrudelOpen] = useState(false)
   const [accountsOpen,setAccountsOpen] = useState(false)
@@ -182,6 +197,7 @@ export default function App() {
   const [albumQuery, setAlbumQuery] = useState('')
   const [downloads, setDownloads] = useState<DownloadSummary[]>([])
   const theme = useMemo(() => resolveTheme(palette), [palette])
+  const backendFailed = backendState === 'error' || backendState === 'stopped'
   const style = useMemo(() => themeStyle(theme), [theme])
 
   useEffect(() => {
@@ -210,13 +226,19 @@ export default function App() {
     let hotspotsEventReceived = false
     let homepageEventReceived = false
     let homeVideoEventReceived = false
+    let artworkEventReceived = false
+    let lifecycleEventReceived = false
     let homepageInitialized = false
     let active = true
     const receiveHomepage = (value: unknown) => {
       const projected = projectHomepage(value)
       if (!projected) return false
       setHomepage(projected)
-      if (projected.open_requested || (!homepageInitialized && projected.show_on_startup)) setHomeOpen(true)
+      if (projected.open_requested) setHomeOpen(true)
+      else if (!homepageInitialized && !viewChosen.current) {
+        setHomeOpen(projected.show_on_startup)
+        if (!projected.show_on_startup) setConsoleVisited(true)
+      }
       homepageInitialized = true
       return true
     }
@@ -238,12 +260,12 @@ export default function App() {
       setPlaybackStatus(projected)
       return true
     }
-    void window.mariana.backend.snapshot().then((snapshot) => {
+    const loadSnapshot = () => void window.mariana.backend.snapshot().then((snapshot) => {
       if (!active) return
-      if (snapshot.ready) {
+      if (!lifecycleEventReceived && snapshot.ready) {
         setBackendState('ready')
         setBackendDiagnostic(null)
-      } else if (snapshot.diagnostic) {
+      } else if (!lifecycleEventReceived && snapshot.diagnostic) {
         setBackendState('error')
         setBackendDiagnostic(snapshot.diagnostic)
       }
@@ -254,13 +276,16 @@ export default function App() {
       if (!hotspotsEventReceived) setHotspots(projectPlaybackHotspots(snapshot.hotspots))
       if (!homepageEventReceived) receiveHomepage(snapshot.homepage)
       if (!homeVideoEventReceived) setHomeVideo(projectLocalVideo(snapshot.video))
+      if (!artworkEventReceived) setHomeArtwork(projectArtworkStatus(snapshot.artwork))
     })
     const backend = window.mariana.backend.onEvent((event: BackendEvent) => {
       if (event.event === 'starting') {
+        lifecycleEventReceived = true
         homepageEventReceived = true
         homepageInitialized = false
         setHomepage(null)
-        setHomeOpen(false)
+        artworkEventReceived = true
+        setHomeArtwork(null)
         setHomeSettingsOpen(false)
         setHomeError(null)
         homeVideoEventReceived = true
@@ -274,12 +299,14 @@ export default function App() {
         receivePlaybackStatus(null)
       }
       if (event.event === 'ready') {
+        lifecycleEventReceived = true
         setBackendState('ready')
         setBackendDiagnostic(null)
         const name = String(event.payload.theme || '')
         if (isThemeName(name)) setPalette(selection(name, event.payload.theme_colors))
       }
       if (event.event === 'fatal-error') {
+        lifecycleEventReceived = true
         seekRequestEpoch.current += 1
         seekPendingRef.current = false
         setSeekPending(false)
@@ -292,6 +319,13 @@ export default function App() {
         )
       }
       if (event.event === 'homepage' && receiveHomepage(event.payload)) homepageEventReceived = true
+      if (event.event === 'artwork') {
+        const next = projectArtworkStatus(event.payload)
+        if (next) {
+          artworkEventReceived = true
+          setHomeArtwork(next)
+        }
+      }
       if (event.event === 'video') {
         const next = projectLocalVideo(event.payload)
         if (next) {
@@ -310,7 +344,12 @@ export default function App() {
       }
       if (event.event === 'desktop-open') {
         const panel = event.payload.panel
-        if (panel === 'queue' || panel === 'playlists' || panel === 'albums' || panel === 'downloads') {
+        if (panel === 'console') {
+          viewChosen.current = true
+          setConsoleVisited(true)
+          setLibraryOpen(false)
+          setHomeOpen(false)
+        } else if (panel === 'queue' || panel === 'playlists' || panel === 'albums' || panel === 'downloads') {
           setMediaView(panel)
           setMediaOpen(true)
         } else if (panel === 'sleep') setTimerOpen(true)
@@ -366,6 +405,10 @@ export default function App() {
         const name = String(event.payload.name || '')
         if (isThemeName(name)) setPalette(selection(name, event.payload.colors))
       }
+      if (event.event === 'publisher-blocked' && typeof event.payload.url === 'string') {
+        const viewer = (window as Window & { MarianaPublisherViewer?: { blocked(url: string): void } }).MarianaPublisherViewer
+        viewer?.blocked(event.payload.url)
+      }
       if (event.event === 'desktop-notice') {
         setDesktopNotice(
           event.payload.message === 'System tray is unavailable; the close button will quit Mariana'
@@ -376,9 +419,10 @@ export default function App() {
     })
     const updater = window.mariana.updates.onState(setUpdate)
     const exited = window.mariana.terminal.onExit((event) => {
+      lifecycleEventReceived = true
       if (!event.intentional) {
         setBackendState('stopped')
-        setBackendDiagnostic('Backend process stopped')
+        setBackendDiagnostic(previous => previous || 'Backend process stopped')
         return
       }
       const currentTabs = tabsRef.current
@@ -399,17 +443,21 @@ export default function App() {
       void window.mariana.terminal.restart()
     })
     const shortcut = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p') {
+      if (libraryView.commandShortcut(event) && commandInput.current) {
+        event.preventDefault()
+        commandInput.current.focus()
+      } else if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'p') {
         event.preventDefault()
         setTimerOpen((open) => !open)
       }
     }
     window.addEventListener('keydown', shortcut)
+    loadSnapshot()
     return () => { active = false; backend(); updater(); exited(); window.removeEventListener('keydown', shortcut) }
   }, [])
 
   useEffect(() => {
-    if (!autocompleteOpen) return
+    if (!autocompleteOpen || isInlineFind(autocompleteRequest.typedPrefix)) return
     const request = autocompleteRequest
     let cancelled = false
     const cachedCatalog = autocompleteCatalogRef.current
@@ -459,19 +507,66 @@ export default function App() {
   }, [autocompleteOpen, autocompleteRequest])
 
   const closeHomepage = () => {
+    viewChosen.current = true
+    setConsoleVisited(true)
+    setLibraryOpen(false)
     setHomeOpen(false)
     setHomeSettingsOpen(false)
-    requestAnimationFrame(() => homeButtonRef.current?.focus())
   }
 
-  const openHomepage = async () => {
-    if (homeOpen) { closeHomepage(); return }
+  const openHomepage = () => {
+    viewChosen.current = true
+    setLibraryOpen(false)
+    setHomeOpen(true)
+  }
+
+  const openLibrary = (query?: string, focus = false) => {
+    viewChosen.current = true
+    setLibraryOpen(true)
+    setMediaOpen(false)
+    if (query !== undefined) setLibrarySearch(current => ({ query, revision: current.revision + 1, focus }))
+  }
+
+  const setOnlineArtwork = async (enabled: boolean) => {
     setHomeError(null)
+    setHomeConfiguring(true)
     try {
-      const result = await window.mariana.backend.homepageOpen()
-      if (!result.ok) setDesktopNotice(result.error || 'Home is unavailable')
+      const result = await window.mariana.backend.artworkConfigure(enabled)
+      if (!result.ok) setHomeError(result.error || 'Could not update artwork settings')
     } catch {
-      setDesktopNotice('Home is unavailable')
+      setHomeError('Could not update artwork settings')
+    } finally {
+      setHomeConfiguring(false)
+    }
+  }
+
+  const [transportBusy, setTransportBusy] = useState(false)
+  const [transportError, setTransportError] = useState('')
+  const playing = playbackStatus?.state === 'playing' || playbackStatus?.state === 'crossfading'
+  const activeTrack = !!playbackStatus?.media_id && (playing || playbackStatus.state === 'paused')
+  const idle = !playbackStatus || ['idle', 'failed'].includes(playbackStatus.state)
+  const canControl = backendState === 'ready' && !transportBusy
+  const queueReady = (playbackStatus?.queue_count || queueCount) > 0
+  const controlFlowPlayback = async (action: 'toggle' | 'previous' | 'next') => {
+    const status = playbackStatusRef.current
+    if (!canControl) return
+    setTransportError('')
+    if (idle && action === 'toggle' && !queueReady) {
+      openLibrary()
+      return
+    }
+    setTransportBusy(true)
+    try {
+      const backend = window.mariana.backend
+      const operation = action === 'toggle' ? (status?.state === 'paused' ? 'play' : 'pause') : action
+      const result = idle && action === 'toggle'
+        ? await backend.startQueue()
+        : status?.media_id && activeTrack ? await backend[operation](status.media_id) : null
+      if (!result?.ok) setTransportError(result?.error || 'Playback changed. Try again.')
+    } catch {
+      setTransportError('Playback controls unavailable. Restart Mariana.')
+    } finally {
+      setTransportBusy(false)
     }
   }
 
@@ -525,6 +620,26 @@ export default function App() {
     if (!result.ok) setFavoriteError(result.error || 'Favourite update failed')
   }
 
+  const replayPendingRef = useRef(false)
+  const [replayPending, setReplayPending] = useState(false)
+  const [replayFailure, setReplayFailure] = useState<{ mediaId: string; error: string } | null>(null)
+  const replayCurrent = async () => {
+    const mediaId = playbackStatusRef.current?.media_id
+    if (backendState !== 'ready' || !mediaId || replayPendingRef.current) return
+    replayPendingRef.current = true
+    setReplayPending(true)
+    setReplayFailure(null)
+    try {
+      const result = await window.mariana.backend.replay(mediaId)
+      if (!result.ok) setReplayFailure({ mediaId, error: result.error || 'Could not replay this track' })
+    } catch {
+      setReplayFailure({ mediaId, error: 'Replay is unavailable' })
+    } finally {
+      replayPendingRef.current = false
+      setReplayPending(false)
+    }
+  }
+
   const seekPlayback = async (targetSeconds: number, mediaId = playbackStatusRef.current?.media_id) => {
     const status = playbackStatusRef.current
     const validation = validateSeekIntent(
@@ -562,9 +677,9 @@ export default function App() {
     setAutocompleteRequest(request)
     setAutocompleteProjection(null)
     setAutocompleteActiveIndex(0)
-    setAutocompletePending(true)
     setAutocompleteError(false)
-    setAutocompleteOpen(true)
+    setAutocompletePending(!isInlineFind(typedPrefix) && !isNumberCommand(typedPrefix))
+    setAutocompleteOpen(!isNumberCommand(typedPrefix))
   }
 
   const closeCommandSuggestions = () => {
@@ -614,6 +729,7 @@ export default function App() {
     const id = Math.max(0, ...tabs.map((tab) => tab.id)) + 1
     setTabs((current) => [...current, { id, title: `View ${id}` }])
     setActiveTab(id)
+    closeHomepage()
   }
 
   const closeTab = (id: number) => {
@@ -643,6 +759,7 @@ export default function App() {
     )
     ? autocompleteProjection.suggestions
     : []
+  const showingFind = autocompleteOpen && isInlineFind(autocompleteRequest.typedPrefix)
   const activeSuggestionId = autocompleteOpen && commandSuggestions.length
     ? `command-suggestion-${autocompleteRequest.generation}-${autocompleteActiveIndex}`
     : undefined
@@ -651,29 +768,39 @@ export default function App() {
     if (autocompleteError) return 'Command suggestions unavailable'
     if (!commandSuggestions.length) return 'No command suggestions'
     const label = commandSuggestions.length === 1 ? 'suggestion' : 'suggestions'
-    return `${commandSuggestions.length} command ${label}. Enter selects without running.`
+    return `${commandSuggestions.length} command ${label}. Enter runs your command. Tab completes.`
   })()
 
   return (
     <main className={`app platform-${window.mariana.platform} theme-${themeName}`} style={style}>
       <header className="titlebar">
         <div className="brand" aria-label="Mariana">
-          <span className="brand-mark">M</span><span>mariana</span>
+          <img className="brand-mark" src={appIcon} alt="" /><span>mariana</span>
           <span className={`backend-dot ${backendState}`} title={`Backend: ${backendState}`} />
         </div>
         <div className="title-actions">
-          <div className="command-autocomplete">
+          <div className="command-autocomplete" onBlur={event => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) closeCommandSuggestions()
+          }} onKeyDown={event => {
+            if (event.key === 'Escape') {
+              event.preventDefault()
+              commandInput.current?.focus()
+              closeCommandSuggestions()
+            }
+          }}>
             <span aria-hidden="true">&gt;</span>
             <input
+              ref={commandInput}
               role="combobox"
-              aria-label="Command suggestions"
+              aria-label="Explore commands"
+              aria-keyshortcuts="/ Control+k Meta+k"
               aria-autocomplete="list"
-              aria-haspopup="listbox"
+              aria-haspopup={showingFind ? "dialog" : "listbox"}
               aria-expanded={autocompleteOpen}
-              aria-controls={autocompleteOpen ? 'command-suggestion-list' : undefined}
+              aria-controls={showingFind ? 'command-find-results' : autocompleteOpen ? 'command-suggestion-list' : undefined}
               aria-activedescendant={activeSuggestionId}
               aria-busy={autocompletePending || undefined}
-              aria-describedby={autocompleteOpen ? 'command-suggestion-status' : undefined}
+              aria-describedby={autocompleteOpen && !showingFind ? 'command-suggestion-status' : undefined}
               autoComplete="off"
               spellCheck={false}
               placeholder="Explore commands"
@@ -681,17 +808,36 @@ export default function App() {
               onFocus={() => {
                 if (!autocompleteOpen) requestCommandSuggestions(autocompleteRequestRef.current.typedPrefix)
               }}
-              onBlur={() => {
-                if (autocompleteOpen) closeCommandSuggestions()
-              }}
               onChange={(event) => requestCommandSuggestions(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Escape') {
+                if (event.nativeEvent.isComposing) return
+                if (event.key === 'Enter') {
                   event.preventDefault()
+                  const line = event.currentTarget.value.trim()
+                  if (!line) return
+                  if (backendState !== 'ready') {
+                    setDesktopNotice('The player is still starting. Press Enter again when ready.')
+                    return
+                  }
+                  if (showingFind && /^[rl]?f(?:ind)?\s/i.test(line)) {
+                    sendCommand(line)
+                    return
+                  }
                   closeCommandSuggestions()
+                  sendCommand(line)
+                  const cleared = {...autocompleteRequestRef.current, typedPrefix: ''}
+                  autocompleteRequestRef.current = cleared
+                  setAutocompleteRequest(cleared)
                   return
                 }
-                if (event.key === 'Enter' || (event.key === 'Tab' && !event.shiftKey && commandSuggestions.length)) {
+                if (showingFind) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault()
+                    document.querySelector<HTMLButtonElement>('#command-find-results button:enabled')?.focus()
+                  }
+                  return
+                }
+                if (event.key === 'Tab' && !event.shiftKey && commandSuggestions.length) {
                   event.preventDefault()
                   const suggestion = commandSuggestions[autocompleteActiveIndex]
                   if (suggestion) acceptCommandSuggestion(suggestion.key, autocompleteRequest)
@@ -714,7 +860,9 @@ export default function App() {
                 }
               }}
             />
-            {autocompleteOpen && (
+            <kbd className="command-shortcut" aria-hidden="true">/</kbd>
+            {showingFind && <InlineFind key={autocompleteRequest.typedPrefix} line={autocompleteRequest.typedPrefix} playback={playbackStatus} />}
+            {autocompleteOpen && !showingFind && (
               <div className="command-suggestion-popover">
                 <p
                   id="command-suggestion-status"
@@ -768,13 +916,13 @@ export default function App() {
             <button title="Find previous" aria-label="Find previous" onClick={() => requestSearch('previous')}>↑</button>
             <button title="Find next" aria-label="Find next" onClick={() => requestSearch('next')}>↓</button>
           </div>
-          <select aria-label="Terminal theme" value={themeName} onChange={(event) => {
+          <label className="theme-select"><select aria-label="Terminal theme" value={themeName} onChange={(event) => {
             const value = event.target.value as ThemeName
             setPalette(selection(value))
             sendCommand(`theme ${value}`)
           }}>
             {Object.entries(themes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
-          </select>
+          </select></label>
           <PaletteEditor key={themeName} theme={theme} onSave={(key, color) => sendCommand(`theme color ${key} ${color}`)}
             onReset={() => sendCommand('theme reset')} />
           <button aria-expanded={strudelOpen} onClick={() => {
@@ -783,25 +931,24 @@ export default function App() {
             }).catch(() => setDesktopNotice('The pattern editor could not open.'))
           }}>Strudel</button>
           <button aria-expanded={accountsOpen} onClick={()=>setAccountsOpen(open=>!open)}>Connections</button>
-          <button title="Decrease font" onClick={() => setFontSize((value) => Math.max(10, value - 1))}>A−</button>
-          <button title="Increase font" onClick={() => setFontSize((value) => Math.min(24, value + 1))}>A+</button>
-          <button className={timerStatus.active ? 'active' : ''} onClick={() => setTimerOpen((open) => !open)}>
+          <button title="Decrease terminal font size" aria-label="Decrease terminal font size" onClick={() => setFontSize((value) => Math.max(10, value - 1))}>A−</button>
+          <button title="Increase terminal font size" aria-label="Increase terminal font size" onClick={() => setFontSize((value) => Math.min(24, value + 1))}>A+</button>
+          <button className={timerStatus.active ? 'active' : ''} aria-expanded={timerOpen} onClick={() => setTimerOpen((open) => !open)}>
             ◷ {timerStatus.active ? formatRemaining(timerStatus.remaining_seconds) : 'Sleep'}
           </button>
-          <button className={mediaOpen ? 'active' : ''} aria-label="Open media workspace" onClick={() => setMediaOpen((open) => !open)}>Media</button>
+          <button aria-expanded={mediaOpen} aria-label="Open media workspace" onClick={() => setMediaOpen((open) => !open)}>Media</button>
           <button type="button" aria-label="Open Mini-player" onClick={() => void window.mariana.app.showMiniPlayer()}>Mini</button>
-          <button title="Restart Mariana session" onClick={() => void window.mariana.terminal.restart()}>↻</button>
+          <button title="Restart Mariana session" aria-label="Restart Mariana session" onClick={() => void window.mariana.terminal.restart()}>↻</button>
         </div>
       </header>
 
-      <nav className="tabbar" aria-label="Terminal views">
-        <button type="button" ref={homeButtonRef} className="desktop-home-button" aria-haspopup="dialog"
-          aria-expanded={homeOpen} disabled={backendState !== 'ready'} onClick={() => void openHomepage()}>
-          Home
-        </button>
+      <nav className="tabbar" aria-label="Player view">
+        <button type="button" className="desktop-home-button" aria-pressed={homeOpen && !libraryOpen} onClick={openHomepage}>Flow</button>
+        <button type="button" className="desktop-home-button" aria-pressed={libraryOpen} onClick={() => openLibrary()}>Library</button>
+        <button type="button" className="desktop-home-button" aria-pressed={!homeOpen && !libraryOpen} onClick={closeHomepage}>Console</button>
         {tabs.map((tab) => (
           <div key={tab.id} className={`terminal-tab ${activeTab === tab.id ? 'active' : ''}`}>
-            <button role="tab" aria-selected={activeTab === tab.id} onClick={() => setActiveTab(tab.id)}>{tab.title}</button>
+            <button role="tab" aria-selected={activeTab === tab.id} onClick={() => { setActiveTab(tab.id); closeHomepage() }}>{tab.title}</button>
             {tabs.length > 1 && <button className="tab-close" aria-label={`Close ${tab.title}`} onClick={() => closeTab(tab.id)}>×</button>}
           </div>
         ))}
@@ -809,29 +956,86 @@ export default function App() {
         <span>Shared Mariana session</span>
       </nav>
 
-      <section className="terminal-frame">
-        <div className="terminal-lights" aria-hidden="true"><i /><i /><i /></div>
-        {tabs.map((tab) => (
-          <div key={tab.id} className="terminal-pane" hidden={activeTab !== tab.id}>
-            <TerminalSurface theme={theme} fontSize={fontSize} reducedMotion={reducedMotion} tabId={tab.id} interactive={!homeOpen} />
-          </div>
-        ))}
-      </section>
+      <div className="desktop-player-view">
+        {(!homeOpen || consoleVisited) && <section className="terminal-frame mariana-desktop-terminal" aria-label="Mariana terminal" aria-hidden={homeOpen || libraryOpen || undefined} inert={homeOpen || libraryOpen}>
+          <div className="terminal-lights" aria-hidden="true"><i>›_</i><span>Mariana Console</span></div>
+          <Suspense fallback={<p role="status">Opening console…</p>}>{tabs.map((tab) => (
+            <div key={tab.id} className="terminal-pane" hidden={activeTab !== tab.id}>
+              <TerminalSurface theme={theme} fontSize={fontSize} reducedMotion={reducedMotion} tabId={tab.id} interactive={!homeOpen && !libraryOpen} />
+            </div>
+          ))}</Suspense>
+        </section>}
 
-      <footer className="statusbar">
-        <ListeningControls key={backendState} ready={backendState === 'ready'} status={playbackStatus}
-          seekEnabled={seekEnabled && !seekPending} onSeek={(target) => void seekPlayback(target)} />
-        <PlaybackStatusBar
-          status={playbackStatus}
-          unavailableReason={backendDiagnostic}
-          favoritePending={favoritePending}
-          favoriteError={favoriteError}
-          onToggleFavorite={() => void toggleFavorite()}
-          seekError={seekError}
-          timeline={playbackStatus && <PlaybackTimeline status={playbackStatus} seekEnabled={seekEnabled}
-            seekPending={seekPending} snapChapters={snapChapters} hotspots={hotspots}
-            onSeek={(targetSeconds, mediaId) => void seekPlayback(targetSeconds, mediaId)} />}
-        />
+        {backendFailed && (homeOpen || libraryOpen) && (
+          <section className="backend-failure" role="alert">
+            <h2>Mariana’s player is unavailable</h2>
+            <p>{backendDiagnostic || 'The local player stopped.'}</p>
+            <button type="button" onClick={closeHomepage}>Open Console</button>
+          </section>
+        )}
+        {!backendFailed && libraryOpen && <LibraryWorkspace ready={backendState === 'ready'} search={librarySearch} />}
+        {!backendFailed && homeOpen && !libraryOpen && (
+          <div className="desktop-flow-view">
+            <HomepagePanel homepage={homepage} error={homeError} refreshing={homeRefreshing}
+              onClose={closeHomepage} onRefresh={() => void refreshHomepage()}
+              onOpenSettings={() => setHomeSettingsOpen((open) => !open)}
+              onEnableDiscovery={() => void configureHomepage('online', true)}
+              onOpenLink={(link) => { void window.mariana.openExternal(link).catch(() => setHomeError('Could not open this source')) }}
+              loadImage={window.mariana.backend.homepageImageData}
+              selectionApi={window.mariana.backend} backendReady={backendState === 'ready'}
+              playback={playbackStatus} video={homeVideo} reducedMotion={reducedMotion}
+              artwork={homeArtwork} loadArtwork={window.mariana.backend.artworkData}
+              onTransport={(action) => void controlFlowPlayback(action)}
+              onOpenLibrary={() => openLibrary()}
+              onOpenMedia={(view = 'queue') => { setMediaView(view); setMediaOpen(true) }}
+              active={!strudelOpen && !accountsOpen}
+              settings={homeSettingsOpen ? (
+                <fieldset className="homepage-settings" disabled={!homepage || homeConfiguring}>
+                  <legend>Home settings</legend>
+                  <label><input type="checkbox" checked={Boolean(homepage?.show_on_startup)}
+                    onChange={(event) => void configureHomepage('startup', event.target.checked)} /> Open in Flow</label>
+                  <label><input type="checkbox" checked={Boolean(homepage?.online_enabled)}
+                    onChange={(event) => void configureHomepage('online', event.target.checked)} /> Enable online discovery</label>
+                  <label><input type="checkbox" disabled={!homeArtwork} checked={Boolean(homeArtwork?.automatic_online)}
+                    onChange={(event) => void setOnlineArtwork(event.target.checked)} /> Fetch artwork for current tracks</label>
+                </fieldset>
+              ) : undefined}
+            />
+          </div>
+        )}
+      </div>
+
+      <footer className="statusbar" aria-label="Playback and player status">
+        <div className="desktop-player-row">
+          <div className="desktop-transport" role="group" aria-label="Player controls">
+            <button type="button" aria-label="Previous track" title="Previous track" disabled={!canControl || !activeTrack}
+              onClick={() => void controlFlowPlayback('previous')}><PlayerIcon name="previous" /></button>
+            <button type="button" aria-label={playing ? 'Pause' : 'Play'} disabled={!canControl || !(activeTrack || idle)}
+              title={idle ? (queueReady ? 'Play the first queue item' : 'Choose a track from Library') : playing ? 'Pause' : 'Play'}
+              onClick={() => void controlFlowPlayback('toggle')}><PlayerIcon name={playing ? 'pause' : 'play'} /></button>
+            <button type="button" aria-label="Next track" title="Next track" disabled={!canControl || !activeTrack}
+              onClick={() => void controlFlowPlayback('next')}><PlayerIcon name="next" /></button>
+          </div>
+          <PlaybackStatusBar
+            status={playbackStatus}
+            unavailableReason={backendDiagnostic}
+            favoritePending={favoritePending}
+            favoriteError={favoriteError}
+            onToggleFavorite={() => void toggleFavorite()}
+            reducedMotion={reducedMotion}
+            artwork={homeArtwork?.media_id === playbackStatus?.media_id ? homeArtwork : null}
+            loadArtwork={window.mariana.backend.artworkData}
+            activity={hotspots?.media_id === playbackStatus?.media_id ? hotspots?.activity : undefined}
+            onReplay={() => void replayCurrent()}
+            replayDisabled={backendState !== 'ready' || replayPending || seekPending}
+            seekError={replayFailure && replayFailure.mediaId === playbackStatus?.media_id ? replayFailure.error : seekError}
+            timeline={playbackStatus && <PlaybackTimeline status={playbackStatus} seekEnabled={seekEnabled}
+              seekPending={seekPending} snapChapters={snapChapters} hotspots={hotspots}
+              onSeek={(targetSeconds, mediaId) => void seekPlayback(targetSeconds, mediaId)} />}
+          />
+        </div>
+        {transportError && <div role="status">{transportError} <button type="button"
+          onClick={() => setTransportError('')}>Dismiss</button></div>}
         <div className="statusbar-operations" aria-label="Desktop operational status">
           <MediaStudio ready={backendState === 'ready'} status={playbackStatus} />
           <span><b>PTY</b> {backendState}</span><span>{window.mariana.platform}</span>
@@ -871,28 +1075,6 @@ export default function App() {
         </div>
       </footer>
 
-      {homeOpen && (
-        <div className="homepage-backdrop">
-          <HomepagePanel homepage={homepage} error={homeError} refreshing={homeRefreshing}
-            onClose={closeHomepage} onRefresh={() => void refreshHomepage()}
-            onOpenSettings={() => setHomeSettingsOpen((open) => !open)}
-            onOpenLink={(link) => { void window.mariana.openExternal(link).catch(() => setHomeError('Could not open this source')) }}
-            loadImage={window.mariana.backend.homepageImageData}
-            selectionApi={window.mariana.backend} backendReady={backendState === 'ready'}
-            playback={playbackStatus} video={homeVideo} reducedMotion={reducedMotion}
-            active={!strudelOpen && !accountsOpen}
-            settings={homeSettingsOpen ? (
-              <fieldset className="homepage-settings" disabled={!homepage || homeConfiguring}>
-                <legend>Home settings</legend>
-                <label><input type="checkbox" checked={Boolean(homepage?.show_on_startup)}
-                  onChange={(event) => void configureHomepage('startup', event.target.checked)} /> Show Home on startup</label>
-                <label><input type="checkbox" checked={Boolean(homepage?.online_enabled)}
-                  onChange={(event) => void configureHomepage('online', event.target.checked)} /> Enable online discovery</label>
-              </fieldset>
-            ) : undefined}
-          />
-        </div>
-      )}
       {strudelOpen && <div className="studio-backdrop"><StrudelPanel projection={strudel} api={window.mariana.backend} onClose={() => setStrudelOpen(false)} /></div>}
       {accountsOpen && <AccountConnections close={()=>setAccountsOpen(false)} />}
       {timerOpen && (
@@ -930,18 +1112,22 @@ export default function App() {
         </aside>
       )}
       {mediaOpen && (
-        <aside className="media-drawer" aria-label="Queue playlists albums and downloads">
+        <aside className="media-drawer" aria-label="Media workspace">
           <div className="popover-heading">
             <strong>Media workspace</strong>
             <button aria-label="Close media workspace" onClick={() => setMediaOpen(false)}>Close</button>
           </div>
           <nav aria-label="Media workspace sections">
-            {(['queue', 'playlists', 'albums', 'downloads'] as MediaView[]).map((view) => (
+            {(['queue', 'playlists', 'albums', 'downloads', 'audio'] as MediaView[]).map((view) => (
               <button key={view} className={mediaView === view ? 'active' : ''} onClick={() => setMediaView(view)}>
                 {view[0].toUpperCase() + view.slice(1)}
               </button>
             ))}
           </nav>
+          {mediaView === 'audio' && (
+            <ListeningControls key={backendState} ready={backendState === 'ready'} status={playbackStatus}
+              seekEnabled={seekEnabled && !seekPending} onSeek={(target) => void seekPlayback(target)} />
+          )}
           {mediaView === 'queue' && (
             <section aria-label="Queue tree">
               <div className="drawer-actions">

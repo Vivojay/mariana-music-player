@@ -15,6 +15,7 @@ from .artist_catalogues import apple_country, apple_id, apple_rows
 
 PREFIX = "artist.follow."
 NEWS_FEEDS = (
+    ("Pitchfork", "https://pitchfork.com/feed/feed-news/rss"),
     ("BrooklynVegan", "https://www.brooklynvegan.com/feed/"),
     ("Louder Than War", "https://louderthanwar.com/feed/"),
     ("GoldFlakePaint", "https://goldflakepaint.ghost.io/rss/"),

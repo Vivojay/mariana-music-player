@@ -108,6 +108,9 @@ def make_value_provider(runtime=None):
     """Bind to an already initialized player. No credential store or live API is consulted."""
     def candidates(kind, prefix, tokens):
         kind = kind.removeprefix("optional-")
+        if kind == "find-preview":
+            preview = getattr(runtime, "_preview_find", None)
+            return preview(tokens) if preview else ()
         command = tuple(str(token).casefold() for token in tokens[:2])
         library_count = len(getattr(runtime, "_sound_files", ()))
         if kind in {"file-or-library-index", "media", "media-reference", "library-index or path or relative reference",

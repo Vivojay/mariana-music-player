@@ -6,7 +6,7 @@ import test from 'node:test';
 const src = name => readFileSync(new URL('../web/player/'+name, import.meta.url),'utf8');
 function render(config, data, blockSize = 128) {
   let Processor;
-  vm.runInNewContext(src('effect-worklet.js'),{AudioWorkletProcessor:class {constructor(){this.port={};}},
+  vm.runInNewContext(src('effect-worklet.js'),{AudioWorkletProcessor:class {constructor(){this.port={messages:[],postMessage(message){this.messages.push(message);}};}},
     registerProcessor:(_,p)=>{Processor=p;},sampleRate:48000});
   const p=new Processor();p.port.onmessage({data:config});
   const result=new Float32Array(data.length);
@@ -40,19 +40,104 @@ test('voice pitch correction and octave shift affect audio',()=>{
   for(let i=24000;i<48000;i++) if(result[i-1]<0 && result[i]>=0) crossings++;
   assert.ok(Math.abs(crossings*2-440)<8);
   const {p}=render({tune:100},tone(451));
-  assert.ok(Math.abs(p.correction-12*Math.log2(440/451))<.045);
+  assert.ok(Math.abs(p.stages[0].stage.correction-12*Math.log2(440/451))<.045);
 });
 test('rack commands reach local player, restore a profile-scoped save and report unavailable mic',async()=>{
   let calls=[],stored={};
   const window={addEventListener(){},MarianaSpeech:{async setRack(audio,config){calls.push(config);return true;}},
     MarianaProfiles:{key:s=>'named:'+s}};
   vm.runInNewContext(src('effect-studio.js'),{window,URL,navigator:{},document:{currentScript:{src:'https://localhost/effect-studio.js'}},
-    localStorage:{getItem:k=>stored[k],setItem:(k,v)=>stored[k]=v}});
+    localStorage:{getItem:k=>stored[k],setItem:(k,v)=>stored[k]=v},
+    MarianaFxCatalogue:{groups:{Factory:{dry:{},choir:{chorus:62,room:33}}},
+      controls:{chorus:[0,100,0],room:[0,100,0],mix:[0,100,100]}}});
   const studio=window.MarianaEffects.mount(()=>null,{addEventListener(){}},()=>null);
-  await studio.command(['preset','choir']);await studio.command(['save','room1']);
+  await studio.command(['preset','choir']);
+  await studio.command(['add','choir']);
+  await studio.command(['set','mix','40','2']);
+  await studio.command(['move','2','1']);
+  await studio.command(['bypass','2']);
+  await studio.command(['save','room1']);
   await studio.command(['off']);await studio.command(['load','room1']);
-  assert.equal(calls.at(-1).chorus,62);
+  const restored=calls.at(-1).layers;
+  assert.equal(restored[0].rack.mix,40);
+  assert.equal(restored[0].rack.chorus,62);
+  assert.equal(restored[1].bypass,true);
+  stored['named:mariana.fx.old']='{"chorus":15}';
+  await studio.command(['load','old']);
+  assert.equal(calls.at(-1).layers[0].rack.chorus,15);
   assert.ok(Object.hasOwn(stored,'named:mariana.fx.room1'));
   await assert.rejects(studio.command(['set','room','NaN']));
   await assert.rejects(studio.command(['mic','on']),/localhost or HTTPS/);
+});
+
+
+test('convolution keeps its arrival time and feedback reverb outlasts early reflections',()=>{
+  const signal=new Float32Array(48000);
+  signal[0]=.6;
+  const impulse=render({convolve:100},signal).result;
+  assert.ok(Math.abs(impulse[192]-.162)<1e-5);
+  const room=render({reverb:100,reverb_decay:4},signal);
+  assert.ok(room.result.subarray(24000).some(x=>Math.abs(x)>.0001));
+  assert.ok(room.p.port.messages.some(message=>message.meters.some(([,input])=>input>.59)));
+});
+
+function bin(data,hz) {
+  let real=0, imag=0;
+  for (let i=data.length/2;i<data.length;i++) {
+    const phase=2*Math.PI*i*hz/48000;
+    real+=data[i]*Math.cos(phase);
+    imag+=data[i]*Math.sin(phase);
+  }
+  return Math.hypot(real,imag);
+}
+
+test('formant-only worklet moves spectral peaks without detuning the harmonics',()=>{
+  const harmonics=Array.from({length:26},(_,i)=>110*(i+1));
+  const data=Float32Array.from({length:24000},(_,i)=>harmonics.reduce((sum,hz,j)=>{
+    const weight=.004+.06*Math.exp(-.5*((hz-700)/120)**2)+.04*Math.exp(-.5*((hz-1650)/165)**2);
+    return sum+weight*Math.sin(i*2*Math.PI*hz/48000+j);
+  },0));
+  const raised=render({formant:3},data).result;
+  const lowered=render({formant:-3},data).result;
+  assert.ok(bin(raised,880)/bin(raised,660)>2*bin(data,880)/bin(data,660));
+  assert.ok(bin(lowered,550)/bin(lowered,770)>2*bin(data,550)/bin(data,770));
+  assert.ok(bin(raised,660)>10*bin(raised,640));
+  assert.ok(raised.every(Number.isFinite));
+});
+
+test('scale tuning locks one voice to an allowed note and reports the correction',()=>{
+  const {p,result}=render({tune:100,tune_key:0,tune_notes:[0,2,4,5,7,9,11],retune_ms:12},tone(466.1638));
+  const stage=p.stages[0].stage;
+  assert.equal(stage.tuning[1],69);
+  assert.ok(Math.abs(stage.correction+1)<.03);
+  assert.ok(bin(result,440)>12*bin(result,466));
+  assert.ok(p.port.messages.some(message=>message.meters.some(([,a,b,voice])=>voice?.[0]?.[1]===69)));
+});
+
+test('vocal settings use the right layer and retain readable choices through saves',async()=>{
+  const calls=[],stored={};
+  const window={addEventListener(){},MarianaSpeech:{async setRack(audio,config){calls.push(config);return true;}}};
+  vm.runInNewContext(src('effect-studio.js'),{window,URL,navigator:{},document:{currentScript:{src:'https://localhost/effect-studio.js'}},
+    localStorage:{getItem:k=>stored[k],setItem:(k,v)=>stored[k]=v},
+    MarianaFxCatalogue:{
+      groups:{Factory:{dry:{},'natural-tune':{tune:70}}},
+      controls:{tune:[0,100,0],formant:[-12,12,0],tune_key:[0,11,0],tune_scale:[0,1,0],preserve_formants:[0,1,0]},
+      choices:{tune_key:['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],
+        tune_scale:['chromatic','minor'],preserve_formants:['off','on']},
+      aliases:{tune_key:{bb:10}},scales:[null,[0,2,3,5,7,8,10]],units:{formant:'st'}
+    }});
+  const studio=window.MarianaEffects.mount(()=>null,{addEventListener(){}},()=>null);
+  await studio.command(['add','natural-tune']);
+  const status=await studio.command(['tune','B♭','minor','2']);
+  assert.match(status,/tune 70.*tune-key A#.*tune-scale minor/);
+  assert.deepEqual([...calls.at(-1).layers[1].rack.tune_notes],[0,2,3,5,7,8,10]);
+  await studio.command(['set','formant','-3','2']);
+  await studio.command(['set','preserve-formants','on','2']);
+  await assert.rejects(studio.command(['set','tune-key','2.5','2']),/Invalid tune-key/);
+  await studio.command(['save','vocal']);
+  await studio.command(['off']);
+  assert.match(await studio.command(['load','vocal']),/formant -3.*preserve-formants on/);
+  assert.equal(calls.at(-1).layers[1].rack.tune_key,10);
+  assert.ok(!('tune_notes' in JSON.parse(stored['mariana.fx.vocal']).layers[1].rack));
+  assert.match(await studio.command(['controls']),/formant: -12–12 st/);
 });

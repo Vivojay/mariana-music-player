@@ -15,6 +15,7 @@ import requests
 PROVIDERS = json.loads(Path(__file__).with_name("connection_providers.json").read_text(encoding="utf-8"))
 LAST_API = "https://ws.audioscrobbler.com/2.0/"
 OAUTH = {
+    "soundcloud": ("https://secure.soundcloud.com/authorize", "https://secure.soundcloud.com/oauth/token", ""),
     "spotify": ("https://accounts.spotify.com/authorize", "https://accounts.spotify.com/api/token",
                 "user-read-private playlist-read-private"),
     "musicbrainz": ("https://musicbrainz.org/oauth2/authorize", "https://musicbrainz.org/oauth2/token", "profile"),
@@ -99,6 +100,8 @@ def authorize(provider, callback, state, verifier):
     params = {"client_key" if provider == "tiktok" else "client_id": key, "scope": OAUTH[provider][2],
               "response_type": "code", "redirect_uri": callback, "state": state,
               "code_challenge_method": "S256", "code_challenge": challenge}
+    if not params["scope"]:
+        del params["scope"]
     if provider in ("youtube", "musicbrainz"):
         params["access_type"] = "offline"
     return OAUTH[provider][0] + "?" + urlencode(params)
@@ -122,6 +125,11 @@ def identity(provider, token):
         uid = clean(row.get("account_id") or row.get("id"))
         handle = clean(row.get("id"))
         name = clean(row.get("display_name") or handle)
+    elif provider == "soundcloud":
+        row = api("GET", "https://api.soundcloud.com/me", headers={"Authorization": "OAuth " + token})
+        uid = clean(row.get("urn")) or clean(str(row.get("id") or ""))
+        handle = clean(row.get("permalink"))
+        name = clean(row.get("username") or handle)
     elif provider == "youtube":
         data = api("GET", "https://www.googleapis.com/youtube/v3/channels", headers=headers,
                    params={"mine": "true", "part": "snippet", "maxResults": 1})
@@ -154,6 +162,11 @@ def listening(provider, account):
         return [clean(t.get("name")) + " · " + clean((t.get("artist") or {}).get("#text"))
                 for t in rows if isinstance(t, dict)]
     headers = {"Authorization": "Bearer " + account["access_token"]}
+    if provider == "soundcloud":
+        data = api("GET", "https://api.soundcloud.com/me/playlists",
+                   headers={"Authorization": "OAuth " + account["access_token"]},
+                   params={"limit": 20, "linked_partitioning": "true", "show_tracks": "false"})
+        return [clean(p.get("title")) for p in data.get("collection", []) if isinstance(p, dict)]
     if provider == "spotify":
         data = api("GET", "https://api.spotify.com/v1/me/playlists", headers=headers, params={"limit": 20})
         return [clean(p.get("name")) for p in data.get("items", []) if isinstance(p, dict)]

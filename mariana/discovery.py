@@ -107,7 +107,7 @@ class DiscoverySelection:
         self._condition.notify_all()
 
     def begin(self, item_id: str, request_id: str, page: int = 0) -> None:
-        is_catalogue = item_id.startswith("catalogue:") and self.catalogue_choices is not None
+        is_catalogue = item_id.startswith(("catalogue:", "local:", "local-summary:")) and self.catalogue_choices is not None
         if (not HANDLE.fullmatch(request_id) or not (is_catalogue or item_id.startswith("release:"))
             or len(item_id) > 128 or type(page) is not int or not 0 <= page < 8 or (page and not is_catalogue)):
             raise ValueError("Release selection request is invalid")
@@ -127,7 +127,8 @@ class DiscoverySelection:
             self._state.pop("has_more", None)
             self._change(
                 "loading", request_id=request_id, item_id=item_id, tracks=[], candidates=[],
-                title="Loading this release edition", artist=None, message=None,
+                title="Loading media choices" if is_catalogue else "Loading this release edition",
+                artist=None, message=None,
             )
             self._schedule("catalogue", (binding[0], page)) if is_catalogue else self._schedule("release", binding[0])
         self._notify()
@@ -207,7 +208,10 @@ class DiscoverySelection:
                 # Provider messages can contain local paths and signed URLs.
                 with self._condition:
                     if not self._closed and generation == self._generation:
-                        self._change("error", candidates=[], message="Could not complete selection; try again")
+                        message = ("Published media is unavailable; try the official website."
+                                   if self._state["item_id"].startswith("catalogue:")
+                                   else "Could not complete selection; try again")
+                        self._change("error", candidates=[], message=message)
             finally:
                 with self._condition:
                     if (not self._closed and generation == self._generation
@@ -237,10 +241,18 @@ class DiscoverySelection:
             with self._condition:
                 if not self._valid(request_id, generation=generation):
                     return
-                self._candidates = {uuid.uuid4().hex: PlaybackCandidate(media, "published-media")
+                local = identifier.startswith(("local:", "local-summary:"))
+                is_station = not local and bool(media_choices) and all(
+                    media.source == MediaSource.RADIO for media in media_choices
+                )
+                match = "saved-media" if local else "published-media"
+                self._candidates = {uuid.uuid4().hex: PlaybackCandidate(media, match)
                                     for media in media_choices[page * 15:(page + 1) * 15]}
+                title = "Rated media" if identifier == "local-summary:favorites" else (
+                    "Your Mariana" if local else "Live radio" if is_station else "Published media choices"
+                )
                 self._change(
-                    "choices", title="Published media choices", page=page,
+                    "choices", title=title, page=page,
                     has_more=(page + 1) * 15 < min(len(media_choices), 120),
                     candidates=[{
                         "id": key, "title": _text(candidate.media.title, "Published media"),
@@ -250,7 +262,10 @@ class DiscoverySelection:
                         "published_at": _text(candidate.media.resolver_data.get("published"), "Date unknown", 100),
                         "explicit": candidate.media.resolver_data.get("explicit") in (True, "true", "yes", "explicit"),
                     } for key, candidate in self._candidates.items()],
-                    message="Publisher order; up to 120 entries. Live radio is not a finite download. Nothing plays until selected.",
+                    message=("Choose a recording to play or queue." if local and self._candidates
+                             else "No saved recording is available." if local
+                             else "Choose Play now to tune in." if is_station
+                             else "Choose an episode from the publisher."),
                 )
         elif operation == "release":
             assert isinstance(argument, str)

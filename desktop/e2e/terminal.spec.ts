@@ -11,8 +11,11 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     page.on('console', (message) => console.log(`[renderer:${message.type()}] ${message.text()}`))
     page.on('pageerror', (error) => console.error(`[renderer:error] ${error.message}`))
     await expect(page).toHaveTitle('Mariana')
-    await expect(page.getByLabel('Mariana command terminal')).toBeVisible({ timeout: 30_000 })
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Flow', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.locator('.terminal-surface')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
+    await expect(page.getByLabel('Mariana command terminal')).toBeVisible({ timeout: 30_000 })
     await expect.poll(
       () => page.evaluate(async () => (await window.mariana.backend.snapshot()).playback?.schema_version),
       { timeout: 10_000 },
@@ -111,6 +114,7 @@ test('preserves PTY controls, history, resize, themes, and session restart', asy
   })
   try {
     const page = await application.firstWindow()
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByLabel('Terminal theme')).toBeVisible()
     for (const theme of ['windows', 'kitty', 'gruvbox', 'aurora']) {
@@ -202,6 +206,7 @@ test('hides window close to tray by default and honors the quit preference', asy
       window?.show()
       window?.focus()
     })
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
     await expect(page.getByLabel('Mariana command terminal')).toBeVisible()
     await page.evaluate(() => window.mariana.terminal.write('sleep status\r'))
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })

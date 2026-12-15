@@ -89,7 +89,8 @@ body[data-mode=flow][data-command-open=true] #player-console {
 }
 body[data-mode=flow] .workspace-area-title {display:block;grid-column:1/-1}
 .workspace-area-title h2,body[data-mode=flow] #local-library-title {font-size:clamp(1.25rem,2.1vw,1.8rem);letter-spacing:-.035em;margin:0}
-body[data-mode=flow] :is(#dj,#strudel-studio,#workspace-discover,#episode-transcript,#clip-panel) {grid-column:1/-1}
+body[data-mode=flow] :is(#dj,#strudel-studio,#workspace-discover,#portable-discovery,#episode-transcript,#clip-panel) {grid-column:1/-1}
+body[data-mode=flow][data-workspace=home] [data-flow-area]:not([data-flow-area=home]),
 body[data-mode=flow][data-workspace=library] [data-flow-area]:not([data-flow-area=library]),
 body[data-mode=flow][data-workspace=discover] [data-flow-area]:not([data-flow-area=discover]),
 body[data-mode=flow][data-workspace=studio] [data-flow-area]:not([data-flow-area=studio]),
@@ -119,3 +120,28 @@ body[data-mode=flow][data-workspace=settings] [data-flow-area]:not([data-flow-ar
   .library-heading {justify-content:start}
   body[data-mode=flow] #status {bottom:8rem}
 }
+
+
+#workspace-home { display: none; }
+body[data-mode=flow][data-workspace=home] #workspace-home {
+  display: block; grid-column: 1/-1; min-width: 0;
+  padding: 0; border: 0; background: transparent; --editorial-dock: var(--dock, 7rem);
+}
+body[data-mode=flow] .workspace-area-title h2 {
+  padding-block-end: .42rem; border-bottom: 1px solid var(--border);
+  font: 600 clamp(1.4rem, 1.05rem + 1.4vw, 2.15rem)/1.15 var(--flow-heading-font);
+  letter-spacing: -.025em;
+}
+body[data-mode=flow] [data-flow-area]:is(section, .listen):not(.local-library, .playback-queue, #workspace-home) {
+  border-radius: .36rem;
+}
+body[data-mode=flow][data-workspace=studio] :is(#fx-heading,#strudel-title,#clip-title),
+body[data-mode=flow][data-workspace=rooms] :is(#jam-title,#voice-title),
+body[data-mode=flow][data-workspace=discover] #catalog-title,
+body[data-mode=flow][data-workspace=settings] .appearance h2 {
+  font: 600 clamp(1.05rem, .95rem + .45vw, 1.45rem)/1.25 var(--flow-heading-font);
+  letter-spacing: -.015em;
+}
+
+body[data-mode=flow] #portable-discovery { padding: 0; border: 0; background: transparent; }
+body[data-mode=flow] #portable-discovery .editorial-sheet { padding: 0; width: 100%; }

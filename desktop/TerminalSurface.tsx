@@ -54,9 +54,9 @@ export function TerminalSurface({ theme, fontSize, reducedMotion, tabId = 1, int
     if (!container.current) return
     const terminal = new Terminal({
       theme: theme.terminal,
-      fontFamily: "'Cascadia Code Variable', 'Cascadia Code', ui-monospace, monospace",
+      fontFamily: "'JetBrains Mono', 'Cascadia Code', 'IBM Plex Mono', ui-monospace, monospace",
       fontSize,
-      lineHeight: 1.18,
+      lineHeight: 1.32,
       letterSpacing: 0,
       cursorBlink: !reducedMotion,
       cursorStyle: 'block',
@@ -80,9 +80,6 @@ export function TerminalSurface({ theme, fontSize, reducedMotion, tabId = 1, int
       const selection = terminal.getSelection()
       if (selection) void window.mariana.clipboard.writeText(selection)
       return false
-    })
-    void window.mariana.terminal.history().then((history) => {
-      if (history) terminal.write(history)
     })
     try {
       const webgl = new WebglAddon()
@@ -126,14 +123,17 @@ export function TerminalSurface({ theme, fontSize, reducedMotion, tabId = 1, int
       window.mariana.terminal.write(data)
     })
     let controlSequenceTail = ''
+    let receivedOutput = false
     const output = window.mariana.terminal.onData((data) => {
       terminal.write(data)
       const text = data.replace(ANSI_ESCAPE, '').replace(/\r/g, '')
       const controlWindow = controlSequenceTail + data
       const clearsTerminal = controlWindow.includes('\u001b[2J') || controlWindow.includes('\u001b[3J')
       controlSequenceTail = clearsTerminal ? '' : controlWindow.slice(-4)
-      setAccessibleOutput((current) => ((clearsTerminal ? '' : current) + text).slice(-8_000))
-    })
+      const replace = !receivedOutput || clearsTerminal
+      receivedOutput = true
+      setAccessibleOutput((current) => ((replace ? '' : current) + text).slice(-8_000))
+    }, true)
     const onSearch = (event: Event) => {
       const raw = (event as CustomEvent<string | SearchRequest>).detail
       const request: SearchRequest = typeof raw === 'string' ? { query: raw } : raw

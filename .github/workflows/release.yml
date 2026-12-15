@@ -36,6 +36,7 @@ jobs:
   build:
     needs: revision
     permissions:
+      actions: read
       contents: read
       id-token: write
       attestations: write
@@ -110,6 +111,11 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+      - name: Stage the Windows DJ companion
+        if: runner.os == 'Windows'
+        run: python tools/decks/stage.py --refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Build standalone Python backend
         run: python -m PyInstaller --clean --noconfirm --distpath dist-backend/${{ matrix.backend }} mariana-cli.spec
       - name: Rebuild native Electron dependencies

@@ -6,8 +6,13 @@
 <title>Mariana — player</title>
 <script defer src="recording-canvas.js"></script>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
-<link rel="stylesheet" href="player.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="accounts.css"><link rel="stylesheet" href="karaoke.css">
+<link rel="stylesheet" href="player.css">
+<link rel="stylesheet" href="editorial-home.css"><link rel="stylesheet" href="publisher-viewer.css">
+<link rel="stylesheet" href="terminal-xterm.css"><link rel="stylesheet" href="terminal-chrome.css">
+<script defer src="terminal-xterm.js"></script><script defer src="terminal-transcript.js"></script>
+<script defer src="publisher-viewer.js"></script><script defer src="editorial-flow.js"></script><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="accounts.css"><link rel="stylesheet" href="karaoke.css">
 <link rel="stylesheet" href="tone-keys.css"><link rel="stylesheet" href="command-input.css">
+<link rel="stylesheet" href="library-view.css"><script defer src="library-view.js"></script>
 <link rel="stylesheet" href="video-filters.css">
 <script defer src="video-presets.js"></script><script defer src="video-filters.js"></script>
 <script defer src="platform.js"></script><script defer src="listener-profiles.js"></script><script defer src="command-grammar.js"></script><script defer src="command-match.js"></script><script defer src="completion-values.js"></script><script defer src="command-input.js"></script>
@@ -22,11 +27,12 @@
 <script defer src="feed-advisories.js"></script>
 <script defer src="companion.js"></script><script defer src="themes.js"></script><script defer src="soundbank-data.js"></script><script defer src="soundbank.js"></script><script defer src="tone-bank.js"></script><script defer src="tone-procedures.js"></script><script defer src="tone.js"></script><script defer src="speech-dsp.js"></script><script defer src="effect-studio.js"></script><script defer src="speech-capture.js"></script><script defer src="karaoke-invite.js"></script><script defer src="karaoke-mix.js"></script><script defer src="karaoke-ttml.js"></script><script defer src="karaoke.js"></script><script defer src="transcripts.js"></script><script defer src="workspace.js"></script><script defer src="player.js"></script><script defer src="directory-data.js"></script><script defer src="account-config.js"></script><script defer src="jams.js"></script><script defer src="accounts.js"></script><script defer src="directory.js"></script><script defer src="catalog.js"></script><script defer src="wall.js"></script>
 </head>
-<body data-mode="console">
-<header class="top"><span class="brand"><i aria-hidden="true">≋</i> Mariana</span>
-<button id="flow-command" type="button" aria-expanded="false" aria-controls="player-console">Commands</button><nav aria-label="Player view"><button data-mode="console" aria-pressed="true">Console</button><button data-mode="flow" aria-pressed="false">Flow</button></nav></header>
+<body data-mode="flow">
+<header class="top"><span class="brand"><img class="flow-brand-icon" src="mariana-brand.png" alt=""> Mariana</span>
+<button id="flow-command" type="button" aria-expanded="false" aria-controls="player-console">Commands</button><nav aria-label="Player view"><button data-mode="flow" aria-pressed="true">Flow</button><button data-mode="console" aria-pressed="false">Console</button></nav></header>
 <aside id="workspace-navigation" aria-label="Flow workspace">
 <div class="workspace-links">
+<button type="button" data-area="home" aria-controls="workspace-home"><span aria-hidden="true">⌂</span> Home</button>
 <button type="button" data-area="library" aria-controls="workspace-library"><span aria-hidden="true">▤</span> Library</button>
 <button type="button" data-area="discover" aria-controls="workspace-discover"><span aria-hidden="true">◈</span> Discover</button>
 <button type="button" data-area="studio" aria-controls="workspace-studio"><span aria-hidden="true">≋</span> Studio</button>
@@ -36,13 +42,16 @@
 <a href="#native-link-title" id="native-navigation">Connect native player <span aria-hidden="true">↗</span></a>
 </aside>
 <main class="player-workspace">
-<section class="console" id="player-console" aria-label="Command console"><div class="console-head">Mariana console</div>
+<section id="workspace-home" tabindex="-1" data-flow-area="home" aria-label="Mariana Home">
+<div id="portable-editorial"></div>
+</section>
+<section class="console" id="player-console" aria-label="Command console"><header class="console-head terminal-chrome"><span class="terminal-mark" aria-hidden="true">›_</span>Mariana Console</header>
 <pre id="transcript" role="log" aria-label="Command history">Type help for commands.</pre>
-<form id="command"><label for="cmd">›</label><input id="cmd" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type a command" aria-label="Player command" aria-describedby="cmd-keys"><button>Run</button><button type="button" id="cmd-history" aria-controls="cmd-suggestions">History</button></form>
+<form id="command"><label for="cmd">›</label><input id="cmd" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go" placeholder="Type a command" aria-label="Player command" aria-describedby="cmd-keys" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd><button>Run</button><button type="button" id="cmd-history" aria-controls="cmd-suggestions">History</button></form>
 <ul id="cmd-suggestions" aria-label="Command suggestions" hidden></ul><p id="cmd-announcement" class="sr" role="status"></p>
 <p id="cmd-keys">Tab completes · ↑ ↓ selects · Esc dismisses</p></section>
 <section class="player player-feature" aria-label="Player">
-<div class="stage"><video id="recording-canvas" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" hidden></video><div id="fallback-cover" class="disc" aria-hidden="true"><i></i></div><div><p class="eyebrow">Now playing</p><h1 id="title">Choose something to play</h1><p id="kind">Music, podcasts &amp; audiobooks</p></div></div>
+<div class="stage"><video id="recording-canvas" muted loop playsinline preload="none" disablepictureinpicture aria-hidden="true" hidden></video><div id="fallback-cover" class="disc" aria-hidden="true"><i></i><div class="portable-sleeve sleeve-art"><div class="sleeve-print"><span class="vinyl-disc"></span><span class="vinyl-jacket"></span></div></div></div><div><p class="eyebrow">Now playing</p><h1 id="title">Choose something to play</h1><p id="kind">Music, podcasts &amp; audiobooks</p></div></div>
 <details class="canvas-control"><summary>Recording canvas</summary>
 <label>Local video <input id="canvas-file" type="file" accept="video/mp4,video/webm" disabled></label>
 <button id="canvas-clear" type="button" disabled>Clear canvas</button>
@@ -60,7 +69,7 @@
 <p id="local-picture-notice" role="status"></p>
 </div>
 <div class="player-dock"><div id="dock-title" class="dock-title" aria-hidden="true"></div><div class="timeline"><span id="elapsed">0:00</span><input type="range" min="0" max="100" value="0" step="0.1" id="seek" aria-label="Playback position" disabled><span id="duration">0:00</span></div>
-<div class="transport"><button id="rew" title="Back 15 seconds">−15 s</button><button id="play" class="primary" disabled>Play</button><button id="fwd" title="Forward 30 seconds">+30 s</button><button id="next">Next</button><button id="clip-open" type="button" aria-controls="clip-panel" aria-expanded="false" disabled>Clip &amp; share</button></div></div>
+<div class="transport"><button type="button" id="previous" data-glyph="previous">Previous</button><button id="rew" title="Back 15 seconds">−15 s</button><button id="play" data-glyph="play" class="primary" disabled>Play</button><button id="fwd" title="Forward 30 seconds">+30 s</button><button id="next" data-glyph="next">Next</button><button id="clip-open" type="button" aria-controls="clip-panel" aria-expanded="false" disabled>Clip &amp; share</button></div></div>
 </section>
 <section data-flow-area="studio" id="clip-panel" aria-labelledby="clip-title" hidden>
 <div class="clip-heading"><div><h2 id="clip-title" tabindex="-1">Clip studio</h2><p id="clip-source"></p></div><button id="clip-close" type="button">Close editor</button></div>
@@ -76,7 +85,9 @@
 <button hidden id="clip-link" type="button">Copy YouTube timestamp link</button><p id="clip-status" role="status"></p>
 <div id="clip-result" hidden><video id="clip-preview" controls playsinline aria-label="Preview your clip"></video><div class="clip-actions"><label id="clip-target-label" hidden>Destination <select id="clip-target"><option value="system">All apps · system share sheet</option></select></label><button id="clip-share" type="button" class="primary">Share clip…</button><a id="clip-download" class="button" download>Download clip</a></div></div>
 </section>
-<div class="workspace-area-title" id="workspace-studio" data-flow-area="studio" tabindex="-1"><h2>Studio</h2></div>
+<div class="workspace-area-title" id="workspace-studio" data-flow-area="studio" tabindex="-1"><h2>Studio</h2><nav class="flow-tool-jumps" aria-label="Studio tools">
+<a href="#dj-title">Decks</a><a href="#fx-heading">Effects</a><a href="#karaoke-title">Karaoke</a>
+<a href="#mic-title">Microphone</a><a href="#strudel-title">Strudel</a></nav></div>
 <section data-flow-area="studio" id="dj" tabindex="-1" aria-labelledby="dj-title">
 <div class="section-head"><h2 id="dj-title" tabindex="-1">DJ studio</h2><button type="button" id="dj-open" aria-expanded="false" aria-controls="dj-studio">Open mixer</button></div>
 <div id="dj-studio" hidden>
@@ -136,17 +147,18 @@
 <div class="dj-actions"><button type="button" id="dj-record">Record master</button><button type="button" id="dj-record-disk" hidden>Record to disk…</button><a id="dj-save" class="button" hidden download>Download WAV</a><button id="dj-share" type="button" hidden>Share WAV…</button></div>
 </div>
 </div></section>
-<section class="local-library" id="workspace-library" tabindex="-1" data-flow-area="library" aria-labelledby="local-library-title">
+<section class="local-library library-view" id="workspace-library" tabindex="-1" data-flow-area="library" aria-labelledby="local-library-title">
 <div class="section-head library-heading">
 <div><h2 id="local-library-title">Local library</h2><p id="library-count" role="status"></p></div>
 <div class="library-import">
-<label class="button primary" for="files">Import files</label><input class="sr" type="file" id="files" accept="audio/*,video/*,.mkv,.m4v,.m4b,.m4a,.flac,.ogg,.opus,.avi,.mov,.webm" multiple>
+<label class="button primary" for="files">Import files</label><input class="sr" type="file" id="files" accept="audio/*,video/*,application/zip,.zip,.mkv,.m4v,.m4b,.m4a,.flac,.ogg,.opus,.avi,.mov,.webm" multiple>
 <label class="button" for="library-folder">Import folder</label><input class="sr" type="file" id="library-folder" webkitdirectory multiple>
 </div></div>
-<div class="library-toolbar"><label>Search library <input id="library-query" type="search" placeholder="Search imported media"></label>
+<div id="browser-listening-history"></div>
+<div class="library-search"><label>Search library <input class="library-query" id="library-query" type="search" maxlength="160" placeholder="Search imported media"></label>
 <label>Media type <select id="library-kind"><option value="all">All media</option><option value="audio">Audio</option><option value="video">Video</option></select></label></div>
-<div id="local-library-rows"></div><div id="library-pages" class="controls" hidden>
-<button type="button" id="library-earlier">Previous page</button><span id="library-page"></span><button type="button" id="library-later">Next page</button></div>
+<ul class="library-results" id="local-library-rows" tabindex="0" aria-label="Matching recordings"></ul>
+<button type="button" id="library-later" hidden>Show more</button>
 </section>
 <section class="library playback-queue" data-flow-area="library" aria-labelledby="queue-heading"><div class="section-head"><h2 id="queue-heading">Play queue</h2></div>
 <details id="forward-panel"><summary>Media forwarding rules</summary>
@@ -182,9 +194,21 @@
 <details id="karaoke-book" hidden><summary>Read lyrics by singer</summary><ol id="karaoke-book-lines"></ol><button id="karaoke-book-prev">Previous verses</button> <button id="karaoke-book-next">More verses</button></details>
 <p id="karaoke-announce" class="sr" aria-live="polite" aria-atomic="true"></p>
 </section>
-<section data-flow-area="studio" class="listen" aria-labelledby="fx-heading"><h2 id="fx-heading">Sound design</h2><div class="controls"><label>Effect preset<select id="fx-preset"></select></label><button type="button" id="fx-mic">Toggle headphone mic monitor</button></div><p id="fx-note" role="status">Local file FX: dry · microphone: off</p></section>
-<div class="workspace-area-title" id="workspace-settings" data-flow-area="settings" tabindex="-1"><h2>Settings</h2></div>
-<section data-flow-area="settings" class="listen"><h2>Listening controls</h2><div class="controls"><label>Playback speed<select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option><option>2.5</option><option>3</option></select></label>
+<section data-flow-area="studio" class="listen" aria-labelledby="fx-heading">
+<h2 id="fx-heading">Sound design</h2>
+<div class="controls"><label>Effect preset <select id="fx-preset"></select></label>
+<button type="button" id="fx-replace">Apply preset</button><button type="button" id="fx-add">Add layer</button>
+<button type="button" id="fx-mic">Toggle headphone mic monitor</button></div>
+<ol id="fx-layers" aria-label="Effect layers in playback order"></ol>
+<div class="controls"><label>Rack name <input id="fx-rack-name" maxlength="40" autocomplete="off"></label>
+<button type="button" id="fx-save">Save rack</button><button type="button" id="fx-load">Load rack</button></div>
+<p id="fx-note" role="status">Local file FX: dry · microphone: off</p>
+<p>FX meter (1.00 = full scale) · <span id="fx-level">No active local signal</span></p>
+</section>
+<div class="workspace-area-title" id="workspace-settings" data-flow-area="settings" tabindex="-1"><h2>Settings</h2><nav class="flow-tool-jumps" aria-label="Settings pages">
+<a href="#appearance-title">Appearance</a><a href="#listening-settings-title">Listening</a>
+<a href="#connections-title">Connections</a><a href="#native-link-title">Native player</a></nav></div>
+<section data-flow-area="settings" class="listen"><h2 id="listening-settings-title">Listening controls</h2><div class="controls"><label>Playback speed<select id="rate"><option>0.75</option><option selected>1</option><option>1.25</option><option>1.5</option><option>1.75</option><option>2</option><option>2.5</option><option>3</option></select></label>
 <label>Soften S sounds<select id="voice" disabled><option value="off">Off</option><option value="gentle">Gentle</option><option value="balanced">Balanced</option><option value="strong">Strong</option></select></label>
 <label>Sleep timer<select id="sleep"><option value="0">Off</option><option value="5">5 minutes</option><option value="15">15 minutes</option><option value="30">30 minutes</option><option value="60">60 minutes</option></select></label>
 <button id="bookmark">Add bookmark</button></div><p id="voice-note">Available for local files.</p><ul id="marks" aria-label="Saved bookmarks"></ul></section>
@@ -214,11 +238,16 @@
 <div id="transcript-tools" hidden><label>Search transcript <input id="transcript-query" type="search" maxlength="200"></label>
 <ol id="transcript-cues"></ol><button type="button" id="transcript-prev">Previous page</button> <button type="button" id="transcript-next">Next page</button></div>
 </section>
-<section data-flow-area="discover" id="workspace-discover" tabindex="-1" class="catalog" aria-labelledby="catalog-title"><h2 id="catalog-title">Podcasts &amp; audiobooks</h2>
+<div class="workspace-area-title" id="workspace-discover" data-flow-area="discover" tabindex="-1">
+<h2>Discover</h2><nav class="flow-tool-jumps" aria-label="Discover sections">
+<a href="#catalog-title">Podcasts &amp; audiobooks</a><a href="#portable-discovery">Music press and festivals</a>
+</nav></div>
+<section data-flow-area="discover" class="catalog" aria-labelledby="catalog-title"><h2 id="catalog-title">Podcasts &amp; audiobooks</h2>
 <form id="catalog-search"><label for="catalog-source" class="sr">Catalog</label><select id="catalog-source" name="catalog"><option value="podcast">Apple Podcasts</option><option value="book">LibriVox</option><option value="podbean">Podbean by title</option><option value="podbean-show">Podbean by slug or URL</option></select>
 <label class="sr" for="catalog-term">Title, Podbean slug or public address</label><input id="catalog-term" name="term" type="search" maxlength="180" required placeholder="Title, show slug or URL"><button>Search</button></form>
 <p role="status" id="catalog-status"></p><ul id="catalog-results"></ul><h3 id="shelf-heading" hidden>Saved shows &amp; books</h3><ul id="catalog-shelf"></ul></section>
-<div class="workspace-area-title" id="workspace-rooms" data-flow-area="rooms" tabindex="-1"><h2>Rooms and community</h2></div>
+<div class="workspace-area-title" id="workspace-rooms" data-flow-area="rooms" tabindex="-1"><h2>Rooms</h2><nav class="flow-tool-jumps" aria-label="Room tools">
+<a href="#jam-title">Listening rooms</a><a href="#voice-title">Voice room</a><a href="#wall-title">Music wall</a></nav></div>
 <section data-flow-area="rooms" class="wall" aria-labelledby="wall-title">
 <div class="section-head"><h2 id="wall-title" tabindex="-1">Music wall</h2><label class="wall-view">View wall <select id="wall-view"></select></label></div>
 <form id="wall-profile"><label>Profile name <input name="name" maxlength="80" required></label><button>Save name</button></form>
@@ -235,6 +264,7 @@
 <div class="wall-actions"><button id="wall-export">Show my JSON</button><a id="wall-download" class="button" hidden download="mariana-wall.json">Download JSON</a><button type="button" id="wall-transfer" hidden>Copy JSON</button>
 <label class="button" for="wall-file">Import JSON file</label><input id="wall-file" class="sr" type="file" accept=".json,application/json,text/json"></div>
 <label>Wall JSON <textarea id="wall-json" rows="4" maxlength="8388608" placeholder="Paste a friend's wall here"></textarea></label><button id="wall-import">Import pasted wall</button></details></section>
+<section data-flow-area="discover" id="portable-discovery" tabindex="-1" aria-label="Music press and festivals"></section>
 <section data-flow-area="discover" class="directory" aria-labelledby="directory-title"><h2 id="directory-title">Culture directory</h2>
 <div class="directory-search"><label>Search sources <input type="search" id="directory-query" maxlength="180" placeholder="Festival, artist, publication…"></label>
 <label>Category <select id="directory-group"><option value="">All sources</option></select></label></div>
@@ -287,7 +317,7 @@
 <a id="voice-external" class="button" target="_blank" rel="noopener noreferrer" hidden>Join in browser</a>
 <button id="voice-leave" type="button" hidden>Leave embedded call</button>
 <p id="voice-status" role="status"></p><div id="voice-frame"></div></details></section>
-<section data-flow-area="settings" class="appearance"><h2>Appearance</h2><label>Theme <select id="theme"></select></label><details><summary>Customize colors</summary><div id="colors" class="colors"></div><button id="reset">Restore preset colors</button></details></section>
+<section data-flow-area="settings" class="appearance"><h2 id="appearance-title">Appearance</h2><label>Theme <select id="theme"></select></label><details><summary>Customize colors</summary><div id="colors" class="colors"></div><button id="reset">Restore preset colors</button></details></section>
 <section data-flow-area="settings" aria-labelledby="native-link-title"><details><summary id="native-link-title">Connect to the native Mariana player</summary>
 <p>For the full command catalog and your computer’s audio output, type <code>web session flow</code> in the Mariana terminal on this computer. Open its invitation or paste it here.</p>
 <form id="native-invitation"><label>Private invitation <input id="native-invitation-url" type="password" required maxlength="200" autocomplete="off"></label>

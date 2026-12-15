@@ -1,53 +1,136 @@
-/* The browser Console uses the same connected editor and a single scrollback. */
-body[data-mode=console] .top {max-width:none;padding:.65rem 1rem}
-body[data-mode=console] #native-workspace {max-width:none;padding:0}
 body[data-mode=console] #native-controls > :not(#native-console),
-body[data-mode=flow] #native-console,
-#native-console[hidden] {display:none}
-body[data-mode=console] #native-workspace #pairing,
-body[data-mode=console] #native-message:not(:empty) {max-width:58rem;margin:1rem auto}
-body[data-mode=console] #native-workspace #native-console {
-  display:flex;flex-direction:column;margin:0;padding:0;min-height:72vh;height:calc(100vh - 4.2rem);
-  border:0;border-radius:0;background:var(--background);color:var(--text);overflow:hidden;
-  font:clamp(.88rem,1.35vw,1.05rem)/1.58 "IBM Plex Mono","Cascadia Code",Consolas,monospace;
-  --terminal-edge:clamp(.7rem,3vw,2.2rem);
+body[data-mode=flow] #native-console { display: none; }
+
+#native-console {
+  display: flex;
+  flex-direction: column;
+  min-height: 24rem;
+  height: calc(100vh - 9.5rem);
+  height: calc(100dvh - 9.5rem);
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: .8rem;
+  background: var(--panel);
+  color: var(--text);
+  --console-pad: clamp(1rem, 2.4vw, 2.4rem);
 }
-#native-console .native-terminal-viewport {
-  flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;
-  padding:var(--terminal-edge);cursor:text;tab-size:4;
+.console-heading {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: .9rem var(--console-pad);
+  background: var(--lilac);
+  color: var(--ink);
+}
+.console-heading h1 { font: 850 clamp(1.65rem, 3.5vw, 3rem)/1.1 var(--display); letter-spacing: -.065em; }
+.console-heading::after {
+  content: "";
+  width: clamp(3rem, 12vw, 9rem);
+  height: 1.4rem;
+  background: repeating-linear-gradient(108deg, transparent 0 5px, var(--ink) 5px 8px, transparent 8px 13px);
+}
+.native-terminal-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--console-pad);
+  background: var(--background);
+  cursor: text;
+  tab-size: 4;
+  font: clamp(.9rem, 1.35vw, 1.05rem)/1.55 var(--mono);
 }
 #native-console #native-log {
-  max-height:none;overflow:visible;margin:0;padding:0;border-radius:0;
-  color:inherit;background:transparent;font:inherit;white-space:pre-wrap;word-break:break-word;
+  max-height: none;
+  overflow: visible;
+  margin: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.native-terminal-entry {display:block;padding-block-end:.75rem}
-.native-terminal-command,.native-terminal-context {color:var(--accent);font-weight:650}
-#native-console .native-terminal-context,#native-console #native-pending {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-#native-console #native-pending:not(:empty) {margin:.4rem 0 .5rem;color:var(--muted)}
-#native-console #native-command {display:flex;align-items:baseline;gap:.6ch;flex-wrap:nowrap;padding:0;margin:0}
-#native-console label {font-size:0;white-space:nowrap}
-#native-console label:before {content:'┗━ ready ❱';font:600 1rem/1.55 monospace;color:var(--accent)}
+.native-terminal-entry { display: block; padding-block-end: .7rem; }
+.native-terminal-command, .native-terminal-context { color: var(--accent); font-weight: 650; }
+.native-terminal-context, #native-console #native-pending { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#native-console #native-pending:not(:empty) { margin: .4rem 0 .5rem; }
+#native-console #native-command {
+  display: flex;
+  align-items: baseline;
+  gap: .6ch;
+  flex-wrap: nowrap;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+#native-console label { font-size: 0; white-space: nowrap; }
+#native-console label::before { content: "┗━ ready ❱"; color: var(--accent); font: 600 1rem/1.55 var(--mono); }
 #native-console #native-command button {
-  position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 #native-console #native-command button:focus-visible {
-  position:static;width:auto;height:auto;overflow:visible;clip-path:none;
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
 }
 #native-console #native-text {
-  flex:1 1 auto;width:initial;min-width:1ch;min-height:0;
-  margin:0;padding:0;border:0;border-radius:0;background:none;color:var(--text);
-  box-shadow:none;outline:none;font:inherit;caret-color:var(--accent);
+  flex: 1 1 auto;
+  min-width: 1ch;
+  min-height: 1.5em;
+  margin: 0;
+  padding: 0 .1rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  font: inherit;
+  caret-color: var(--accent);
 }
-#native-console #native-text:focus {outline:none}
-#native-console #native-text::placeholder {color:transparent}
-#native-console #native-suggestions {margin:.35rem 0 .6rem;font-size:.85em}
-#native-console .native-terminal-guide {
-  flex:0 0 auto;border-top:1px solid var(--border);padding:.3rem var(--terminal-edge);
-  display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.35rem .7rem;
-  margin:0;color:var(--muted);font-size:.73em;letter-spacing:-.01em;
+#native-console #native-text:focus-visible { outline: 0; box-shadow: 0 1px 0 var(--accent); }
+#native-console #native-text::placeholder { color: transparent; }
+#native-console #native-suggestions { margin: .35rem 0 .6rem; font-size: .85em; }
+.native-terminal-guide { flex: none; border-top: 1px solid var(--border); }
+.native-terminal-guide > p {
+  margin: 0;
+  padding: .55rem var(--console-pad) 0;
+  font: .8rem/1.45 var(--mono);
+  color: var(--muted);
 }
-@media(max-width:600px) {
-  #native-console label:before {font-size:.78rem}
+.native-terminal-guide .session-strip { border: 0; padding-inline: var(--console-pad); }
+@media (max-width: 39rem) {
+  #native-console { min-height: 20rem; height: calc(100vh - 6.6rem); height: calc(100dvh - 6.6rem); }
+  #native-console label::before { font-size: .83rem; }
+  .native-terminal-guide > p { font-size: .73rem; }
 }
 
-#native-console .native-session-actions button {min-height:1.75rem;padding:.18rem .45rem;font:inherit}
+/* Keep the host's colors, with the same compact frame as the portable console. */
+#native-console .console-heading {
+  justify-content: flex-start;
+  padding: .45rem var(--console-pad);
+  background: var(--terminal-header);
+  color: var(--text);
+}
+#native-console .console-heading h1 {
+  margin: 0;
+  font: 600 .82rem/1.35 var(--terminal-font);
+  letter-spacing: normal;
+}
+#native-console .console-heading::after { content: none; }
+#native-console .native-terminal-viewport {
+  font-family: var(--terminal-font);
+  scrollbar-color: var(--border) transparent;
+}

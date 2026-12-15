@@ -1,5 +1,6 @@
 'use strict';
 const el = id => document.getElementById(id);
+const browserTerminal = globalThis.MarianaTerminalTranscript?.mount(el('transcript'), el('cmd'));
 const dryAudio = el('audio');
 const localAudio = new Audio();
 const localPicture = el('local-picture');
@@ -208,7 +209,7 @@ async function select(item, autoplay, pictureMode='auto') {
   el('voice-note').textContent = item?.url ? 'Online streams use the original audio.' : 'Available for local files.';
   saved.selected = item?.id || ''; persist();
   el('title').textContent = advisoryTitle(item) || 'Choose something to play'; el('kind').textContent = item?.by || 'Music, podcasts & audiobooks';
-  el('play').disabled = !item; el('play').textContent = 'Play'; updateTime(); drawQueue(); drawMarks();
+  el('play').disabled = !item; el('play').textContent = 'Play'; el('play').dataset.glyph = 'play'; updateTime(); drawQueue(); drawMarks();
   if ('mediaSession' in navigator && typeof MediaMetadata !== 'undefined') navigator.mediaSession.metadata = item ? new MediaMetadata({title:item.title, artist:item.by}) : null;
   if (!item) return;
   let src = item.url;
@@ -267,8 +268,47 @@ mediaEvent('timeupdate', () => {
   updateTime(); const second = Math.floor(audio.currentTime / 5);
   if (!audio.paused && second !== lastSavedSecond) { lastSavedSecond = second; rememberPosition(); }
 });
-mediaEvent('play', () => { djStudio?.pause(); clipStudio.stopPreview(); strudelStudio.stopPreview(); el('play').textContent = 'Pause'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
-mediaEvent('pause', () => { el('play').textContent = 'Play'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; rememberPosition(); });
+const historyKey = prefsKey + '.listening-history';
+function browserPlays() {
+  try { const rows = JSON.parse(localStorage.getItem(historyKey) || '[]'); return Array.isArray(rows) ? rows : []; }
+  catch { return []; }
+}
+let recordedGeneration = -1;
+let sessionPlays = [];
+function allBrowserPlays() { return [...sessionPlays, ...browserPlays()].sort((a,b) => b.at-a.at); }
+async function replayBrowserEntry(key) {
+  const row = allBrowserPlays().find(entry => entry.key === key);
+  if (!row) throw Error('This listening history entry is unavailable.');
+  let item = queue.find(entry => entry.id === row.item.id);
+  if (!item) {
+    item = {...row.item, pos:0, marks:[]};
+    if (item.url) checkURL(item.url);
+    else if (!(memoryFiles.get(item.id) || await storedFile('get',item.id)))
+      throw Error('Import the local file again to play it.');
+    queue.push(item); persist(); drawQueue();
+  }
+  await select(item,true);
+}
+const historyView = globalThis.MarianaListeningHistory?.mount(el('browser-listening-history'),(_, offset) => {
+  const rows = allBrowserPlays();
+  return {more:rows.length > offset+40, rows:rows.slice(offset,offset+40).map(row => ({
+    key:row.key,title:row.item.title,detail:[row.item.by,new Date(row.at).toLocaleString()].filter(Boolean).join(' · '),playable:true,
+  }))};
+}, replayBrowserEntry);
+mediaEvent('playing', () => {
+  if (!current || recordedGeneration === generation) return;
+  recordedGeneration = generation;
+  const {id:mediaId,title,by,url,video,spoken,tabOnly} = current;
+  const row = {key:id(), at:Date.now(), item:{id:mediaId,title,by,url,video,spoken,tabOnly}};
+  if (tabOnly) sessionPlays.unshift(row);
+  else {
+    try {localStorage.setItem(historyKey,JSON.stringify([row,...browserPlays()].slice(0,2000)));}
+    catch {sessionPlays.unshift(row);}
+  }
+  historyView?.refresh();
+});
+mediaEvent('play', () => { djStudio?.pause(); clipStudio.stopPreview(); strudelStudio.stopPreview(); el('play').textContent = 'Pause'; el('play').dataset.glyph = 'pause'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
+mediaEvent('pause', () => { el('play').textContent = 'Play'; el('play').dataset.glyph = 'play'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; rememberPosition(); });
 mediaEvent('ended', () => { rememberPosition(); move(1); });
 mediaEvent('error', () => {
   if (!audio.getAttribute('src')) return;
@@ -420,18 +460,30 @@ function mediaFile(file) {
 }
 
 async function importFiles(files) {
-  const playable = files.filter(mediaFile);
-  if (!playable.length) { status('No supported media files were selected.'); return; }
+  const playable = files.filter(mediaFile).map(file => ({file}));
+  for (const pack of files.filter(file => /\.zip$/i.test(file.name))) {
+    for (const sample of await window.MarianaSoundbank.readSamplePack(pack)) {
+      playable.push({file:sample.file, sample});
+    }
+  }
+  if (!playable.length) { status('No supported media files or studio packs were selected.'); return; }
   let temporary = 0;
-  for (const file of playable) {
-    const key = id(), video = Boolean(window.MarianaVideo?.isVideo(file));
+  let imported = 0;
+  const existing = new Set(library.rows.map(item => item.id));
+  for (const {file, sample} of playable) {
+    const key = sample ? 'studio-' + sample.id : id();
+    if (existing.has(key)) continue;
+    const video = !sample && Boolean(window.MarianaVideo?.isVideo(file));
     const stored = await storedFile('put', key, file);
     if (!stored) { memoryFiles.set(key, file); temporary++; }
-    library.rows.push({id:key, title:file.name, by:video ? 'Local video' : 'Local audio', video, tabOnly:!stored});
+    const by = sample ? [sample.kind, ...sample.tags].join(' · ') : video ? 'Local video' : 'Local audio';
+    library.rows.push({id:key, title:sample?.name || file.name, by, video, tabOnly:!stored});
+    existing.add(key);
+    imported++;
   }
   persist(); workspace.render(); djStudio?.refreshLibrary?.();
-  status('Imported ' + playable.length + (playable.length === 1 ? ' file' : ' files') +
-    (temporary ? '. ' + temporary + ' available for this tab only.' : '.'));
+  status(imported ? 'Imported ' + imported + (imported === 1 ? ' file' : ' files') +
+    (temporary ? '. ' + temporary + ' available for this tab only.' : '.') : 'These samples are already in your library.');
 }
 for (const input of [el('files'), el('library-folder')]) input.onchange = async () => {
   const files = [...input.files];
@@ -446,6 +498,7 @@ el('seek').oninput = () => seek(audio.duration * Number(el('seek').value) / 100)
 el('rew').onclick = () => seek(audio.currentTime - 15);
 el('fwd').onclick = () => seek(audio.currentTime + 30);
 el('play').onclick = () => audio.paused ? play() : audio.pause();
+el('previous').onclick = () => move(-1);
 el('next').onclick = () => move(1);
 el('rate').value = saved.rate || '1';
 if (!el('rate').value) el('rate').value = '1';
@@ -471,14 +524,14 @@ if ('mediaSession' in navigator) {
     seekto:e => seek(e.seekTime), seekbackward:e => seek(audio.currentTime - (e.seekOffset || 15)), seekforward:e => seek(audio.currentTime + (e.seekOffset || 30))};
   for (const [action, handler] of Object.entries(actions)) { try { navigator.mediaSession.setActionHandler(action,handler); } catch {} }
 }
-function mode(value) {
+function mode(value, remember = true) {
   document.body.dataset.mode = value;
   document.body.dataset.commandOpen = 'false';
   el('flow-command').setAttribute('aria-expanded','false');
-  for (const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === value));
-  saved.mode = value; persist();
+  for (const btn of document.querySelectorAll('.top nav button[data-mode]')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === value));
+  if (remember) { saved.viewMode = value; persist(); }
 }
-for (const btn of document.querySelectorAll('nav button')) btn.onclick = () => mode(btn.dataset.mode);
+for (const btn of document.querySelectorAll('.top nav button[data-mode]')) btn.onclick = () => mode(btn.dataset.mode);
 function applyTheme(key) {
   const preset = window.MARIANA_THEMES[key]; if (!preset) return false;
   document.body.dataset.preset = key;
@@ -500,12 +553,17 @@ function applyTheme(key) {
 for (const [key,t] of Object.entries(window.MARIANA_THEMES)) el('theme').add(new Option(t.name,key));
 el('theme').onchange = () => applyTheme(el('theme').value);
 el('reset').onclick = () => { if (saved.overrides) delete saved.overrides[saved.theme]; applyTheme(saved.theme); };
-function transcript(line) { const out = el('transcript'); out.textContent = (out.textContent+'\n'+line).slice(-9000); out.scrollTop=out.scrollHeight; }
+function transcript(line) {
+  const out = el('transcript');
+  out.textContent = (out.textContent + '\n' + line).slice(-9000);
+  out.scrollTop = out.scrollHeight;
+  browserTerminal?.write(line);
+}
 async function command(text) {
   const [cmd='', ...args] = globalThis.MarianaCommandMatch.parse(text,globalThis.MarianaPortableGrammar), arg=args.join(' ');
   const area = ({accounts:'settings', profile:'settings', theme:'settings', fx:'studio', dj:'studio',
     karaoke:'studio', lyrics:'studio', clip:'studio', speech:'studio', strudel:'studio', voice:'rooms', jam:'rooms',
-    wall:'rooms', sources:'discover', podbean:'discover', librivox:'discover', lv:'discover', libri:'discover', home:'discover',
+    wall:'rooms', sources:'home', podbean:'discover', librivox:'discover', lv:'discover', libri:'discover', home:'home',
     files:'library', library:'library', queue:'library', native:'settings'})[cmd.toLowerCase()];
   if (area && document.body.dataset.mode === 'flow') {
     const target = args[0]?.toLowerCase() === 'setup' && cmd.toLowerCase() === 'accounts' ?
@@ -513,11 +571,26 @@ async function command(text) {
     workspace.open(target || area);
   }
   switch (cmd.toLowerCase()) {
+    case 'find': case 'f':
+      if (document.body.dataset.mode !== 'flow') mode('flow', false);
+      workspace.search(arg, true);
+      el('library-query').focus();
+      return '';
     case 'video': return picture?.command(args, audio === localPicture && (audio.readyState === 0 || audio.videoWidth > 0))
       ?? 'Picture controls are unavailable.';
     case 'strudel': return strudelStudio.command(args);
     case 'karaoke': return karaoke.command(arg);
     case 'lyrics': if (args[0]?.toLowerCase() === 'voices') return karaoke.voices(); return 'Use lyrics voices for singer-labelled lyrics.';
+    case 'history': case 'recent': case 'recents': {
+      const rows = allBrowserPlays();
+      if (args[0] === 'play') {
+        const row = rows[Number(args[1])-1];
+        if (!row) return 'Choose a number shown in listening history.';
+        await replayBrowserEntry(row.key); return 'Playback requested.';
+      }
+      return rows.slice(0,Math.max(1,Number(args[0]) || 20)).map((r,i) =>
+        (i+1)+'. '+r.item.title+' · '+new Date(r.at).toLocaleString()).join('\n') || 'No saved plays yet.';
+    }
     case 'help': return 'karaoke help · podbean help · librivox help · add URL · feed URL · native · files · library · forward help · queue · play [#|@name] · pause · stop · next · previous · seek SECONDS · speed RATE · bookmark · fx help · dj help · speech help · clip help · sources [query] · accounts · voice · jam help · wall · strudel help · tone help · theme [NAME] · flow · console';
     case 'librivox': case 'lv': case 'libri': return window.MarianaLibrivox.command(args);
     case 'podbean': return window.MarianaPodbean.command(args);
@@ -534,7 +607,7 @@ async function command(text) {
     case 'soundbank':
     case 'tone': {
       const bank = cmd.toLowerCase() === 'soundbank';
-      if (bank && (!args.length || args[0] === 'help')) return 'soundbank list [family] · soundbank play <table> [Hz] · soundbank export <table>';
+      if (bank && (!args.length || args[0] === 'help')) return 'soundbank list [family] · soundbank play <table> [Hz] · soundbank export <table> · Use Import files to open a Mariana studio pack.';
       if (bank && args[0] === 'list' && args.length <= 2) return window.MarianaSoundbank.list(args[1]);
       if (bank && args[0] === 'export' && args.length === 2) {
         const url = URL.createObjectURL(window.MarianaSoundbank.table(args[1]));
@@ -649,8 +722,18 @@ function showCommands(open) {
   else { commandInput.dismiss(); el('flow-command').focus(); }
 }
 el('flow-command').onclick = () => showCommands(document.body.dataset.commandOpen!=='true');
+el('cmd').addEventListener('input', event => {
+  const draft = event.currentTarget.value;
+  const query = globalThis.MarianaLibraryView.findQuery(draft);
+  if (query === null || !/\s/.test(draft.trimStart())) return;
+  if (document.body.dataset.mode !== 'flow') {
+    mode('flow', false);
+    showCommands(true);
+  }
+  workspace.search(query);
+});
 document.addEventListener('keydown',event => {
-  if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase()==='k') {
+  if (globalThis.MarianaLibraryView.commandShortcut(event)) {
     event.preventDefault();
     if (document.body.dataset.mode==='flow') showCommands(true); else el('cmd').focus();
   } else if (event.key==='Escape' && document.body.dataset.mode==='flow' && document.body.dataset.commandOpen==='true') showCommands(false);
@@ -658,6 +741,16 @@ document.addEventListener('keydown',event => {
 el('command').onsubmit = async event => {
   event.preventDefault();
   const input=el('cmd'), original=input.value, text=original.trim();
+  const find = globalThis.MarianaLibraryView.findQuery(text);
+  if (find !== null) {
+    commandInput.dismiss();
+    commandInput.remember(text);
+    input.value = '';
+    if (document.body.dataset.mode !== 'flow') mode('flow', false);
+    workspace.search(find, true);
+    el('library-query').focus();
+    return;
+  }
   if (!text || await commandInput.review() || input.value!==original) return;
   let tokens;
   try { tokens = globalThis.MarianaCommandMatch.parse(text); }
@@ -669,7 +762,7 @@ el('command').onsubmit = async event => {
 };
 applyTheme(window.MARIANA_THEMES[saved.theme] ? saved.theme : Object.keys(window.MARIANA_THEMES)[0]);
 const launchView = new URLSearchParams(location.search).get('view');
-mode(launchView === 'voice' ? 'flow' : ['console', 'flow'].includes(launchView) ? launchView : saved.mode === 'flow' ? 'flow' : 'console');
+mode(launchView === 'console' || (!launchView && saved.viewMode === 'console') ? 'console' : 'flow', false);
 if (launchView === 'voice') { workspace.open('rooms'); window.MarianaVoice.open(); }
 el('clip-open').addEventListener('click', () => workspace.open('studio'), {capture:true});
 select(queue.find(item => item.id === saved.selected) || queue[0] || null, false);

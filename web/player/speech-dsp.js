@@ -77,12 +77,12 @@
       return false;
     }
   }
-  async function setRack(audio, rack, moduleURL) {
+  async function setRack(audio, rack, moduleURL, enabled = Object.values(rack).some(Boolean)) {
     if (!await setLevel(audio, states.get(audio)?.mode || 'off', true)) return false;
     const state=states.get(audio);
     if (!state?.bus) return false;
     try {
-      if (!state.fx && Object.values(rack).some(Boolean)) {
+      if (!state.fx && enabled) {
         if (!state.fxLoading) state.fxLoading=(async () => {
           await state.context.audioWorklet.addModule(moduleURL);
           const node=new AudioWorkletNode(state.context,'mariana-effects',{outputChannelCount:[2]});
@@ -93,13 +93,14 @@
             state.fx=null;
             audio.dispatchEvent(new Event('mariana-fx-bypass'));
           };
+          node.port.onmessage=({data})=>audio.dispatchEvent(new CustomEvent('mariana-fx-meter',{detail:data.meters}));
           state.fx=node;
         })().finally(()=>{state.fxLoading=null;});
         await state.fxLoading;
       }
       if (state.fx) {
         state.bus.disconnect(); state.fx.disconnect();
-        if (Object.values(rack).some(Boolean)) {
+        if (enabled) {
           state.fx.port.postMessage(rack);
           state.fx.connect(state.context.destination); state.bus.connect(state.fx);
         } else state.bus.connect(state.context.destination);

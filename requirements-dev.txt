@@ -16,7 +16,7 @@ cachecontrol[filecache]==0.14.4
     # via
     #   cachecontrol
     #   pip-audit
-certifi==2026.6.17
+certifi==2026.11.20
     # via
     #   requests
     #   yt-dlp
@@ -255,9 +255,9 @@ websockets==16.1
     # via yt-dlp
 wheel==0.47.0
     # via pip-tools
-yt-dlp[default]==2026.7.4
+yt-dlp[default]==2026.12.12
     # via -r requirements.in
-yt-dlp-ejs==0.8.0
+yt-dlp-ejs==0.9.0
     # via yt-dlp
 
 # The following packages are considered to be unsafe in a requirements file:

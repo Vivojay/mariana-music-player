@@ -26,8 +26,12 @@
     function controls() {
       seek.disabled = !canSeek() || locked || working;
       const playing = ['playing','crossfading'].includes(latest.state);
+      if (name.dataset) name.dataset.glyph = playing ? 'pause' : 'play';
       name.textContent = playing ? 'Pause' : 'Play';
-      name.disabled = enabled && (locked || working || !latest.occurrence || !(playing || latest.state === 'paused'));
+      const startQueue = enabled && ['idle','failed'].includes(latest.state) && Number(latest.queue_count) > 0;
+      if (name.dataset) name.dataset.startQueue = String(startQueue);
+      name.title = startQueue ? 'Play from the beginning of the queue' : name.textContent;
+      name.disabled = locked || working || (enabled && !startQueue && (!latest.occurrence || !(playing || latest.state === 'paused')));
       like.disabled = locked || working || !enabled || !latest.occurrence || !latest.favorite?.toggle_enabled;
       rate.disabled = like.disabled;
       shuffle.disabled = locked || working || !enabled;

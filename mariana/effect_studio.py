@@ -10,17 +10,30 @@ import subprocess
 import sys
 import tempfile
 import threading
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import numpy as np
 
 from .effect_packages import SUFFIXES, install_package, resolve_package
-from .effects import LIMITS, PRESETS, EffectProcessor, Rack, setting
+from .effects import LIMITS, MAX_LAYERS, PRESETS, EffectChain, EffectLayer, Rack, setting
+from .fx_presets import CONTROLS, NOTES, PRESET_GROUPS, control_description, control_value
 
 
-def _make(rack, rate):
-    return None if rack == Rack() else EffectProcessor(rack, rate)
+def _make(layers, rate):
+    chain = EffectChain(layers, rate)
+    return chain if chain.processors else None
+
+
+def _saved_layer(name, values, bypass=False):
+    if (not isinstance(name, str) or not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", name)
+            or type(bypass) is not bool or not isinstance(values, dict)
+            or any(k not in LIMITS or type(v) not in (int, float) for k, v in values.items())):
+        raise ValueError("Invalid rack file.")
+    rack = Rack()
+    for key, value in values.items():
+        rack = setting(rack, key, str(value))
+    return EffectLayer(name, rack, bypass)
 
 
 class EffectStudio:
@@ -29,7 +42,7 @@ class EffectStudio:
         self.ffmpeg = ffmpeg
         self.directory = Path(directory)
         self.plugin_directory = self.directory.parent / "plugins"
-        self.rack = Rack()
+        self.layers = (EffectLayer("dry", Rack()),)
         self.mic_processor = None
         self.mic = None
         self.lock = threading.RLock()
@@ -46,15 +59,19 @@ class EffectStudio:
 
     def restore_processor(self):
         with self.lock:
-            self.engine().monitor_effect = _make(self.rack, 48000)
+            self.engine().monitor_effect = _make(self.layers, 48000)
 
-    def _install(self, rack):
+    @property
+    def rack(self):
+        return self.layers[0].rack
+
+    def _install(self, layers):
         with self.lock:
-            prepared = _make(rack, 48000)
-            mic = _make(rack, 48000) if self.mic is not None else None
+            prepared = _make(layers, 48000)
+            mic = _make(layers, 48000) if self.mic is not None else None
             self.engine().monitor_effect = prepared
             self.mic_processor = mic
-            self.rack = rack
+            self.layers = tuple(layers)
 
     def _mic_start(self):
         if self.mic is not None:
@@ -63,7 +80,7 @@ class EffectStudio:
             import sounddevice as sd
         except (ImportError, OSError) as exc:
             raise ValueError("Microphone monitoring requires sounddevice and PortAudio.") from exc
-        self.mic_processor = _make(self.rack, 48000)
+        self.mic_processor = _make(self.layers, 48000)
 
         def callback(indata, outdata, frames, timing, status):
             monitor = self.mic_processor
@@ -83,19 +100,94 @@ class EffectStudio:
         self.mic = stream
 
     def status(self):
-        values = ", ".join(f"{k} {v:g}" for k, v in asdict(self.rack).items() if v)
-        fault = any(p is not None and p.fault for p in (self.engine().monitor_effect, self.mic_processor))
-        return (f"Output FX: {values or 'dry'} · microphone: {'monitoring' if self.mic is not None else 'off'}"
-                + (" · processing fault, affected output bypassed" if fault else ""))
+        with self.lock:
+            layers = self.layers
+            output = self.engine().monitor_effect
+            mic = self.mic_processor
+            values = ["Output FX · " + ("microphone monitoring" if self.mic is not None else "microphone off")]
+        for index, layer in enumerate(layers, 1):
+            settings = ", ".join(f"{k.replace('_', '-')} {control_value(k, v)}" for k, v in asdict(layer.rack).items()
+                                 if v != CONTROLS[k][2])
+            state = "bypassed" if layer.bypass else settings or "dry"
+            values.append(f"{index}. {layer.name}: {state}")
+        for label, processor in (("Output", output), ("Mic", mic)):
+            if processor is not None and processor.peaks:
+                readings = " · ".join(
+                    f"{index}: {before:.2f} → {after:.2f}" for index, before, after in processor.peaks
+                )
+                values.append(f"{label} peaks (1.00 = full scale): {readings}")
+            if processor is not None:
+                for index, reading, correction in processor.tuning:
+                    if reading is None:
+                        values.append(f"{label} tuning {index}: waiting for a single voiced note")
+                    else:
+                        hz, note = reading
+                        target = NOTES[note % 12] + str(note // 12 - 1)
+                        values.append(f"{label} tuning {index}: {hz:.1f} Hz → {target} ({correction*100:+.0f} cents)")
+            if processor is not None and processor.fault:
+                values.append(f"{label}: an effect faulted and is bypassing its input")
+        return "\n".join(values)
+
+    def _edit_layers(self, args):
+        action, *values = args
+        with self.lock:
+            layers = list(self.layers)
+            def index(text):
+                try:
+                    number = int(text)
+                except ValueError:
+                    number = 0
+                if not 1 <= number <= len(layers):
+                    raise ValueError(f"Choose layer 1–{len(layers)}.")
+                return number - 1
+
+            if action in {"preset", "add"} and len(values) == 1:
+                name = values[0]
+                if name not in PRESETS:
+                    raise ValueError("Unknown rack preset. Try fx presets.")
+                layer = EffectLayer(name, PRESETS[name])
+                if action == "preset":
+                    layers = [layer]
+                elif len(layers) == MAX_LAYERS:
+                    raise ValueError(f"A rack supports up to {MAX_LAYERS} layers.")
+                else:
+                    layers.append(layer)
+            elif action == "set" and len(values) in (2, 3):
+                key, text, *target = values
+                position = index(target[0]) if target else 0
+                layer = layers[position]
+                layers[position] = replace(layer, rack=setting(layer.rack, key, text))
+            elif action == "tune" and len(values) in (2, 3):
+                key, scale, *target = values
+                position = index(target[0]) if target else 0
+                layer = layers[position]
+                rack = setting(setting(layer.rack, "tune_key", key), "tune_scale", scale)
+                layers[position] = replace(layer, rack=replace(rack, tune=rack.tune or 100))
+            elif action == "remove" and len(values) == 1:
+                del layers[index(values[0])]
+            elif action == "bypass" and len(values) == 1:
+                position = index(values[0])
+                layers[position] = replace(layers[position], bypass=not layers[position].bypass)
+            elif action == "move" and len(values) == 2:
+                source, destination = map(index, values)
+                layers.insert(destination, layers.pop(source))
+            elif action == "off" and not values:
+                layers = []
+            else:
+                raise ValueError("Unknown rack command. Use fx help.")
+            self._install(layers or [EffectLayer("dry", Rack())])
 
     def command(self, args):
-        if not args or args == ["status"]:
+        if not args or args in (["status"], ["meters"]):
             return self.status()
         if args in (["help"], ["?"]):
-            return ("fx presets | fx preset NAME | fx set EFFECT VALUE | fx save/load NAME | fx off | fx mic on/off | "
-                    "fx tempo RATE INPUT OUTPUT.wav | fx plugins | fx plugin PLUGIN_OR_NAME INPUT OUTPUT.wav\n"
-                    "fx plugin install NAME ZIP_OR_HTTPS_URL SHA256\n"
-                    "Controls (percent, except pitch in semitones): " + ", ".join(LIMITS))
+            return ("fx presets [FILTER] | fx preset NAME | fx add NAME | fx set CONTROL VALUE [LAYER] | "
+                    "fx tune KEY SCALE [LAYER] | fx move FROM TO | fx bypass LAYER | fx remove LAYER | fx meters | fx save/load NAME | "
+                    "fx off | fx mic on/off | fx tempo RATE INPUT OUTPUT.wav | fx plugins | "
+                    "fx plugin PLUGIN_OR_NAME INPUT OUTPUT.wav\nfx plugin install NAME ZIP_OR_HTTPS_URL SHA256\n"
+                    "fx controls lists ranges and defaults.")
+        if args == ["controls"]:
+            return "\n".join(map(control_description, CONTROLS))
         if args == ["plugins"]:
             packages = []
             if self.plugin_directory.is_dir():
@@ -108,10 +200,20 @@ class EffectStudio:
             _, _, name, source, digest = args
             install_package(self.plugin_directory, name, source, digest)
             return f"Installed {name} for this profile. Run fx plugin {name} INPUT OUTPUT.wav to render."
-        if args == ["presets"]:
+        if args[0] == "presets":
+            query = " ".join(args[1:]).casefold()
+            groups = []
+            for group, presets in PRESET_GROUPS.items():
+                names = [name for name, settings in presets.items()
+                         if query in f"{group} {name} {' '.join(settings)}".casefold()]
+                if names:
+                    groups.append(group + ": " + " · ".join(names))
             saved = sorted(path.stem for path in self.directory.glob("*.json")
-                           if path.is_file() and re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", path.stem))
-            return "Factory: " + " · ".join(PRESETS) + ("\nSaved: " + " · ".join(saved) if saved else "")
+                           if path.is_file() and re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", path.stem)
+                           and query in path.stem)
+            if saved:
+                groups.append("Saved: " + " · ".join(saved))
+            return "\n".join(groups) or "No matching presets."
         if len(args) == 2 and args[0] in {"save", "load"}:
             if not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", args[1]):
                 raise ValueError("Use a rack name of 1–40 lowercase letters, digits or hyphens.")
@@ -121,30 +223,28 @@ class EffectStudio:
                     self.directory.mkdir(parents=True, exist_ok=True)
                     with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
                         stage = Path(tmp) / "rack.json"
-                        stage.write_text(json.dumps(asdict(self.rack)), encoding="utf-8")
+                        with self.lock:
+                            payload = {"version": 1, "layers": [asdict(layer) for layer in self.layers]}
+                        stage.write_text(json.dumps(payload), encoding="utf-8")
                         stage.replace(path)
                     return f"Saved rack {args[1]}"
-                if path.stat().st_size > 4096:
+                if path.stat().st_size > 16384:
                     raise ValueError("Invalid rack file.")
                 saved = json.loads(path.read_text(encoding="utf-8"))
-                if not isinstance(saved, dict) or any(k not in LIMITS or type(v) not in (int,float) for k,v in saved.items()):
-                    raise ValueError("Invalid rack file.")
-                rack = Rack()
-                for key, value in saved.items():
-                    rack = setting(rack, key, str(value))
-                self._install(rack)
+                if isinstance(saved, dict) and saved.get("version") == 1:
+                    rows = saved.get("layers")
+                    if (not isinstance(rows, list) or not 1 <= len(rows) <= MAX_LAYERS
+                            or any(not isinstance(row, dict) or set(row) != {"name", "rack", "bypass"} for row in rows)):
+                        raise ValueError("Invalid rack file.")
+                    layers = [_saved_layer(row["name"], row["rack"], row["bypass"]) for row in rows]
+                else:
+                    layers = [_saved_layer(args[1], saved)]
+                self._install(layers)
                 return self.status()
             except (OSError, UnicodeError) as exc:
                 raise ValueError(f"Cannot {args[0]} this rack: {exc}") from exc
-        if args == ["off"]:
-            self._install(Rack())
-        elif len(args) == 2 and args[0] == "preset":
-            if args[1] not in PRESETS:
-                raise ValueError("Unknown rack preset. Try fx presets.")
-            self._install(PRESETS[args[1]])
-        elif len(args) == 3 and args[0] == "set":
-            with self.lock:
-                self._install(setting(self.rack, args[1], args[2]))
+        if args[0] in {"off", "preset", "add", "set", "tune", "move", "bypass", "remove"}:
+            self._edit_layers(args)
         elif args == ["mic", "on"]:
             with self.lock:
                 self._mic_start()

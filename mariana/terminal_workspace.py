@@ -38,28 +38,15 @@ class WorkspaceRow:
 
 PAGES = (
     ("f2", "Player"), ("f3", "Library"), ("f4", "Queue"),
-    ("f5", "Discover"), ("f6", "Commands"), ("f7", "Keys"), ("f8", "DJ"),
+    ("f5", "Discover"), ("f6", "Commands"), ("f7", "Keys"), ("f8", "DJ"), ("f10", "History"), ("f11", "Play log"),
 )
 # These shortcuts are templates in the editor. Ordinary CLI validation,
 # focus-mode restrictions and confirmations still belong to the session.
 PLAYER_SHORTCUTS = (
     WorkspaceRow("Track details", "Inspect the current recording and source.", "now*", "Now playing"),
-    WorkspaceRow("Chapters", "List the current recording's chapter markers.", "chapters list", "Now playing"),
-    WorkspaceRow("Microphone and live captions", "Record your mic or transcribe with an offline model.", "speech help", "Sound"),
-    WorkspaceRow("Karaoke", "Sing word-timed lyrics, including duets.", "karaoke start", "Now playing"),
     WorkspaceRow("Lyrics", "Show lyrics for the current recording.", "lyrics", "Now playing"),
     WorkspaceRow("Playlists", "Browse your named playlists.", "playlist list", "Collections"),
-    WorkspaceRow("Music wall", "View your collection and reviews.", "wall list", "Collections"),
-    WorkspaceRow("Clip and share", "Mark a range and share it from the current recording.", "clip status", "Sharing"),
-    WorkspaceRow("DJ studio", "Mix two decks, set cues and record the stereo master.", "dj status", "Sound"),
-    WorkspaceRow("Tone generator", "Edit this sine-tone preview or choose another waveform.", "tone sine 440 --seconds 2", "Sound"),
-    WorkspaceRow("Twinkle · harmony and chorus", "Play the factory arrangement, or edit its tempo and chorus level.",
-                 "tone procedure play twinkle", "Sound"),
-    WorkspaceRow("Effects rack", "Inspect the active sound effects and microphone monitor.", "fx status", "Sound"),
-    WorkspaceRow("Equalizer", "Inspect equalizer, output levels and voice processing.", "eq status", "Sound"),
-    WorkspaceRow("Terminal appearance", "List the available palettes.", "theme list", "Settings"),
-    WorkspaceRow("Desktop panels", "Choose an Electron view, such as albums or mini.", "desktop open ", "Desktop"),
-    WorkspaceRow("Playback diagnostics", "Inspect Mariana's active playback status.", "now", "Now playing"),
+    WorkspaceRow("Home", "Browse a short summary of recent and saved media.", "home", "Collections"),
 )
 LIBRARY_ACTIONS = (
     WorkspaceRow("Find a recording", "Filter your full indexed library.", "ls ", "Library"),
@@ -102,7 +89,7 @@ QUEUE_ACTIONS = (
     WorkspaceRow("Playback order", "Inspect or change queue ordering.", "queue order ", "Queue"),
 )
 KEYS = (
-    ("F2 … F8", "Switch workspace views. F8 opens the DJ mixer."),
+    ("F2 … F8 / F10 / F11", "Switch views. F10 opens listening history and F11 opens the older play log."),
     ("Tab / Shift+Tab", "Move to the next or previous view while browsing."),
     ("↑ / ↓", "Move through tracks, queued items or commands."),
     ("PgUp / PgDn", "Scroll one page of items."),
@@ -202,7 +189,7 @@ def _clock(value):
 
 
 class TerminalWorkspace:
-    def __init__(self, project, palette_name, on_edit, *, library_rows=None, queue_rows=None, catalog=None, on_run=None, dj_status=None, on_output=None, on_palette=None):
+    def __init__(self, project, palette_name, on_edit, *, history_rows=None, archive_rows=None, library_rows=None, queue_rows=None, catalog=None, on_run=None, dj_status=None, on_output=None, on_palette=None):
         self.project = project
         self.palette_name = palette_name
         self.on_edit = on_edit
@@ -211,11 +198,12 @@ class TerminalWorkspace:
         self.on_output = on_output
         self.on_palette = on_palette
         self.inspector = None
+        self.player_inspector = False
         self.last_command = ""
         self.last_lines = []
         self.queue_preview = []
         self.last_click = None
-        self.sources = {"Library": library_rows, "Queue": queue_rows}
+        self.sources = {"Library": library_rows, "Queue": queue_rows, "History": history_rows, "Play log": archive_rows}
         self.catalog = catalog_rows(COMMAND_CATALOG if catalog is None else catalog)
         self.discover = sorted(
             (r for r in self.catalog if r.group in {str(CommandCategory.ONLINE), str(CommandCategory.RADIO)}
@@ -261,13 +249,17 @@ class TerminalWorkspace:
             ]),
             ConditionalContainer(Window(FormattedTextControl(self._compact), wrap_lines=False, style="class:panel",
                                         height=lambda: self._size().compact_rows),
-                                 Condition(lambda: bool(self._size().compact_rows))),
+                                 Condition(self._show_compact)),
             Window(FormattedTextControl(self._footer), height=1, wrap_lines=False, style="class:bar"),
         ])
 
     def _size(self):
         size = get_app().output.get_size()
-        return WorkspaceSize(size.columns, size.rows, self.inspector)
+        inspector = self.player_inspector if self.page == "Player" else self.inspector
+        return WorkspaceSize(size.columns, size.rows, inspector)
+
+    def _show_compact(self):
+        return (self.page != "Player" or self.player_inspector) and bool(self._size().compact_rows)
 
     def navigation_strip(self):
         """Create a navigation bar for either the browser or results view."""
@@ -288,6 +280,9 @@ class TerminalWorkspace:
         self.last_lines = [_plain(line) for line in tail.splitlines() if line.strip()][-8:]
 
     def _toggle_inspector(self):
+        if self.page == "Player":
+            self.player_inspector = not self.player_inspector
+            return
         size = self._size()
         if size.columns >= 76:
             self.inspector = False if size.side else None
@@ -299,13 +294,13 @@ class TerminalWorkspace:
         if self.page in self.sources:
             source = self.sources[self.page]
             try:
-                media = [WorkspaceRow(_plain(label), _plain(detail), cmd, self.page, playable=True,
+                media = [WorkspaceRow(_plain(label), _plain(detail), cmd, self.page, playable=bool(cmd),
                                       identity=str(identity[0]) if identity else "")
                          for label, detail, cmd, *identity in (source() if source else ())]
             except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
                 self._error = _plain(exc)
                 media = []
-            self.active_rows = media + list(LIBRARY_ACTIONS if self.page == "Library" else QUEUE_ACTIONS)
+            self.active_rows = media + list(LIBRARY_ACTIONS if self.page == "Library" else QUEUE_ACTIONS if self.page == "Queue" else ())
             self.media_count = len(media)
             if self.page == "Queue":
                 self.queue_preview = [row.title for row in media[:4]]
@@ -345,6 +340,22 @@ class TerminalWorkspace:
         self.matches = matching_rows(self.active_rows, query)
         self.position = 0
         self.offset = 0
+
+    def filter_library(self, query):
+        if self.page != 'Library':
+            self.positions[self.page] = self.position
+            self.page = 'Library'
+            self.searching = False
+            self.query_by_page[self.page] = query
+            self._load()
+        else:
+            self.query_by_page[self.page] = query
+            self.matches = matching_rows(self.active_rows, query)
+        self.position = 0
+        self.offset = 0
+
+    def move_result_page(self, direction):
+        self._move(direction * self._height())
 
     def _begin_filter(self):
         self.searching = True
@@ -475,6 +486,8 @@ class TerminalWorkspace:
     def _deck_height(self):
         if self.page == "DJ":
             return 3
+        if self.page == "Player":
+            return 2
         return 3 if self._size().rows >= 12 else 2
 
     def _transport(self, command):

@@ -32,11 +32,12 @@
   let browserAction, policyVersion = 0, revoking = false;
   const approval = byId('native-approval'), sessionTime = byId('native-session-time');
   const browserNotice = byId('native-browser-notice'), revoke = byId('native-revoke');
-  const commands = [...document.querySelectorAll('#native-transport button'), ...byId('native-command').querySelectorAll('input,button')];
+  const commands = [...document.querySelectorAll('#native-transport button, #paired-accounts button'), ...byId('native-command').querySelectorAll('input,button')];
   const consoleView = globalThis.MarianaPairedConsole?.mount(byId('native-console'));
   const flow = globalThis.MarianaPairedFlow?.mount({byId, send:sendControl, clock});
   const home = globalThis.MarianaPairedHome?.mount({
     root:byId('native-home-content'), request:() => api('homepage',token), submit:text => send(text,true),
+    requestMedia:id => api('homepage-media',token,{id}),
     requestArtwork:(key,signal) => api('homepage-image',token,{key},signal),
   });
   const collections = globalThis.MarianaCollections?.mount({
@@ -51,18 +52,19 @@
   const collectionPanels = new Set(['queue','playlists','albums','favorites','live']);
   const nav = [...byId('native-flow-nav').querySelectorAll('button[data-panel]')];
   const switches = [...document.querySelectorAll('.top nav button[data-mode]')];
-  let panel = 'commands', capabilities = {}, collectionTimer = null;
+  let panel = 'commands', capabilities = {}, collectionTimer = null, libraryPreview = false;
   function panelAvailable(key) {
     if (key === 'home') return capabilities.homepage && Boolean(home);
     if (key === 'library') return capabilities.library;
     if (key === 'similar') return capabilities.similarity && Boolean(similar);
     if (collectionPanels.has(key)) return capabilities.collections && Boolean(collections);
-    return key === 'commands';
+    return ['commands','discover','studio','rooms','settings'].includes(key);
   }
   function showPanel(key, force = false, target) {
     if (!panelAvailable(key)) return;
     if (!force && panel === key) return;
     panel = key;
+    if (key !== 'commands') libraryPreview = false;
     const isFlow = document.body.dataset.mode === 'flow';
     document.body.dataset.nativePanel = key;
     for (const button of nav) {
@@ -71,10 +73,14 @@
       else button.removeAttribute('aria-current');
     }
     byId('native-home').hidden = !isFlow || key !== 'home';
-    byId('native-library').hidden = !isFlow || key !== 'library';
+    byId('native-library').hidden = !isFlow || (key !== 'library' && !libraryPreview);
     byId('native-collections').hidden = !isFlow || !collectionPanels.has(key);
     byId('native-similar').hidden = !isFlow || key !== 'similar';
     byId('native-command-card').hidden = !isFlow || key !== 'commands';
+    for (const name of ['discover','studio','rooms','settings']) {
+      const target = byId('native-' + name);
+      if (target) target.hidden = !isFlow || key !== name;
+    }
     if (isFlow && token && key === 'home') home?.show();
     else home?.hide();
     clearInterval(collectionTimer);
@@ -82,7 +88,7 @@
       void collections?.show(key);
       collectionTimer = setInterval(() => { if (!busy) void collections?.refresh(); }, 6500);
     } else collections?.hide?.();
-    if (isFlow && token && key === 'library') void readLibrary(libraryOffset);
+    if (isFlow && token && key === 'library') libraryView.search();
     if (isFlow && token && key === 'similar') similar.show(target); else similar?.hide();
   }
   function setView(mode) {
@@ -92,7 +98,12 @@
     showPanel(panel,true);
   }
   for (const btn of switches) btn.onclick = () => setView(btn.dataset.mode);
-  for (const btn of nav) btn.onclick = () => showPanel(btn.dataset.panel);
+  for (const btn of nav) btn.onclick = () => {
+    showPanel(btn.dataset.panel);
+    if (window.matchMedia('(max-width: 52rem)').matches) {
+      byId(btn.getAttribute('aria-controls'))?.scrollIntoView({block:'start'});
+    }
+  };
   byId('native-find-similar').onclick = () => {
     if (shownMedia.occurrence) showPanel('similar',true,{occurrence:shownMedia.occurrence,title:shownMedia.title});
   };
@@ -105,8 +116,8 @@
     if (pendingControl) pendingControl.reject(Error(message));
     pendingControl = null;
     browserAction = undefined; browserNotice.textContent = '';
-    byId('native-library-results').replaceChildren();
-    byId('native-library-query').value = '';
+    libraryPreview = false;
+    libraryView.clear();
     byId('native-controls').hidden = true; byId('pairing').hidden = true; note.textContent = message;
     if (consoleView) consoleView.clear(); else output.textContent = '';
     byId('native-text').value = '';
@@ -197,7 +208,7 @@
       query.value = value;
       query.focus();
       query.scrollIntoView({block:'center'});
-      void readLibrary(0);
+      libraryView.search(query.value, true);
       return;
     }
     if (action === 'clear' && (value == null || value === '')) {
@@ -233,6 +244,13 @@
   }
   function draw(result) {
     const state = result.playback || {}, job = result.job;
+    if (state.title !== shownMedia.title || state.artist !== shownMedia.artist) {
+      let hash = 0;
+      for (const character of (state.artist || '') + '/' + (state.title || '')) {
+        hash = (Math.imul(hash, 31) + character.codePointAt(0)) >>> 0;
+      }
+      byId('native-player').dataset.sleeve = state.title ? ['arc', 'fold', 'echo', 'stripe'][hash % 4] : 'arc';
+    }
     shownMedia = state;
     const canFind = capabilities.similarity && state.occurrence && state.source === 'local' && state.library_index;
     byId('native-find-similar').hidden = !canFind;
@@ -256,7 +274,6 @@
       terminalRevision = result.terminalRevision;
       if (document.body.dataset.mode === 'flow') {
         if (collectionPanels.has(panel)) void collections?.refresh();
-        if (panel === 'library') void readLibrary(libraryOffset);
         if (panel === 'similar') similar?.refresh();
       }
     }
@@ -330,6 +347,14 @@
     return new Promise((resolve,reject) => { pendingControl = {id,resolve,reject}; });
   }
   const editor = byId('native-text');
+  for (const tool of document.querySelectorAll('[data-native-draft]')) {
+    tool.onclick = () => {
+      showPanel('commands');
+      editor.value = tool.dataset.nativeDraft;
+      editor.dispatchEvent(new Event('input', {bubbles:true}));
+      editor.focus();
+    };
+  }
   const assist = window.MarianaCommandInput.mount({
     input: editor, list: byId('native-suggestions'), status: byId('native-assist-status'), historyButton: byId('native-history'),
     suggest: async request => token && !busy ? (await api('assist', token, request)).suggestions : [],
@@ -337,10 +362,35 @@
   byId('native-command').onsubmit = async event => {
     event.preventDefault();
     const line = editor.value, auth = token;
-    if (!auth || busy || await assist.review()) return;
+    if (!auth || busy) return;
+    const query = globalThis.MarianaLibraryView.findQuery(line);
+    if (query !== null && capabilities.library) {
+      assist.dismiss();
+      assist.remember(line);
+      editor.value = '';
+      setView('flow');
+      showPanel('library', true);
+      libraryView.search(query, true);
+      byId('native-library-query').focus();
+      return;
+    }
+    if (await assist.review()) return;
     if (auth === token && line === editor.value) await send(line.trim(), true);
   };
+  const service = byId('paired-service');
+  if (service) {
+    service.onchange = () => { byId('paired-finish').hidden = service.value !== 'lastfm'; };
+    service.onchange();
+    byId('paired-connect').onclick = () => send('accounts connect ' + service.value);
+    byId('paired-finish').onclick = () => send('accounts finish lastfm');
+    byId('paired-list').onclick = () => send('accounts list');
+    byId('paired-cancel').onclick = () => send('accounts cancel ' + service.value);
+  }
   for (const btn of byId('native-transport').querySelectorAll('button')) btn.onclick = () => {
+    if (btn.id === 'native-play-pause' && btn.dataset.startQueue === 'true') {
+      void send('queue jump 1');
+      return;
+    }
     if (!flow?.transport(btn.dataset.command)) void send(btn.dataset.command);
   };
   setView(new URLSearchParams(location.search).get('view') === 'flow' ? 'flow' : 'console');
@@ -365,47 +415,51 @@
     byId('native-catalog-prev').disabled = catalogOffset <= 0;
     byId('native-catalog-next').disabled = catalogOffset+32 >= matching.length;
   }
-  let libraryOffset = 0, libraryVersion = 0;
-  async function readLibrary(offset) {
-    const auth = token, version = ++libraryVersion;
-    const stat = byId('native-library-count'), page = byId('native-library-results');
-    stat.textContent = 'Reading library…';
-    try {
-      const result = await api('library', auth, {query:byId('native-library-query').value,offset});
-      if (auth !== token || version !== libraryVersion) return;
-      if (!Array.isArray(result.rows)) throw Error('Library browsing is unavailable.');
-      libraryOffset = offset;
-      page.replaceChildren();
-      for (const row of result.rows) {
-        const li = document.createElement('li'), main = document.createElement('div');
-        li.classList.toggle('similar-available', Boolean(capabilities.similarity));
-        const title = document.createElement('strong'), detail = document.createElement('small');
-        title.textContent = row.title; detail.textContent = row.detail;
-        main.append(title, detail); li.append(main);
-        const actions = [['Play','play'],['Queue','queue add']];
-        if (capabilities.similarity) actions.push(['Similar','similar']);
-        for (const [label, prefix] of actions) {
-          const action = document.createElement('button');
-          action.type = 'button'; action.textContent = label; action.disabled = busy;
-          action.setAttribute('aria-label', label + ' ' + row.title);
-          action.onclick = prefix === 'similar'
-            ? () => showPanel('similar',true,{number:row.number,key:row.key,title:row.title})
-            : () => void send(prefix + ' ' + row.number, true, row.key);
-          li.append(action);
-        }
-        page.append(li);
+  globalThis.MarianaListeningHistory?.mount(byId('paired-listening-history'),
+    (mode,offset) => api('history', token, {mode,offset}),
+    key => submitJob('command', {command:'history play ' + key}), true);
+  const nativeLibrary = byId('native-library'), libraryQuery = byId('native-library-query');
+  byId('native-command-card').after(nativeLibrary);
+  const libraryView = globalThis.MarianaLibraryView.mount({
+    input:libraryQuery, list:byId('native-library-results'),
+    status:byId('native-library-count'), more:byId('native-library-next'),
+    load:(query,offset) => api('library',token,{query,offset}),
+    actions(row) {
+      const actions = [
+        {label:'Play',disabled:busy,run:() => void send('play ' + row.number, true, row.key)},
+        {label:'Queue',disabled:busy,run:() => void send('queue add ' + row.number, true, row.key)},
+      ];
+      if (capabilities.similarity) actions.push({
+        label:'Similar',disabled:busy,run:() => showPanel('similar',true,{number:row.number,key:row.key,title:row.title}),
+      });
+      return actions;
+    },
+  });
+  byId('native-library-form').onsubmit = event => { event.preventDefault(); libraryView.search(libraryQuery.value, true); };
+  editor.addEventListener('input', () => {
+    if (!token || !capabilities.library) return;
+    const query = globalThis.MarianaLibraryView.findQuery(editor.value);
+    if (query === null || !/\s/.test(editor.value.trimStart())) {
+      if (libraryPreview) {
+        libraryPreview = false;
+        nativeLibrary.hidden = panel !== 'library';
+        libraryView.clear();
       }
-      stat.textContent = result.total ? (offset+1) + '–' + (offset+result.rows.length) + ' of ' + result.total : 'No matching recordings.';
-      byId('native-library-pages').hidden = result.total <= 40;
-      byId('native-library-prev').disabled = offset === 0;
-      byId('native-library-next').disabled = offset + 40 >= result.total;
-    } catch (error) {
-      if (auth === token && version === libraryVersion) stat.textContent = error.message;
+      return;
     }
-  }
-  byId('native-library-form').onsubmit = event => { event.preventDefault(); void readLibrary(0); };
-  byId('native-library-prev').onclick = () => void readLibrary(Math.max(0,libraryOffset-40));
-  byId('native-library-next').onclick = () => void readLibrary(libraryOffset+40);
+    if (document.body.dataset.mode !== 'flow') setView('flow');
+    showPanel('commands');
+    libraryPreview = true;
+    nativeLibrary.hidden = false;
+    editor.focus({preventScroll:true});
+    libraryView.search(query);
+  });
+  document.addEventListener('keydown', event => {
+    if (!token || editor.disabled || !globalThis.MarianaLibraryView.commandShortcut(event)) return;
+    event.preventDefault();
+    if (document.body.dataset.mode === 'flow') showPanel('commands');
+    editor.focus();
+  });
   for (const input of [byId('native-find'),byId('native-category')])
     input.oninput = () => { catalogOffset = 0; suggest(); };
   byId('native-catalog-prev').onclick = () => { catalogOffset = Math.max(0,catalogOffset-32); suggest(); };

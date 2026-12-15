@@ -1,68 +1,224 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Native session · Mariana</title><link rel="stylesheet" href="/player.css"><link rel="stylesheet" href="/companion.css"><link rel="stylesheet" href="/command-input.css">
-<link rel="stylesheet" href="/companion-console.css"><link rel="stylesheet" href="/companion-home.css"><link rel="stylesheet" href="/companion-similar.css"><link rel="stylesheet" href="/companion-collections.css">
-<script src="/companion-flow.js" defer></script><script src="/companion-console.js" defer></script>
-<script src="/companion-home.js" defer></script><script src="/companion-similar.js" defer></script><script src="/companion-collections.js" defer></script>
-<script src="/platform.js" defer></script><script src="/command-input.js" defer></script><script src="/companion.js" defer></script></head>
-<body data-mode="console"><header class="top"><span class="brand"><i aria-hidden="true">≋</i> Mariana</span>
-<nav aria-label="Session view"><button data-mode="console" aria-pressed="true">Console</button><button data-mode="flow" aria-pressed="false">Flow</button></nav></header>
-<main id="native-workspace"><section id="pairing"><h1>Connect to Mariana</h1>
-<p>Playback uses this computer’s library, queue, and audio output. The terminal sets command approval for this connection and can switch views or focus a control here.</p>
-<label class="native-library-optin"><input id="share-native-library" type="checkbox" checked> Show my library and collections in this tab</label>
-<button id="pair" class="primary">Connect native session</button></section>
-<div id="native-controls" hidden>
-<nav id="native-flow-nav" aria-label="Flow sections">
-<button type="button" data-panel="home" aria-controls="native-home">Home</button>
-<button type="button" data-panel="library" aria-controls="native-library">Local library</button>
-<button type="button" data-panel="similar" aria-controls="native-similar">Similar</button>
-<button type="button" data-panel="queue" aria-controls="native-collections">Queue</button>
-<button type="button" data-panel="playlists" aria-controls="native-collections">Playlists</button>
-<button type="button" data-panel="albums" aria-controls="native-collections">Albums</button>
-<button type="button" data-panel="favorites" aria-controls="native-collections">Likes</button>
-<button type="button" data-panel="live" aria-controls="native-collections">Live</button>
-<button type="button" data-panel="commands" aria-controls="native-command-card">Commands</button>
-</nav>
-<section id="native-player" aria-labelledby="native-title"><div class="section-head"><div class="native-connection">
-<p class="eyebrow">Native player</p><p id="native-approval" role="status"></p><p id="native-session-time"></p>
-</div><div class="native-session-actions"><button id="native-revoke" type="button" hidden>Review commands again</button>
-<button id="disconnect">Disconnect</button></div></div><h1 id="native-title" tabindex="-1">Nothing playing</h1><p id="native-artist"></p>
-<p id="native-position"></p><p id="native-playback-error" role="status" hidden></p>
-<div id="native-scrubber"><time id="native-clock"></time><input id="native-progress" type="range" min="0" max="0" step=".01" value="0" aria-label="Seek playback" disabled></div>
-<div class="transport" id="native-transport"><button data-command=".prev">Previous</button><button data-command="seek -10s">−10 s</button>
-<button id="native-play-pause" data-command="p" class="primary">Play / pause</button><button data-command="seek +10s">+10 s</button><button data-command=".next">Next</button></div>
-<div id="native-preferences" class="controls">
-<button type="button" id="native-like" aria-pressed="false">♡ Like</button>
-<button type="button" id="native-find-similar" hidden>Find similar</button>
-<label>Rating <select id="native-rating"><option value="0">Unrated</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
-<button type="button" id="native-shuffle" aria-pressed="false">Shuffle</button>
-<label>Repeat <select id="native-repeat"><option value="off">Off</option><option value="one">One</option><option value="all">All</option></select></label>
-<label>Volume <input id="native-volume" type="range" min="0" max="100" step="1" value="100" aria-label="Player volume"></label>
-<button type="button" id="native-mute" aria-pressed="false">Mute</button>
-<label>Speed <select id="native-speed"><option>0.5</option><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
-</div><p id="native-control-note" role="status"></p><p id="native-intent-status" role="status"></p>
-<p id="native-browser-notice" role="status"></p>
-<div id="native-command-error" hidden><p role="status"></p>
-<details><summary>Technical details</summary><pre></pre></details></div></section>
-<section id="native-home" hidden aria-label="Home"><div id="native-home-content"></div></section>
-<section id="native-collections" aria-label="Collections" hidden></section>
-<section id="native-similar" aria-label="Find similar recordings" hidden></section>
-<section id="native-library" aria-labelledby="native-library-title" hidden>
-<div class="section-head"><div><h2 id="native-library-title">Native library</h2><p id="native-library-count" role="status"></p></div></div>
-<form id="native-library-form"><label for="native-library-query">Search title, artist, or album</label>
-<input type="search" id="native-library-query" maxlength="160"><button type="submit">Search</button></form>
-<ul id="native-library-results"></ul>
-<div id="native-library-pages" class="controls" hidden><button id="native-library-prev" type="button">Previous page</button>
-<button id="native-library-next" type="button">Next page</button></div>
-</section>
-<section id="native-command-card" aria-labelledby="commands-title"><h2 id="commands-title" tabindex="-1">Mariana commands</h2>
-<div id="native-catalog-toolbar"><label>Category <select id="native-category"><option value="">All categories</option></select></label>
-<label>Browse catalog <input type="search" id="native-find" placeholder="Command, alias or topic"></label></div>
-<p id="native-catalog-count" role="status"></p><div id="native-matches" aria-label="Matching commands"></div>
-<div id="native-catalog-pages" class="controls" hidden><button type="button" id="native-catalog-prev">Previous page</button>
-<button type="button" id="native-catalog-next">Next page</button></div><form id="native-command"><label for="native-text">Command</label>
-<input type="text" id="native-text" required maxlength="2048" placeholder="e.g. artist search Suggahunny" spellcheck="false" autocomplete="off"><button class="primary">Run</button><button type="button" id="native-history" aria-controls="native-suggestions">History</button></form>
-<ul id="native-suggestions" role="listbox" aria-label="Command suggestions" hidden></ul>
-<span id="native-assist-status" class="sr" role="status"></span>
-<p id="native-pending" role="status"></p><pre id="native-log" tabindex="0" aria-label="Native command output" role="log"></pre>
-</section><section id="native-console" aria-label="Mariana terminal console" hidden></section></div><p id="native-message" role="status" aria-live="polite"></p></main></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <link rel="icon" href="/mariana-brand.png">
+  <title>Native session · Mariana</title>
+  <link rel="stylesheet" href="/player.css">
+  <link rel="stylesheet" href="/command-input.css">
+  <link rel="stylesheet" href="/companion-home.css">
+  <link rel="stylesheet" href="/companion-similar.css">
+  <link rel="stylesheet" href="/companion-collections.css">
+  <link rel="stylesheet" href="/companion.css">
+  <link rel="stylesheet" href="/companion-console.css">
+  <link rel="stylesheet" href="/library-view.css"><script src="/library-view.js" defer></script>
+  <link rel="stylesheet" href="/editorial-home.css"><link rel="stylesheet" href="/publisher-viewer.css">
+  <link rel="stylesheet" href="/terminal-xterm.css"><link rel="stylesheet" href="/terminal-chrome.css">
+  <script src="/terminal-xterm.js" defer></script><script src="/terminal-transcript.js" defer></script>
+  <script src="/publisher-viewer.js" defer></script><script src="/editorial-flow.js" defer></script>
+  <script src="/companion-flow.js" defer></script>
+  <script src="/companion-console.js" defer></script>
+  <script src="/companion-home.js" defer></script>
+  <script src="/companion-similar.js" defer></script>
+  <script src="/companion-collections.js" defer></script>
+  <script src="/platform.js" defer></script>
+  <script src="/command-input.js" defer></script>
+  <script src="/companion.js" defer></script>
+</head>
+<body data-mode="console">
+  <header class="top">
+    <span class="brand"><img class="flow-brand-icon" src="/mariana-brand.png" alt=""> Mariana</span>
+    <nav aria-label="Session view">
+      <button type="button" data-mode="flow" aria-pressed="false">Flow</button>
+      <button type="button" data-mode="console" aria-pressed="true">Console</button>
+    </nav>
+  </header>
+  <main id="native-workspace">
+    <section id="pairing" aria-labelledby="pair-title">
+      <div class="pair-copy">
+        <h1 id="pair-title">Connect to<br>Mariana<span aria-hidden="true">.</span></h1>
+        <p>Control the player from this tab. Your Mariana terminal handles playback and command approval.</p>
+        <label class="native-library-optin">
+          <input id="share-native-library" type="checkbox" checked> Show my library, listening history, collections and followed artists in this tab
+        </label>
+        <button id="pair" class="primary">Connect native session</button>
+      </div>
+      <div class="sleeve-art" aria-hidden="true">
+        <div class="sleeve-print"><span class="vinyl-disc"></span><span class="vinyl-jacket"></span></div>
+      </div>
+    </section>
+
+    <div id="native-controls" hidden>
+      <div id="native-transport" class="transport" role="group" aria-label="Playback">
+        <button type="button" data-command=".prev" data-glyph="previous" aria-label="Previous" title="Previous track">Previous</button>
+        <button type="button" data-command="seek -10s" aria-label="Back 10 seconds">−10 s</button>
+        <button type="button" id="native-play-pause" data-command="p" data-glyph="play" class="primary">Play / pause</button>
+        <button type="button" data-command="seek +10s" aria-label="Forward 10 seconds">+10 s</button>
+        <button type="button" data-command=".next" data-glyph="next" aria-label="Next" title="Next track">Next</button>
+      </div>
+      <nav id="native-flow-nav" aria-label="Flow sections">
+        <span class="rail-title" aria-hidden="true">Browse</span>
+        <button type="button" data-panel="home" aria-controls="native-home">Home</button>
+        <button type="button" data-panel="discover" aria-controls="native-discover">Discover</button>
+        <button type="button" data-panel="library" aria-controls="native-library">Local library</button>
+        <button type="button" data-panel="similar" aria-controls="native-similar">Similar</button>
+        <button type="button" data-panel="queue" aria-controls="native-collections">Queue</button>
+        <button type="button" data-panel="playlists" aria-controls="native-collections">Playlists</button>
+        <button type="button" data-panel="albums" aria-controls="native-collections">Albums</button>
+        <button type="button" data-panel="favorites" aria-controls="native-collections">Likes</button>
+        <button type="button" data-panel="live" aria-controls="native-collections">Live</button>
+        <button type="button" data-panel="studio" aria-controls="native-studio">Studio</button>
+        <button type="button" data-panel="rooms" aria-controls="native-rooms">Rooms</button>
+        <button type="button" data-panel="settings" aria-controls="native-settings">Settings</button>
+        <button type="button" data-panel="commands" aria-controls="native-command-card">Commands</button>
+      </nav>
+
+      <div class="flow-content">
+        <section id="native-player" aria-labelledby="native-title">
+          <div class="player-cover">
+            <div class="player-copy">
+              <p class="cover-label">Now playing</p>
+              <h1 id="native-title" tabindex="-1">Nothing playing</h1>
+              <p id="native-artist"></p>
+              <p id="native-position"></p>
+            </div>
+            <div class="sleeve-art" aria-hidden="true">
+              <div class="sleeve-print"><span class="vinyl-disc"></span><span class="vinyl-jacket"></span></div>
+            </div>
+          </div>
+          <div class="playback-tools">
+            <div id="native-scrubber">
+              <input id="native-progress" type="range" min="0" max="0" step=".01" value="0" aria-label="Seek playback" disabled>
+              <time id="native-clock"></time>
+            </div>
+            <div id="native-preferences">
+              <div class="quick-controls">
+                <button type="button" id="native-like" aria-pressed="false">♡ Like</button>
+                <button type="button" id="native-find-similar" hidden>Find similar</button>
+                <label class="volume-control">Volume <input id="native-volume" type="range" min="0" max="100" step="1" value="100" aria-label="Player volume"></label>
+                <button type="button" id="native-mute" aria-pressed="false">Mute</button>
+              </div>
+              <details class="playback-options">
+                <summary>Playback settings</summary>
+                <div class="options-row">
+                  <button type="button" id="native-shuffle" aria-pressed="false">Shuffle</button>
+                  <label>Repeat <select id="native-repeat"><option value="off">Off</option><option value="one">One</option><option value="all">All</option></select></label>
+                  <label>Speed <select id="native-speed"><option>0.5</option><option>0.75</option><option>1</option><option>1.25</option><option>1.5</option><option>2</option></select></label>
+                  <label>Rating <select id="native-rating"><option value="0">Unrated</option><option value="1">1 star</option><option value="2">2 stars</option><option value="3">3 stars</option><option value="4">4 stars</option><option value="5">5 stars</option></select></label>
+                </div>
+              </details>
+            </div>
+            <p id="native-control-note" role="status"></p>
+            <p id="native-intent-status" role="status"></p>
+            <p id="native-browser-notice" role="status"></p>
+            <p id="native-playback-error" role="status" hidden></p>
+            <div id="native-command-error" hidden>
+              <p role="status"></p><details><summary>Technical details</summary><pre></pre></details>
+            </div>
+          </div>
+          <div class="session-strip">
+            <div class="native-connection">
+              <p id="native-approval" role="status"></p><p id="native-session-time"></p>
+            </div>
+            <div class="native-session-actions">
+              <button id="native-revoke" type="button" hidden>Review commands again</button>
+              <button id="disconnect" type="button">Disconnect</button>
+            </div>
+          </div>
+        </section>
+
+        <section id="native-home" hidden aria-label="Home"><div id="native-home-content"></div></section>
+        <section id="native-collections" aria-label="Collections" hidden></section>
+        <section id="native-similar" aria-label="Find similar recordings" hidden></section>
+        <section class="library-view" id="native-library" aria-labelledby="native-library-title" hidden>
+          <div class="section-head"><div><h2 id="native-library-title">Local library</h2><p id="native-library-count" role="status"></p></div></div>
+          <div id="paired-listening-history"></div>
+          <form id="native-library-form" class="library-search">
+            <label for="native-library-query">Search title, artist, or album</label>
+            <input class="library-query" type="search" id="native-library-query" maxlength="160"><button type="submit">Search</button>
+          </form>
+          <ul class="library-results" id="native-library-results" tabindex="0" aria-label="Matching recordings"></ul>
+          <button id="native-library-next" type="button" hidden>Show more</button>
+        </section>
+        <section id="native-discover" class="editorial-section native-workspace-tools" hidden>
+          <header><h2 tabindex="-1">Discover</h2></header>
+          <div class="editorial-cards">
+            <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Sources and artists</h3>
+              <button type="button" data-native-draft="home sources">Browse sources</button>
+              <button type="button" data-native-draft="artist discover">Discover artists</button></div></article>
+            <article class="editorial-card"><div class="editorial-card-copy"><h3>Following</h3>
+              <button type="button" data-native-draft="artist news">Check artist headlines</button></div></article>
+          </div>
+        </section>
+        <section id="native-studio" class="editorial-section native-workspace-tools" hidden>
+          <header><h2 tabindex="-1">Studio</h2></header>
+          <div class="editorial-cards">
+            <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Sound design</h3>
+              <button type="button" data-native-draft="fx presets">Browse effect presets</button>
+              <button type="button" data-native-draft="fx status">Inspect the native FX rack</button></div></article>
+            <article class="editorial-card"><div class="editorial-card-copy"><h3>Soundbank and decks</h3>
+              <button type="button" data-native-draft="soundbank list">Browse soundbank</button>
+              <button type="button" data-native-draft="dj status">Inspect decks</button></div></article>
+          </div>
+        </section>
+        <section id="native-rooms" class="editorial-section native-workspace-tools" hidden>
+          <header><h2 tabindex="-1">Rooms</h2></header>
+          <div class="editorial-cards">
+            <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Listening rooms</h3>
+              <button type="button" data-native-draft="jam help">Open room controls</button></div></article>
+            <article class="editorial-card"><div class="editorial-card-copy"><h3>Music walls</h3>
+              <button type="button" data-native-draft="wall help">Open wall commands</button></div></article>
+          </div>
+        </section>
+        <section id="native-settings" class="editorial-section native-workspace-tools" hidden>
+          <header><h2 tabindex="-1">Settings</h2></header>
+          <fieldset id="paired-accounts">
+            <legend>Connections</legend>
+            <p>Sign-in opens on the computer running Mariana. Approve the request there if prompted. The provider app must be configured on that computer.</p>
+            <label>Service <select id="paired-service">
+              <option value="spotify">Spotify</option><option value="youtube">YouTube Music</option>
+              <option value="lastfm">Last.fm</option><option value="musicbrainz">MusicBrainz</option>
+              <option value="tiktok">TikTok</option><option value="soundcloud">SoundCloud</option>
+            </select></label>
+            <button type="button" id="paired-connect">Sign in with browser</button>
+            <button type="button" id="paired-finish" hidden>Finish Last.fm sign-in</button>
+            <button type="button" id="paired-list">Check connections</button>
+            <button type="button" id="paired-cancel">Cancel sign-in</button>
+          </fieldset>
+          <div class="editorial-cards">
+            <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Appearance</h3>
+              <button type="button" data-native-draft="theme list">Browse native themes</button></div></article>
+            <article class="editorial-card"><div class="editorial-card-copy"><h3>Home discovery</h3>
+              <button type="button" data-native-draft="home status">Inspect discovery settings</button></div></article>
+          </div>
+        </section>
+        <section id="native-command-card" aria-labelledby="commands-title">
+          <h2 id="commands-title" tabindex="-1">Mariana commands</h2>
+          <div id="native-catalog-toolbar">
+            <label>Category <select id="native-category"><option value="">All categories</option></select></label>
+            <label>Browse catalog <input type="search" id="native-find" placeholder="Command, alias or topic"></label>
+          </div>
+          <p id="native-catalog-count" role="status"></p><div id="native-matches" aria-label="Matching commands"></div>
+          <div id="native-catalog-pages" class="controls" hidden>
+            <button type="button" id="native-catalog-prev">Previous page</button><button type="button" id="native-catalog-next">Next page</button>
+          </div>
+          <form id="native-command">
+            <label for="native-text">Command</label>
+            <input type="text" id="native-text" required maxlength="2048" placeholder="e.g. find nancy" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><kbd aria-hidden="true">/</kbd>
+            <button class="primary">Run</button><button type="button" id="native-history" aria-controls="native-suggestions">History</button>
+          </form>
+          <ul id="native-suggestions" role="listbox" aria-label="Command suggestions" hidden></ul>
+          <span id="native-assist-status" class="sr" role="status"></span>
+          <p id="native-pending" role="status"></p><pre id="native-log" tabindex="0" aria-label="Native command output" role="log"></pre>
+        </section>
+      </div>
+
+      <section id="native-console" aria-label="Mariana terminal console" hidden>
+        <header class="console-heading terminal-chrome"><span class="terminal-mark" aria-hidden="true">›_</span><h1>Mariana Console</h1></header>
+      </section>
+    </div>
+    <p id="native-message" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

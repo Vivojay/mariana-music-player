@@ -1,6 +1,7 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { seekTargetFromPointer } from './playbackSeek'
-import type { PlaybackChapterMarker, PlaybackStatus } from './shared'
+import { NowPlayingArtwork, NowPlayingTitle } from './NowPlayingTitle'
+import type { ArtworkStatus, MarianaDesktopApi, PlaybackChapterMarker, PlaybackHotspots, PlaybackStatus } from './shared'
 
 type PlaybackStatusBarProps = {
   status: PlaybackStatus | null
@@ -13,6 +14,21 @@ type PlaybackStatusBarProps = {
   seekError?: string | null
   onSeek?: (targetSeconds: number) => void
   timeline?: ReactNode
+  reducedMotion?: boolean
+  artwork?: ArtworkStatus | null
+  loadArtwork?: MarianaDesktopApi['backend']['artworkData']
+  activity?: PlaybackHotspots['activity']
+  onReplay?: () => void
+  replayDisabled?: boolean
+}
+
+function FavoriteHeart({ liked = false }: { liked?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="M12 20.5C10.5 19.3 3 14.4 3 8.8a4.9 4.9 0 0 1 9-2.7 4.9 4.9 0 0 1 9 2.7c0 5.6-7.5 10.5-9 11.7Z"
+        fill={liked ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    </svg>
+  )
 }
 
 function finiteNumber(value: unknown): number | null {
@@ -99,6 +115,12 @@ export function PlaybackStatusBar({
   seekError = null,
   onSeek,
   timeline,
+  reducedMotion = false,
+  artwork,
+  loadArtwork,
+  activity,
+  onReplay,
+  replayDisabled = false,
 }: PlaybackStatusBarProps) {
   if (!status) {
     return (
@@ -111,7 +133,7 @@ export function PlaybackStatusBar({
           title="Favourite state unavailable while the backend is starting"
           disabled
         >
-          ♡
+          <FavoriteHeart />
         </button>
         <span className="playback-state">{unavailableReason || 'Waiting for backend'}</span>
       </section>
@@ -135,6 +157,10 @@ export function PlaybackStatusBar({
   const hasMedia = Boolean(status.media_id || status.title || status.artist)
   const title = status.title || (status.live ? 'Live stream' : hasMedia ? 'Media' : 'Nothing playing')
   const displayTitle = status.artist ? `${status.artist} — ${title}` : title
+  const canReplay = Boolean(status.media_id && status.finite && status.seekable && !status.live
+    && !status.policy?.blocked && !['resolving', 'seeking', 'buffering', 'stopping', 'failed'].includes(status.state))
+  const animateTitle = !reducedMotion && Boolean(status.media_id)
+    && !['idle', 'stopping', 'failed'].includes(status.state)
   const isFailed = status.state === 'failed'
   const favorite = status.favorite
   const favoriteEnabled = Boolean(
@@ -208,21 +234,31 @@ export function PlaybackStatusBar({
   return (
     <section className={`playback-status playback-status-${status.state || 'unknown'}`} aria-label="Playback status">
       <span className="playback-identity" title={displayTitle}>
-        <strong className="playback-title">{displayTitle}</strong>
+        {loadArtwork && status.media_id && <NowPlayingArtwork key={status.media_id} artwork={artwork ?? null} load={loadArtwork} />}
+        <NowPlayingTitle key={status.media_id ?? ''} title={displayTitle} animate={animateTitle} />
         {source && <small className="playback-source">{source}</small>}
       </span>
 
-      <button
-        type="button"
-        className={`favorite-toggle ${favorite?.is_favorite ? 'active' : ''}`}
-        aria-label={favoritePending ? 'Updating favourite' : favoriteLabel}
-        aria-pressed={favorite?.is_favorite === true}
-        title={favoriteTitle}
-        disabled={!favoriteEnabled || favoritePending}
-        onClick={onToggleFavorite}
-      >
-        {favorite?.is_favorite ? '♥' : '♡'}
-      </button>
+      <span className="playback-buttons">
+        <button
+          type="button"
+          className={`favorite-toggle ${favorite?.is_favorite ? 'active' : ''}`}
+          aria-label={favoritePending ? 'Updating favourite' : favoriteLabel}
+          aria-pressed={favorite?.is_favorite === true}
+          title={favoriteTitle}
+          disabled={!favoriteEnabled || favoritePending}
+          onClick={onToggleFavorite}
+        >
+          <FavoriteHeart liked={favorite?.is_favorite === true} />
+        </button>
+        {onReplay && <button type="button" className="playback-replay" aria-label="Replay current track"
+          title="Replay from the start (..)" disabled={replayDisabled || !canReplay} onClick={onReplay}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
+            strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+            <path d="M3 10a9 9 0 1 1 2.3 8M3 4v6h6" />
+          </svg>
+        </button>}
+      </span>
 
       <span className="playback-state" data-state={status.state}>
         {status.live ? 'LIVE' : state}
@@ -245,6 +281,10 @@ export function PlaybackStatusBar({
           <span>No active media</span>
         )}
         {progress !== null && <span>{Math.round(progress)}%</span>}
+        {activity && <span className="playback-activity"
+          title="Playback starts and recorded finishes in your Mariana profile">
+          {activity.starts.toLocaleString()} {activity.starts === 1 ? 'play' : 'plays'} · {activity.finishes.toLocaleString()} finished
+        </span>}
       </span>
 
       <span className="playback-progress-slot">

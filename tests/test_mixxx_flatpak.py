@@ -16,31 +16,21 @@ class MixxxFlatpakTests(unittest.TestCase):
         self.binary.parent.mkdir()
         self.enterContext(patch.object(flatpak, "_flatpak_binary", return_value=self.binary))
 
-    def test_installed_stable_app_handoff_forwards_only_deck_paths_in_order(self):
+    def test_explicit_flatpak_launcher_preserves_track_order(self):
         a = self.root / "A Track.mp3"
         b = self.root / "@@u"
-        with (patch.object(external_app_setup.platform, "system", return_value="Linux"),
-              patch.object(external_app_setup.shutil, "which", return_value=None),
-              patch.object(external_app_setup, "_mixxx_locations", return_value=()),
-              patch.object(flatpak, "_query", return_value="app/org.mixxx.Mixxx/aarch64/stable\n") as query,
-              patch.object(dj.subprocess, "Popen") as launch):
-            launch.return_value.wait.side_effect = subprocess.TimeoutExpired("flatpak", 0.4)
-            self.assertIn("2 local tracks", dj.launch_mixxx([a, b]))
-            query.assert_called_once_with(self.binary, "info", "--show-ref", flatpak.STABLE)
-            self.assertEqual(launch.call_args.args[0], [str(self.binary), "run", "--file-forwarding", flatpak.STABLE,
-                                                        "@@", str(a.resolve()), str(b.resolve()), "@@"])
-            launch.return_value.wait.side_effect = None
-            launch.return_value.wait.return_value = 0
-            dj.launch_mixxx([])
-            self.assertEqual(launch.call_args.args[0], [str(self.binary), "run", flatpak.STABLE])
+        provider = flatpak.FlatpakMixxx(self.binary)
+        self.assertEqual(provider.command([a, b]), [str(self.binary), "run", "--file-forwarding", flatpak.STABLE,
+                                                 "@@", str(a.resolve()), str(b.resolve()), "@@"])
+        self.assertEqual(provider.command([]), [str(self.binary), "run", flatpak.STABLE])
 
-    def test_early_portal_failure_keeps_mariana_decks_running(self):
+    def test_autoconnect_rejects_stock_without_interrupting_mariana_decks(self):
         session = dj.DJSession(self.root)
         with (patch.object(dj.subprocess, "Popen") as launch,
               patch.object(session, "_transport") as transport, patch.object(session, "_close_output") as close):
-            launch.return_value.wait.return_value = 1
-            with self.assertRaisesRegex(ValueError, "document portal"):
+            with self.assertRaisesRegex(ValueError, "Mariana Decks companion"):
                 session.open_mixxx(flatpak.FlatpakMixxx(self.binary))
+            launch.assert_not_called()
             transport.assert_not_called()
             close.assert_not_called()
 

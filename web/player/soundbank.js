@@ -45,5 +45,81 @@
     return hits.join(' · ');
   }
   function table(name) { return wav(waves(name).flatMap(t=>Array.from(t,v=>32000*v))); }
-  globalThis.MarianaSoundbank={list,render,table};
+
+  async function readSamplePack(file) {
+    const limit = 128 * 1024 * 1024;
+    const sampleLimit = 32 * 1024 * 1024;
+    const metadataLimit = 256 * 1024;
+    if (file.size > limit + 2 * metadataLimit) throw Error('Studio pack exceeds the import size limit.');
+    if (!globalThis.crypto?.subtle) throw Error('Pack verification requires a secure player origin.');
+    const buffer = await file.arrayBuffer();
+    const view = new DataView(buffer);
+    const decoder = new TextDecoder('utf-8', {fatal:true});
+    const entries = new Map();
+    let offset = 0;
+    let audioBytes = 0;
+
+    // Native exports use stored ZIP members with sizes in the local headers.
+    // Read only manifest and sample bytes, with no archive path extraction.
+    while (offset + 4 <= buffer.byteLength && view.getUint32(offset, true) === 0x04034b50) {
+      if (offset + 30 > buffer.byteLength || entries.size >= 257) throw Error('Invalid studio pack.');
+      const flags = view.getUint16(offset + 6, true);
+      const method = view.getUint16(offset + 8, true);
+      const size = view.getUint32(offset + 18, true);
+      const nameSize = view.getUint16(offset + 26, true);
+      const nameStart = offset + 30;
+      const start = nameStart + nameSize + view.getUint16(offset + 28, true);
+      if ((flags & ~0x800) || method || size !== view.getUint32(offset + 22, true)
+          || nameSize > 40 || start + size > buffer.byteLength) {
+        throw Error('Use a studio pack exported by Mariana.');
+      }
+      const name = decoder.decode(new Uint8Array(buffer, nameStart, nameSize));
+      const manifest = name === 'manifest.json';
+      if (entries.has(name) || (!manifest && !/^samples\/[0-9a-f]{24}\.wav$/.test(name))
+          || size > (manifest ? metadataLimit : sampleLimit)) {
+        throw Error('Invalid studio pack entry.');
+      }
+      if (!manifest) audioBytes += size;
+      if (audioBytes > limit) throw Error('Studio pack exceeds the import size limit.');
+      entries.set(name, new Uint8Array(buffer, start, size));
+      offset = start + size;
+    }
+    if (!entries.has('manifest.json') || offset + 4 > buffer.byteLength
+        || view.getUint32(offset, true) !== 0x02014b50) {
+      throw Error('Expected a Mariana studio sample pack.');
+    }
+    const manifest = JSON.parse(decoder.decode(entries.get('manifest.json')));
+    if (manifest?.format !== 'mariana-studio-samples-v1' || !Array.isArray(manifest.samples)
+        || !manifest.samples.length || manifest.samples.length !== entries.size - 1) {
+      throw Error('Invalid studio pack manifest.');
+    }
+    const encoder = new TextEncoder();
+    async function sha256(data) {
+      const hash = await crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+    }
+    const kinds = new Set(['sfx','foley','one-shot','loop','instrument-render','wavetable']);
+    const label = (value, max) => typeof value === 'string' && value.length > 0
+      && Array.from(value).length <= max && !/[\u0000-\u001f\u007f]/.test(value);
+    const samples = [];
+    for (const sample of manifest.samples) {
+      const filename = `samples/${sample?.id}.wav`;
+      const audio = entries.get(filename);
+      if (!audio || audio.length < 44 || !label(sample.name, 120) || !kinds.has(sample.kind)
+          || !Array.isArray(sample.tags) || sample.tags.length > 24
+          || !sample.tags.every(tag => label(tag, 60))) throw Error('Invalid studio sample.');
+      entries.delete(filename);
+      const digest = await sha256(audio);
+      const identity = await sha256(encoder.encode(JSON.stringify([digest, sample.name, sample.kind, sample.tags])));
+      if (digest !== sample.sha256 || !/^[0-9a-f]{24}$/.test(sample.id) || identity.slice(0, 24) !== sample.id
+          || decoder.decode(audio.subarray(0, 4)) !== 'RIFF' || decoder.decode(audio.subarray(8, 12)) !== 'WAVE') {
+        throw Error('A studio sample failed its integrity check.');
+      }
+      samples.push({id:sample.id, name:sample.name, kind:sample.kind, tags:sample.tags,
+        file:new File([audio], sample.id + '.wav', {type:'audio/wav'})});
+    }
+    return samples;
+  }
+
+  globalThis.MarianaSoundbank={list,render,table,readSamplePack};
 })();

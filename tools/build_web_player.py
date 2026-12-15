@@ -79,6 +79,16 @@ def build(destination):
     assets['tone-bank.js'] = b'globalThis.MarianaToneBank = ' + (ROOT / 'mariana/tone_bank.json').read_bytes() + b';\n'
     # Keep the static build dependency-free when invoked directly by file path.
     import runpy
+    browser_assets = runpy.run_path(str(ROOT / 'mariana/browser_assets.py'))
+    surface = browser_assets['browser_surface_assets'](ROOT)
+    assets.update({name: data for name, (data, _mime) in surface.items()})
+    effects = runpy.run_path(str(ROOT / 'mariana/fx_presets.py'))
+    fx_data = {'groups': effects['PRESET_GROUPS'], 'controls': effects['CONTROLS'],
+               'choices': effects['CHOICES'], 'aliases': effects['CHOICE_ALIASES'],
+               'scales': list(effects['SCALES'].values()), 'units': effects['UNITS']}
+    assets['effect-studio.js'] = (b'globalThis.MarianaFxCatalogue = '
+                                 + json.dumps(fx_data, allow_nan=False).encode() + b';\n'
+                                 + assets['effect-studio.js'])
     bank = runpy.run_path(str(ROOT / 'mariana/wavetables.py'))
     coefficients = {name: bank['spectrum'](name) for name in bank['names']()}
     assets['soundbank-data.js'] = ('globalThis.MarianaTableBank = ' + json.dumps(coefficients, separators=(',', ':')) + ';\n').encode()
@@ -125,7 +135,7 @@ def build(destination):
     worker = (source / 'sw.js').read_bytes()
     revision = hashlib.sha256(worker + b''.join(assets.values())).hexdigest()[:16]
     assets['sw.js'] = worker.replace(b'__REVISION__', revision.encode()).replace(
-        b'/*__STRUDEL_ASSETS__*/', b''.join(b',' + json.dumps(asset).encode() for asset in strudel_shell)
+        b'/*__STRUDEL_ASSETS__*/', b''.join(b',' + json.dumps(asset).encode() for asset in [*strudel_shell, *('./'+name for name in surface)])
     )
     destination.mkdir(parents=True, exist_ok=True)
     for name, data in assets.items():
@@ -162,6 +172,7 @@ class PlayerRequest(SimpleHTTPRequestHandler):
         **SimpleHTTPRequestHandler.extensions_map,
         ".js": "text/javascript",
         ".webmanifest": "application/manifest+json",
+        ".woff2": "font/woff2",
     }
 
     def do_POST(self):

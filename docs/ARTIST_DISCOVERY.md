@@ -1,5 +1,18 @@
 # Artist discovery and culture sources
 
+## Home front page
+
+Electron Flow Home includes headlines focused on your existing follows, supported upcoming dates, and expandable publisher previews. Enable **Online discovery** in Home to retrieve publisher data. The Home news feed matches names locally against recent headlines from Bandcamp Daily, Pitchfork and BrooklynVegan. Some mentions can be ambiguous, especially for short or shared names. The browser companion includes your follows and dates only when you choose to share them with that tab.
+
+Pitchfork supplies an official RSS news feed. SXSW has an expandable publisher card and a link to its official showcase schedule. Home displays short previews and publisher artwork when available. Open a publisher for the full article or schedule. The three Home layouts are Editorial, Posters and Quiet. The ticker prioritizes upcoming dates and followed headlines. Use its Pause button or your system’s reduced-motion preference to stop movement.
+
+### Upcoming concerts
+
+To populate **On tour**, obtain a [Ticketmaster Discovery API key](https://developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2/) and make it available as `MARIANA_TICKETMASTER_API_KEY` in the environment where Mariana starts. Restart Mariana, enable online discovery, and refresh Home. Only then does Mariana send followed artist names to Ticketmaster for concert lookup. Keep the key in your environment, outside saved settings and the browser.
+
+Mariana requires a single exact-name music attraction and checks that the artist is billed on the event. Cancelled, postponed and undated appearances are omitted. A refresh checks up to 12 eligible follows, oldest checked first, and successful checks are cached for six hours. Dates may be absent outside Ticketmaster’s catalogue. Verify date and venue with the official listing before making plans.
+
+
 Mariana Home offers 78 external destination cards alongside its existing playable catalogue and opt-in news and releases. After a successful release refresh, Home spotlights up to four distinct credited artists. The selection rotates daily over its cached release metadata. Its offline index can be searched in the Electron Home panel. The Python CLI prints the same cards and links with `home`. The standalone web player and phone wrappers bundle the same 78 records, with search, category filters, source links, and URL copying in the Culture directory. Their console accepts `sources QUERY` or `home sources QUERY`. Use `home sources QUERY` in a terminal to filter the directory. A source card opens its official site in the desktop app. Each external URL passes the desktop's exact-destination check.
 
 

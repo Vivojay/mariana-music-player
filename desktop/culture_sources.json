@@ -1,6 +1,7 @@
 [
   {"group": "culture-links", "id": "grammys", "title": "GRAMMY news", "source": "Recording Academy", "summary": "Awards, music interviews, and official announcements.", "url": "https://www.grammy.com/news"},
   {"group": "culture-links", "id": "sxsw", "title": "SXSW (South by Southwest)", "source": "SXSW", "summary": "Music, film, and festival programming from the organiser.", "url": "https://sxsw.com/"},
+  {"group": "culture-links", "id": "sxsw-schedule", "title": "SXSW showcase schedule", "source": "SXSW", "summary": "Official artist and showcase listings from the festival programme.", "url": "https://schedule.sxsw.com/artists"},
   {"group": "culture-links", "id": "pitchfork", "title": "Pitchfork", "source": "Pitchfork", "summary": "Music criticism, reviews, and artist interviews.", "url": "https://pitchfork.com/"},
   {"group": "culture-links", "id": "playbill", "title": "Playbill", "source": "Playbill", "summary": "Theatre, Broadway, musicals, and stage news.", "url": "https://playbill.com/"},
   {"group": "culture-links", "id": "sight-sound", "title": "Sight and Sound", "source": "BFI", "summary": "Film criticism, cinema history, and international perspectives.", "url": "https://www.bfi.org.uk/sight-and-sound"},

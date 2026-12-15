@@ -1,5 +1,14 @@
 # Mariana on browsers, phones and watches
 
+## Flow and Console across hosts
+
+Electron, the Python-served player, and the paired native web session share the editorial Home stylesheet, brand image, typefaces and publisher viewer. The Python-served player starts at Home with the bundled publisher directory. Its Library, Discover, Studio, Rooms and Settings work against the browser's own media and services. **Connect native player** opens the paired workspace for the host library, collections, followed artists, cached artwork and concert dates. The paired workspace adds Discover, Studio, Rooms and Settings launchers for native Mariana commands. Those launchers draft commands for you to review, subject to the existing approval and sharing settings.
+
+Double-click a linked Home card or select **Open website** to view the original HTTPS page in a sandboxed frame. Use **Show preview** or **Open in browser** if the publisher declines framing. This also avoids putting sign-in screens or site permissions inside the player. Portrait and headline assets remain subject to the existing Home discovery and sharing settings.
+
+With the project's npm dependencies installed, the Python-served and paired consoles use the same xterm.js grid as Electron, with Kitty-style chrome. The Python launcher can still run without Node dependencies, using its text-console fallback. Browser consoles submit Mariana commands through the existing editor. Electron's console stays attached to its PTY.
+
+
 See [artist, device and release scope](ARTIST_PLATFORM_AND_SOCIAL_INTEGRATIONS.md) for phone stores, Wear OS and watchOS, model-specific watch testing and unsupported proprietary watch platforms.
 
 See [portable downloads, Docker and native builds](PORTABLE_RELEASES.md) for standalone launchers, checksums and release status.

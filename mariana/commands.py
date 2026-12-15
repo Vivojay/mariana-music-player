@@ -68,6 +68,8 @@ class SearchMode(StrEnum):
     RAW = "raw"
     LOOSE = "loose"
     REGEX = "regex"
+    FUZZY = "fuzzy"
+    EXACT = "exact"
 
 
 class SearchAction(StrEnum):
@@ -146,12 +148,15 @@ def parse_search(tokens: list[str]) -> SearchRequest:
         else SearchAction.LIST
     )
     query = list(tokens[1:])
-    regex_flags = [index for index, value in enumerate(query) if value.casefold() in {"--regex", "--re"}]
-    if len(regex_flags) > 1:
-        raise ValueError("Search accepts only one --regex flag")
-    if regex_flags:
-        del query[regex_flags[0]]
-        mode = SearchMode.REGEX
+    match_flags = {"--regex": SearchMode.REGEX, "--re": SearchMode.REGEX,
+                   "--fuzzy": SearchMode.FUZZY, "--exact": SearchMode.EXACT}
+    overrides = [index for index, value in enumerate(query) if value.casefold() in match_flags]
+    if len(overrides) > 1:
+        if all(match_flags[query[index].casefold()] == SearchMode.REGEX for index in overrides):
+            raise ValueError("Search accepts only one --regex flag")
+        raise ValueError("Choose one of --regex, --fuzzy or --exact")
+    if overrides:
+        mode = match_flags[query.pop(overrides[0]).casefold()]
     scope = SearchScope.LIBRARY
     scope_name = None
     scope_flags = [index for index, value in enumerate(query) if value.casefold() == "--in"]
@@ -188,7 +193,7 @@ def parse_search(tokens: list[str]) -> SearchRequest:
             consumed += 1
         del query[scope_index : scope_index + consumed]
     limit = result_index
-    if action == SearchAction.LIST and mode != SearchMode.RAW and query and query[-1].isdigit():
+    if action == SearchAction.LIST and mode != SearchMode.RAW and len(query) > 1 and query[-1].isdecimal():
         limit = int(query[-1])
         query = query[:-1]
     if not query:
@@ -217,17 +222,23 @@ def _compile_search_regex(pattern: str) -> re.Pattern[str]:
 
 
 def search_rows(rows: Iterable[tuple[int, str]], request: SearchRequest) -> list[tuple[int, str]]:
-    expression = _compile_search_regex(request.query[0]) if request.mode == SearchMode.REGEX else None
+    if request.mode == SearchMode.REGEX:
+        from .search_rank import regex_rows
+
+        return regex_rows(rows, request.query[0], request.limit)
+    if request.mode == SearchMode.FUZZY:
+        from .search_rank import SearchDocument, rank_documents
+
+        return rank_documents((SearchDocument(index, label) for index, label in rows), request.query, request.limit)
+    if request.limit == 0:
+        return []
     terms = [_normalized(term) for term in request.query]
     matches = []
     for index, label in rows:
-        if expression is not None:
-            accepted = expression.search(label) is not None
-        else:
-            candidate = _normalized(label)
-            accepted = any(term in candidate for term in terms) if request.mode == SearchMode.LOOSE else all(
-                term in candidate for term in terms
-            )
+        candidate = _normalized(label)
+        accepted = any(term in candidate for term in terms) if request.mode == SearchMode.LOOSE else all(
+            term in candidate for term in terms
+        )
         if accepted:
             matches.append((index, label))
             if request.limit is not None and len(matches) >= request.limit:

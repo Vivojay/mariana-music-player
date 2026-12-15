@@ -1,11 +1,11 @@
 import { listenerPathParts } from './listenerScope.js'
 import { projectAccounts } from './connectionProjection.js'
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, protocol, shell, Tray } from 'electron'
-import electronUpdater from 'electron-updater'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import * as pty from 'node-pty'
 import { clipFormats, projectStudioResult, type StudioAction } from './mediaStudioProtocol.js'
@@ -45,6 +45,7 @@ import type {
   ArtworkDataResult,
   ArtworkStatus,
   DesktopControlResult,
+  LibraryPage,
   MiniPlayerSnapshot,
   PlaybackHotspots,
   HomepageProjection,
@@ -63,16 +64,16 @@ import {
   type CloseButtonBehavior,
 } from './windowLifecycle.js'
 
-const { autoUpdater } = electronUpdater
-
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repositoryRoot = path.resolve(__dirname, '..')
+const launch = createRequire(import.meta.url)(path.join(repositoryRoot, 'desktop/launch/controller.cjs'))
 const isDevelopment = !app.isPackaged
 const usesViteRenderer = isDevelopment && process.env.MARIANA_E2E_USE_DIST !== '1'
-protocol.registerSchemesAsPrivileged([
+const earlyDevLaunch = isDevelopment && process.env.MARIANA_DEV_LAUNCHER_PID === String(process.pid)
+if (!earlyDevLaunch) protocol.registerSchemesAsPrivileged([
   { scheme: 'mariana-video', privileges: { standard: true, secure: true, stream: true } },
 ])
-if (process.env.MARIANA_E2E === '1') {
+if (!earlyDevLaunch && process.env.MARIANA_E2E === '1') {
   app.setPath(
     'userData',
     process.env.MARIANA_E2E_DATA_DIR || path.join(app.getPath('temp'), `mariana-e2e-${process.pid}`),
@@ -97,6 +98,7 @@ let discoverySelection: DiscoverySelection | null = null
 let artworkStatus: ArtworkStatus | null = null
 let terminalProcess: pty.IPty | null = null
 let controlServer: net.Server | null = null
+let controlStartup: Promise<void> | null = null
 let controlSocket: net.Socket | null = null
 let tray: Tray | null = null
 let trayAvailable = false
@@ -116,7 +118,9 @@ let equalizerProjection: EqualizerState | null = null
 let sleepActive = false
 let backendReady = false
 let listenerParts: string[] = []
+let backendListenerDirectory: string | null = null
 function listenerDirectory(): string {
+  if (backendListenerDirectory) return backendListenerDirectory
   const base = path.join(app.getPath('userData'), 'runtime')
   return path.join(base, ...listenerParts)
 }
@@ -127,6 +131,9 @@ let backendDiagnostic: string | null = null
 let updateState: UpdateState = { state: app.isPackaged ? 'idle' : 'disabled' }
 let updatePreparationTimer: NodeJS.Timeout | null = null
 let backendStartupTimer: NodeJS.Timeout | null = null
+let rendererSubscribed = false
+const startupBackendEvents = new Map<string, BackendEvent>()
+let updater: Promise<typeof import('electron-updater').autoUpdater> | null = null
 const pendingControlRequests = new Map<string, {
   resolve: (result: DesktopControlResult) => void
   timer: NodeJS.Timeout
@@ -190,6 +197,23 @@ const send = <T>(channel: string, value: T) => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, value)
 }
 
+function markStartup(event: string) {
+  if (process.env.MARIANA_STARTUP_TIMING === '1') {
+    console.log(`[mariana:startup] ${event} ${Math.round(performance.now())} ms`)
+  }
+}
+
+function sendBackendEvent(event: BackendEvent) {
+  if (rendererSubscribed) {
+    send('backend:event', event)
+  } else {
+    const key = event.event === 'download' && typeof event.payload.job_id === 'string'
+      ? `download:${event.payload.job_id}` : event.event
+    startupBackendEvents.delete(key)
+    startupBackendEvents.set(key, event)
+  }
+}
+
 const miniPlayerSnapshot = (): MiniPlayerSnapshot => ({
   ready: backendReady,
   diagnostic: backendDiagnostic,
@@ -234,10 +258,14 @@ const trayActions = createTrayActions(
   },
 )
 
+function showWorkspace() {
+  if (!launch.focus()) trayActions.show()
+}
+
 function setDesktopNotice(message: string | null) {
   desktopNotice = message
   if (message) {
-    send('backend:event', {
+    sendBackendEvent({
       event: 'desktop-notice',
       payload: { message },
       timestamp: Date.now() / 1000,
@@ -245,24 +273,25 @@ function setDesktopNotice(message: string | null) {
   }
 }
 
+function windowIcon() {
+  return isDevelopment ? path.join(repositoryRoot,'res','mariana-wave.png') : path.join(process.resourcesPath,'tray-icon.png')
+}
+
 function ensureTray(): boolean {
   if (tray) return true
   try {
-    const iconPath = isDevelopment
-      ? path.join(repositoryRoot, 'res', 'welcome_banner.png')
-      : path.join(process.resourcesPath, 'tray-icon.png')
-    const source = nativeImage.createFromPath(iconPath)
+    const source = nativeImage.createFromPath(windowIcon())
     if (source.isEmpty()) throw new Error('tray icon unavailable')
     const size = process.platform === 'darwin' ? 18 : process.platform === 'win32' ? 16 : 22
     tray = ensureSingleTray(tray, () => new Tray(source.resize({ width: size, height: size })))
     tray.setToolTip('Mariana')
     tray.setContextMenu(Menu.buildFromTemplate([
-      { label: 'Show Mariana', click: trayActions.show },
+      { label: 'Show Mariana', click: showWorkspace },
       { label: 'Hide Mariana', click: trayActions.hide },
       { type: 'separator' },
       { label: 'Quit', click: trayActions.quit },
     ]))
-    tray.on('double-click', trayActions.show)
+    tray.on('double-click', showWorkspace)
     trayAvailable = true
     setDesktopNotice(null)
     return true
@@ -518,9 +547,16 @@ function handleBackendEvent(event: BackendEvent) {
   if (event.event === 'ready') {
     const parts = listenerPathParts(event.payload.listener_profile_id, event.payload.workspace_id)
     if (!parts) return
+    const { runtime_directory: runtimeDirectory, ...readyPayload } = event.payload
+    backendListenerDirectory = typeof runtimeDirectory === 'string' && path.isAbsolute(runtimeDirectory)
+      ? runtimeDirectory
+      : null
+    forwardedEvent = { ...event, payload: readyPayload }
     listenerParts = parts
     backendReady = true
     backendDiagnostic = null
+    launch.release()
+    markStartup('backend-ready')
     if (backendStartupTimer) clearTimeout(backendStartupTimer)
     backendStartupTimer = null
     fs.writeFileSync(path.join(app.getPath('userData'), 'healthy.json'), JSON.stringify({
@@ -532,7 +568,11 @@ function handleBackendEvent(event: BackendEvent) {
     closeButtonBehavior = normalizeCloseButtonBehavior(event.payload.close_button_behavior)
   }
   if (event.event === 'fatal-error' || event.event === 'shutdown-ack') backendReady = false
-  if (event.event === 'fatal-error') trayActions.show()
+  if (event.event === 'fatal-error') {
+    backendDiagnostic = event.payload.message === 'Backend control channel did not become ready'
+      ? event.payload.message : 'Backend reported a startup error'
+    if (!launch.release()) trayActions.show()
+  }
   if (event.event === 'shutdown-ack') backendShutdownAcknowledged = true
   if (event.event === 'control-result') {
     const requestId = event.payload.request_id
@@ -567,9 +607,11 @@ function handleBackendEvent(event: BackendEvent) {
     quitting = true
     backendExitClosesView = false
     terminalProcess?.write('exit y\r')
-    setTimeout(() => autoUpdater.quitAndInstall(false, true), 1200)
+    setTimeout(() => {
+      void getUpdater().then((autoUpdater) => autoUpdater.quitAndInstall(false, true))
+    }, 1200)
   }
-  if (event.event !== 'control-result') send('backend:event', forwardedEvent)
+  if (event.event !== 'control-result') sendBackendEvent(forwardedEvent)
   sendMiniPlayerSnapshot(event.event)
   if (updateState.state === 'downloaded') setUpdateState(updateState)
 }
@@ -643,9 +685,11 @@ function startTerminal() {
   backendReady = false
   backendDiagnostic = null
   if (backendStartupTimer) clearTimeout(backendStartupTimer)
-  send('backend:event', { event: 'starting', payload: {}, timestamp: Date.now() / 1000 } satisfies BackendEvent)
+  startupBackendEvents.clear()
+  sendBackendEvent({ event: 'starting', payload: {}, timestamp: Date.now() / 1000 })
   finishPendingControlRequests()
   listenerParts = []
+  backendListenerDirectory = null
   homepageProjection = null
   artworkStatus = null
   strudelProjection = null
@@ -659,6 +703,9 @@ function startTerminal() {
   backendShutdownAcknowledged = false
   backendExitClosesView = true
   const command = backendCommand()
+  const isolateData = process.env.MARIANA_E2E === '1'
+    || process.env.MARIANA_DESKTOP_ISOLATED === '1'
+  markStartup('backend-spawn')
   const spawnedProcess = pty.spawn(command.executable, command.args, {
     name: 'xterm-256color',
     cols: 120,
@@ -668,9 +715,10 @@ function startTerminal() {
       ...process.env,
       TERM: 'xterm-256color',
       COLORTERM: 'truecolor',
+      PROMPT_TOOLKIT_COLOR_DEPTH: process.env.PROMPT_TOOLKIT_COLOR_DEPTH || 'DEPTH_24_BIT',
       MARIANA_DESKTOP: '1',
       MARIANA_RESOURCE_DIR: command.resources,
-      MARIANA_DATA_DIR: path.join(app.getPath('userData'), 'runtime'),
+      ...(isolateData ? { MARIANA_DATA_DIR: path.join(app.getPath('userData'), 'runtime') } : {}),
       MARIANA_CONTROL_ENDPOINT: controlEndpoint,
       MARIANA_CONTROL_TOKEN: controlToken,
     },
@@ -686,19 +734,28 @@ function startTerminal() {
     })
   }, 30_000)
   spawnedProcess.onData((data) => {
+    if (terminalProcess !== spawnedProcess) return
     const controlWindow = terminalControlTail + data
     const clearIndex = Math.max(controlWindow.lastIndexOf('\u001b[2J'), controlWindow.lastIndexOf('\u001b[3J'))
     terminalHistory = clearIndex >= 0
       ? controlWindow.slice(clearIndex)
       : (terminalHistory + data).slice(-1_000_000)
     terminalControlTail = controlWindow.slice(-4)
-    if (mainWindow && !mainWindow.webContents.isLoading()) send('terminal:data', data)
+    send('terminal:data', data)
   })
   spawnedProcess.onExit(({ exitCode }) => {
     if (terminalProcess !== spawnedProcess) return
     terminalProcess = null
     if (backendStartupTimer) clearTimeout(backendStartupTimer)
     backendStartupTimer = null
+    backendReady = false
+    if (!backendShutdownAcknowledged) {
+      launch.release()
+      backendDiagnostic ??= 'Backend process stopped'
+      if (!rendererSubscribed) {
+        sendBackendEvent({ event: 'fatal-error', payload: { message: backendDiagnostic }, timestamp: Date.now() / 1000 })
+      }
+    }
     send('terminal:exit', {
       code: exitCode,
       intentional: backendShutdownAcknowledged && backendExitClosesView,
@@ -707,7 +764,10 @@ function startTerminal() {
 }
 
 async function createWindow() {
+  const splash = process.env.MARIANA_E2E === '1' && !earlyDevLaunch ? null : launch.show()
   mainWindow = new BrowserWindow({
+    icon: windowIcon(),
+    show: !splash,
     width: 1280,
     height: 820,
     minWidth: 760,
@@ -725,6 +785,24 @@ async function createWindow() {
       webSecurity: true,
     },
   })
+  if (process.platform === 'win32') {
+    mainWindow.setAppDetails({
+      appId: 'io.github.vivojay.mariana',
+      appIconPath: isDevelopment ? path.join(repositoryRoot, 'res', 'mariana-wave.ico') : process.execPath,
+      appIconIndex: 0,
+    })
+  }
+  launch.attach(mainWindow)
+  // File-based Electron views have no HTTP origin. Identify this app to the YouTube embed.
+  mainWindow.webContents.session.webRequest.onBeforeSendHeaders(
+    { urls: ['https://www.youtube-nocookie.com/embed/*'] }, (details, done) => {
+      if (details.webContentsId === mainWindow?.webContents.id && details.resourceType === 'subFrame'
+          && !details.requestHeaders.Referer) {
+        details.requestHeaders.Referer = 'https://io.github.vivojay.mariana/'
+      }
+      done({ requestHeaders: details.requestHeaders })
+    })
+  markStartup('window-created')
   if (process.env.MARIANA_E2E === '1') {
     mainWindow.webContents.on('console-message', (_event, level, message) => {
       console.log(`[renderer:${level}] ${message}`)
@@ -733,6 +811,15 @@ async function createWindow() {
       console.error(`[renderer:load-failed] ${code} ${description} ${url}`)
     })
   }
+  mainWindow.webContents.on('did-fail-load', (_event, _code, description, url, isMainFrame) => {
+    if (!isMainFrame && description === 'ERR_BLOCKED_BY_RESPONSE') {
+      sendBackendEvent({
+        event: 'publisher-blocked',
+        payload: { url },
+        timestamp: Date.now() / 1_000,
+      } satisfies BackendEvent)
+    }
+  })
   mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   mainWindow.webContents.on('will-navigate', (event, url) => {
     const allowed = usesViteRenderer
@@ -791,6 +878,7 @@ function ensureStrudelRenderWindow(): { window: BrowserWindow; ready: Promise<vo
     return { window: strudelRenderWindow, ready: strudelRenderLoad ?? Promise.resolve() }
   }
   const window = new BrowserWindow({
+    icon: windowIcon(),
     show: false,
     width: 320,
     height: 240,
@@ -947,6 +1035,7 @@ async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
     created = true
     miniVideoMode = hasCurrentVideo(backendReady, playbackStatus?.media_id, localVideoStatus)
     return new BrowserWindow({
+      icon: windowIcon(),
       ...miniWindowGeometry(miniVideoMode),
       show: false,
       frame: false,
@@ -991,6 +1080,7 @@ async function ensureVideoWindow(inactive = false): Promise<BrowserWindow> {
   const window = ensureSingleWindow(videoWindow, () => {
     created = true
     return new BrowserWindow({
+      icon: windowIcon(),
       width: 960,
       height: 600,
       minWidth: 480,
@@ -1046,7 +1136,7 @@ async function showMiniPlayer(): Promise<void> {
 }
 
 function readCachedImage(
-  cacheArea: 'artwork' | 'homepage',
+  cacheArea: 'artwork' | 'homepage' | 'homepage/publishers',
   cacheKey: string,
   expectedMime: NonNullable<ArtworkStatus['mime_type']>,
   maxBytes: number,
@@ -1114,14 +1204,30 @@ function readHomepageImage(cacheKey: unknown): ArtworkDataResult {
   if (!sections) return { ok: false, error: 'Homepage image is unavailable' }
   const item = sections
     .flatMap((section) => section.items)
-    .find((candidate) => candidate.image_key === cacheKey)
-  if (!item?.image_mime) return { ok: false, error: 'Homepage image is unavailable' }
-  return readCachedImage(
-    'homepage', cacheKey, item.image_mime, 2 * 1024 * 1024, 'Homepage image is unavailable',
-  )
+    .find((candidate) => candidate.image_key === cacheKey || candidate.logo_key === cacheKey)
+  const unavailable = { ok: false as const, error: 'Homepage image is unavailable' }
+  if (!item) return unavailable
+  if (item.logo_key === cacheKey) {
+    if (!homepageProjection?.online_enabled) return unavailable
+    const type = cacheKey.endsWith('.png') ? 'image/png' : cacheKey.endsWith('.webp') ? 'image/webp' : 'image/jpeg'
+    return readCachedImage('homepage/publishers', cacheKey, type, 2 * 1024 * 1024, unavailable.error)
+  }
+  if (!item.image_mime) return unavailable
+  const editorial = readCachedImage('homepage', cacheKey, item.image_mime, 2 * 1024 * 1024, unavailable.error)
+  if (editorial.ok || !homepageProjection?.online_enabled) return editorial
+  return readCachedImage('homepage/publishers', cacheKey, item.image_mime, 2 * 1024 * 1024, unavailable.error)
 }
 
 function registerIpc() {
+  ipcMain.on('backend:subscribe', (event) => {
+    if (!validateSender(event) || rendererSubscribed) return
+    if (event.senderFrame !== event.sender.mainFrame) return
+    rendererSubscribed = true
+    markStartup('renderer-mounted')
+    for (const startupEvent of startupBackendEvents.values()) sendBackendEvent(startupEvent)
+    startupBackendEvents.clear()
+    launch.rendererMounted()
+  })
   ipcMain.handle('backend:snapshot', async (event) => {
     if (!validateSender(event)) throw new Error('Invalid IPC sender')
     return {
@@ -1179,14 +1285,97 @@ function registerIpc() {
       'playback.seek',
       { media_id: mediaId, target_seconds: validation.targetSeconds, origin },
       seekControlMessages,
-    )
+    ).then(result => {
+      if (result.ok && playbackStatus?.media_id === mediaId) scheduleHotspotRefresh(mediaId)
+      return result
+    })
   }
+  ipcMain.handle('backend:replay', async (event, mediaId: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id) {
+      return { ok: false, error: 'Current media changed; try again' }
+    }
+    return requestBackendControl('playback.replay', { media_id: mediaId }, playbackControlMessages)
+  })
   ipcMain.handle('backend:seek', (event, mediaId, targetSeconds) => (
     seekPlayback(validateSender(event), mediaId, targetSeconds, 'desktop')
   ))
   ipcMain.handle('backend:homepage-refresh', async (event) => {
     if (!validateSender(event)) return { ok: false, error: 'Homepage request is invalid' }
     return requestBackendControl('homepage.refresh', {}, homepageControlMessages)
+  })
+  ipcMain.handle('backend:start-queue', event => {
+    if (!validateSender(event)) return { ok: false, error: 'Invalid playback request' }
+    return requestBackendControl('playback.start-queue', {}, playbackControlMessages)
+  })
+  ipcMain.handle('backend:homepage-media', (event, id: unknown) => {
+    if (!validateSender(event) || typeof id !== 'string' || !/^((follow:)?editorial:[a-f0-9]{20}|destination:[a-z0-9-]{1,64})$/.test(id)
+        || !homepageProjection?.online_enabled) return { ok: false }
+    return requestBackendControl('homepage.media', { item_id: id }, homepageControlMessages, payload => {
+      if (payload.pending === true) return { ok: true, pending: true }
+      if (!Array.isArray(payload.players) || payload.players.length > 12 ||
+          payload.players.some(value => typeof value !== 'string' || value.length > 600)) return { ok: false }
+      return { ok: true, players: payload.players }
+    })
+  })
+  const libraryMessages = {
+    timeout: 'The library request timed out. Try again.',
+    send: 'The library is unavailable.',
+    safeError: 'The library request failed.',
+    interrupted: 'The player restarted. Open the library again.',
+  }
+  const validFind = (line:unknown) => typeof line === 'string' && line.length <= 512 && !/[\r\n]/.test(line)
+  ipcMain.handle('backend:find-page', (event, line, offset) => {
+    if (!validateSender(event) || !validFind(line) || !Number.isSafeInteger(offset) || offset < 0)
+      return {ok:false,error:'Invalid search.'}
+    return requestBackendControl('find.page', {line,offset}, libraryMessages, payload => {
+      if (!Array.isArray(payload.rows) || payload.rows.length > 40 || typeof payload.total !== 'number' ||
+          !Number.isSafeInteger(payload.total) || payload.total < 0) return {ok:false,error:'Invalid search response.'}
+      return {ok:true,rows:payload.rows,total:payload.total}
+    }, 15000)
+  })
+  ipcMain.handle('backend:find-action', (event, line, number, key, intent) => {
+    if (!validateSender(event) || !validFind(line) || !Number.isSafeInteger(number) || number < 1 ||
+        typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) ||
+        !['play','like','unlike','block','unblock'].includes(intent)) return {ok:false,error:'Invalid recording action.'}
+    return requestBackendControl('find.action', {line,number,key,intent}, libraryMessages, undefined, 30000)
+  })
+  ipcMain.handle('backend:listening-history', (event, mode, offset) => {
+    if (!validateSender(event) || !['history','archive'].includes(mode) || !Number.isSafeInteger(offset) || offset < 0)
+      return { ok:false, error:'Invalid history page' }
+    return requestBackendControl('history.page', {mode, offset}, libraryMessages, payload => {
+      if (!Array.isArray(payload.rows) || payload.rows.length > 40) return {ok:false}
+      return {ok:true, rows:payload.rows, more:payload.more === true}
+    })
+  })
+  ipcMain.handle('backend:play-history', (event, key) => {
+    if (!validateSender(event) || typeof key !== 'string' || !/^(?:[1-9][0-9]{0,17}|log-[a-f0-9]{32})$/.test(key))
+      return {ok:false, error:'Invalid history entry'}
+    return requestBackendControl('history.play', {key}, playbackControlMessages, undefined, 30000)
+  })
+  ipcMain.handle('backend:library-page', (event, query: unknown, offset: unknown) => {
+    if (!validateSender(event) || typeof query !== 'string' || query.length > 160 ||
+        typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0) {
+      return { ok: false, error: 'Invalid library search.' }
+    }
+    return requestBackendControl('library.page', { query, offset }, libraryMessages, (payload) => {
+      const page = payload.library as Partial<LibraryPage> | undefined
+      if (!page || page.offset !== offset || typeof page.total !== 'number' || !Number.isSafeInteger(page.total) || page.total < 0 ||
+          !Array.isArray(page.rows) || page.rows.length > 40 || page.rows.some(row =>
+            !row || !Number.isSafeInteger(row.number) || row.number < 1 ||
+            typeof row.title !== 'string' || row.title.length > 600 ||
+            typeof row.detail !== 'string' || row.detail.length > 600 ||
+            typeof row.key !== 'string' || !/^[0-9a-f]{64}$/.test(row.key))) {
+        return { ok: false, error: 'The library returned an invalid page.' }
+      }
+      return { ok: true, library: { total: page.total, offset, rows: page.rows.map(({ number, title, detail, key }) => ({ number, title, detail, key })) } }
+    })
+  })
+  ipcMain.handle('backend:library-select', (event, number: unknown, key: unknown, intent: unknown) => {
+    if (!validateSender(event) || typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1 ||
+        typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key) || (intent !== 'play' && intent !== 'queue')) {
+      return { ok: false, error: 'Invalid library recording.' }
+    }
+    return requestBackendControl('library.select', { number, key, intent }, libraryMessages)
   })
   ipcMain.handle('backend:strudel-open', async (event) => {
     if (!validateSender(event)) return { ok: false, error: 'Pattern editor request is invalid' }
@@ -1330,9 +1519,11 @@ function registerIpc() {
     if (!sections) {
       return { ok: false, error: 'Select a current release with online discovery enabled' }
     }
-    const item = sections.filter((section) => section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
+    const local = typeof itemId === 'string' && (itemId.startsWith('local:') || itemId === 'local-summary:favorites')
+    const item = sections.filter((section) => local ? section.key === 'local'
+      : section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
       .find((entry) => entry.id === itemId)
-    if (!validateSender(event) || !validSelectionHandle(requestId) || !item || !homepageProjection?.online_enabled
+    if (!validateSender(event) || !validSelectionHandle(requestId) || !item || (!local && !homepageProjection?.online_enabled)
       || !Number.isSafeInteger(page) || Number(page) < 0 || Number(page) > 7) {
       return { ok: false, error: 'Select a current release with online discovery enabled' }
     }
@@ -1344,7 +1535,8 @@ function registerIpc() {
     if (!validateSender(event) || !validSelectionHandle(requestId) || !validSelectionHandle(choiceId)
       || !Number.isSafeInteger(revision) || !['versions', 'play', 'queue'].includes(String(intent))
       || requestId !== discoverySelection?.request_id || revision !== discoverySelection?.revision
-      || !homepageProjection?.online_enabled) {
+      || (!homepageProjection?.online_enabled && !discoverySelection?.item_id.startsWith('local:')
+        && discoverySelection?.item_id !== 'local-summary:favorites')) {
       return { ok: false, error: 'Selection changed; find versions again' }
     }
     return requestBackendControl('discovery.choose', {
@@ -1510,7 +1702,12 @@ function registerIpc() {
   })
   ipcMain.handle('terminal:restart', async (event) => {
     if (!validateSender(event)) throw new Error('Invalid IPC sender')
-    startTerminal()
+    await controlStartup
+    if (!quitting) startTerminal()
+  })
+  ipcMain.on('terminal:replay', (event, replayId: unknown) => {
+    if (!validateSender(event) || typeof replayId !== 'number' || !Number.isSafeInteger(replayId) || replayId < 1) return
+    event.sender.send('terminal:data', { replayId, history: terminalHistory })
   })
   ipcMain.handle('terminal:history', async (event) => {
     if (!validateSender(event)) throw new Error('Invalid IPC sender')
@@ -1595,6 +1792,7 @@ function registerIpc() {
     if (!validateSender(event)) throw new Error('Invalid IPC sender')
     if (!app.isPackaged) return
     setUpdateState({ state: 'checking' })
+    const autoUpdater = await getUpdater()
     await autoUpdater.checkForUpdates()
   })
   ipcMain.handle('updates:install', async (event) => {
@@ -1607,8 +1805,18 @@ function registerIpc() {
   })
 }
 
-function configureUpdates() {
-  if (!app.isPackaged) return
+function getUpdater() {
+  updater ??= import('electron-updater').then(({ default: { autoUpdater } }) => {
+    configureUpdates(autoUpdater)
+    return autoUpdater
+  }).catch((error: unknown) => {
+    updater = null
+    throw error
+  })
+  return updater
+}
+
+function configureUpdates(autoUpdater: typeof import('electron-updater').autoUpdater) {
   autoUpdater.autoDownload = true
   autoUpdater.allowDowngrade = false
   autoUpdater.channel = 'latest'
@@ -1620,25 +1828,36 @@ function configureUpdates() {
   }))
   autoUpdater.on('update-downloaded', (info) => setUpdateState({ state: 'downloaded', version: info.version }))
   autoUpdater.on('error', (error) => setUpdateState({ state: 'error', message: error.message }))
-  setTimeout(() => void autoUpdater.checkForUpdates().catch((error) => {
-    setUpdateState({ state: 'error', message: String(error) })
-  }), 10_000)
-  setInterval(() => void autoUpdater.checkForUpdates().catch(() => undefined), 6 * 60 * 60 * 1000)
 }
 
-const ownsInstanceLock = process.env.MARIANA_E2E === '1' || app.requestSingleInstanceLock()
+const ownsInstanceLock = earlyDevLaunch || process.env.MARIANA_E2E === '1' || app.requestSingleInstanceLock()
 if (!ownsInstanceLock) app.quit()
 else {
-  app.on('second-instance', () => {
-    trayActions.show()
-  })
+  app.on('second-instance', showWorkspace)
   app.whenReady().then(async () => {
+    markStartup('electron-ready')
+    if (process.platform === 'win32') app.setAppUserModelId('io.github.vivojay.mariana')
     registerIpc()
-    await createControlServer()
-    await createWindow()
+    const windowReady = createWindow()
+    controlStartup = createControlServer()
+    await Promise.all([windowReady, controlStartup.then(() => {
+      if (!quitting && !terminalProcess) startTerminal()
+    })])
+    if (quitting) return
     ensureTray()
-    startTerminal()
-    configureUpdates()
+    if (app.isPackaged) {
+      const check = () => getUpdater().then((autoUpdater) => autoUpdater.checkForUpdates())
+      setTimeout(() => void check().catch((error) => {
+        setUpdateState({ state: 'error', message: String(error) })
+      }), 10_000)
+      setInterval(() => void check().catch(() => undefined), 6 * 60 * 60 * 1000)
+    }
+  }).catch((error: unknown) => {
+    if (quitting) return
+    launch.error(error)
+    console.error('[mariana:startup]', error)
+    backendDiagnostic = 'Mariana could not finish starting'
+    handleBackendEvent({ event: 'fatal-error', payload: { message: backendDiagnostic }, timestamp: Date.now() / 1000 })
   })
   app.on('before-quit', () => {
     quitting = true
@@ -1658,5 +1877,5 @@ else {
   app.on('window-all-closed', () => {
     if (!quitting) trayActions.quit()
   })
-  app.on('activate', trayActions.show)
+  app.on('activate', showWorkspace)
 }

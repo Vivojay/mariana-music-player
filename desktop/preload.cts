@@ -7,17 +7,40 @@ const subscribe = <T,>(channel: string, callback: (value: T) => void) => {
   return () => ipcRenderer.removeListener(channel, listener)
 }
 
+let nextTerminalReplay = 0
+
 const api: MarianaDesktopApi = {
   terminal: {
     write: (data) => ipcRenderer.send('terminal:write', data),
     resize: (cols, rows) => ipcRenderer.send('terminal:resize', { cols, rows }),
     restart: () => ipcRenderer.invoke('terminal:restart'),
     history: () => ipcRenderer.invoke('terminal:history'),
-    onData: (callback) => subscribe<string>('terminal:data', callback),
+    onData: (callback, replayHistory = false) => {
+      const replayId = replayHistory ? ++nextTerminalReplay : 0
+      let waiting = replayHistory
+      const unsubscribe = subscribe<string | { replayId: number; history: string }>('terminal:data', (value) => {
+        if (typeof value === 'string') {
+          if (!waiting) callback(value)
+        } else if (waiting && value.replayId === replayId) {
+          waiting = false
+          callback(value.history)
+        }
+      })
+      if (replayHistory) ipcRenderer.send('terminal:replay', replayId)
+      return unsubscribe
+    },
     onExit: (callback) => subscribe<TerminalExit>('terminal:exit', callback),
   },
   backend: {
     snapshot: () => ipcRenderer.invoke('backend:snapshot'),
+    startQueue: () => ipcRenderer.invoke('backend:start-queue'),
+    homepageMedia: (id) => ipcRenderer.invoke('backend:homepage-media', id),
+    findPage: (line, offset) => ipcRenderer.invoke('backend:find-page',line,offset),
+    findAction: (line, number, key, intent) => ipcRenderer.invoke('backend:find-action',line,number,key,intent),
+    listeningHistory: (mode, offset) => ipcRenderer.invoke('backend:listening-history', mode, offset),
+    playHistory: key => ipcRenderer.invoke('backend:play-history', key),
+    libraryPage: (query, offset) => ipcRenderer.invoke('backend:library-page', query, offset),
+    librarySelect: (number, key, intent) => ipcRenderer.invoke('backend:library-select', number, key, intent),
     commandCatalog: (options) => ipcRenderer.invoke('backend:command-catalog', options),
     toggleFavorite: (mediaId) => ipcRenderer.invoke('backend:favorite-toggle', mediaId),
     setRating: (mediaId, rating) => ipcRenderer.invoke('backend:rating-set', mediaId, rating),
@@ -43,6 +66,7 @@ const api: MarianaDesktopApi = {
     strudelSave: (input) => ipcRenderer.invoke('backend:strudel-save', input),
     strudelDelete: (projectId, revision) => ipcRenderer.invoke('backend:strudel-delete', projectId, revision),
     strudelPreview: (input) => ipcRenderer.invoke('backend:strudel-preview', input),
+    replay: (mediaId) => ipcRenderer.invoke('backend:replay', mediaId),
     seek: (mediaId, targetSeconds) => ipcRenderer.invoke('backend:seek', mediaId, targetSeconds),
     play: (mediaId) => ipcRenderer.invoke('backend:play', mediaId),
     pause: (mediaId) => ipcRenderer.invoke('backend:pause', mediaId),
@@ -62,7 +86,11 @@ const api: MarianaDesktopApi = {
     videoWindow: (open) => ipcRenderer.invoke('backend:video-window', open),
     equalizerStatus: () => ipcRenderer.invoke('backend:equalizer-status'),
     equalizerConfigure: (intent) => ipcRenderer.invoke('backend:equalizer-configure', intent),
-    onEvent: (callback) => subscribe<BackendEvent>('backend:event', callback),
+    onEvent: (callback) => {
+      const unsubscribe = subscribe<BackendEvent>('backend:event', callback)
+      ipcRenderer.send('backend:subscribe')
+      return unsubscribe
+    },
   },
   updates: {
     check: () => ipcRenderer.invoke('updates:check'),

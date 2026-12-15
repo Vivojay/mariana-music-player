@@ -43,13 +43,56 @@ def YoutubeDL(*args: Any, **kwargs: Any) -> Any:
     return extractor(*args, **kwargs)
 
 
+_RATE_LIMIT_SECONDS = 60
+_rate_limit_lock = threading.Lock()
+_rate_limited_until = 0.0
+_RATE_LIMIT = re.compile(r"\b(?:http error 429|http 429|status(?: code)? 429|too many requests|rate.limit(?:ed|ing)?)\b", re.I)
+_TRANSIENT_SEARCH = re.compile(
+    r"timed out|timeout|connection reset|temporary failure in name resolution|"
+    r"http error (?:502|503|504)\b", re.I,
+)
+
+
+def _is_youtube_request(query: str) -> bool:
+    if re.match(r"ytsearch[0-9]+:", query):
+        return True
+    try:
+        parsed = urlsplit(query)
+    except ValueError:
+        return False
+    host = parsed.hostname or ""
+    return parsed.scheme in {"http", "https"} and (
+        host in {"youtube.com", "youtu.be", "www.youtu.be"} or host.endswith(".youtube.com")
+    )
+
+
+def _youtube_cooldown(*, start: bool = False) -> None:
+    global _rate_limited_until
+    with _rate_limit_lock:
+        now = time.monotonic()
+        if start:
+            _rate_limited_until = max(_rate_limited_until, now + _RATE_LIMIT_SECONDS)
+        seconds = math.ceil(_rate_limited_until - now)
+    if seconds > 0:
+        raise YouTubeError(f"YouTube rate limit: retry in about {seconds} seconds.")
+
+
 def youtube_error_message(error: BaseException, browser_profile: str | None = None) -> str | None:
     """Return actionable guidance for recognizable YouTube/TLS failures."""
     detail = str(error).casefold()
+    if detail.startswith("youtube rate limit:"):
+        return str(error)
     if "certificate_verify_failed" in detail or "self-signed certificate" in detail:
         return (
             "Secure YouTube connection failed because the certificate is not trusted by the operating system. "
             "Install the trusted root certificate and restart Mariana; TLS verification was not disabled."
+        )
+    if any(marker in detail for marker in (
+        "could not copy chrome cookie database", "failed to decrypt", "could not find firefox cookies",
+    )):
+        return (
+            "Mariana could not read the selected browser profile. Close that browser completely and retry. "
+            "To select another profile you have signed in to, use `youtube auth set <browser[:profile]>`."
         )
     if any(
         marker in detail
@@ -68,8 +111,9 @@ def youtube_error_message(error: BaseException, browser_profile: str | None = No
     ):
         if browser_profile:
             return (
-                f'YouTube rejected browser profile "{browser_profile}". Sign in to YouTube in that browser, '
-                "close it if its cookie database is locked, then run `youtube auth status` and retry."
+                "YouTube requested sign-in or additional verification for the selected profile. "
+                "Open YouTube in that browser, complete any verification it requests, then run "
+                "`youtube auth test <YouTube URL>` before retrying."
             )
         return (
             "YouTube requires a signed-in browser session. Run `youtube auth set firefox` "
@@ -127,6 +171,9 @@ def _options(**overrides: Any) -> dict[str, Any]:
 
 
 def _extract(query: str, **options: Any) -> Mapping[str, Any]:
+    youtube_request = _is_youtube_request(query)
+    if youtube_request:
+        _youtube_cooldown()
     _, download_error = _extractor_runtime()
     try:
         with YoutubeDL(cast(Any, _options(**options))) as ydl:
@@ -135,6 +182,8 @@ def _extract(query: str, **options: Any) -> Mapping[str, Any]:
                 raise YouTubeError("yt-dlp returned an unsupported response")
             return info
     except download_error as exc:
+        if youtube_request and (getattr(exc, "status", None) == 429 or _RATE_LIMIT.search(str(exc))):
+            _youtube_cooldown(start=True)
         raise YouTubeError(str(exc)) from exc
 
 
@@ -387,12 +436,22 @@ def search(
 ) -> list[dict[str, Any]]:
     if not query.strip() or limit < 1:
         return []
-    result = _extract(
-        f"ytsearch{limit}:{query}",
-        extract_flat="in_playlist",
-        playlistend=limit,
-        browser_profile=browser_profile,
-    )
+    request = f"ytsearch{limit}:{query}"
+    options = {
+        "extract_flat": "in_playlist",
+        "playlistend": limit,
+        "browser_profile": browser_profile,
+        "socket_timeout": 8,
+        "retries": 0,
+        "extractor_retries": 0,
+    }
+    try:
+        result = _extract(request, **options)
+    except YouTubeError as error:
+        if not _TRANSIENT_SEARCH.search(str(error)) or not extractor_fallback.retryable(error):
+            raise
+        time.sleep(1)
+        result = _extract(request, **options)
     entries = result.get("entries") or []
     return [
         {

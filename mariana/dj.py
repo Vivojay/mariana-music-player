@@ -10,14 +10,11 @@ import tempfile
 import threading
 import uuid
 import wave
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 
-from .external_app_setup import MissingExternalApp, find_external_app
-from .mixxx_flatpak import FlatpakMixxx
 from .toolchain import find_tool_executable
 
 SAMPLE_RATE = 48000
@@ -192,23 +189,11 @@ def wav_path(text):
 
 
 def launch_mixxx(sources, executable=None):
-    executable = executable or find_external_app("mixxx")
-    if executable is None:
-        raise MissingExternalApp("mixxx")
-    try:
-        command = (executable.command(sources) if isinstance(executable, FlatpakMixxx)
-                   else [str(executable), *map(str, sources)])
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        if isinstance(executable, FlatpakMixxx):
-            # A missing portal or desktop session can make the launcher exit before Mixxx opens.
-            with suppress(subprocess.TimeoutExpired):
-                if code := process.wait(timeout=0.4):
-                    raise ValueError(f"Flatpak could not open Mixxx (exit {code}). "
-                                     "Check the desktop session and document portal.")
-    except OSError:
-        raise ValueError("Mixxx was found but could not be opened. Check that your account can launch it.") from None
-    return f"Opened Mixxx with {len(sources)} local tracks. Use its mixer and recording controls."
+    from .mixxx_companion import connect, require_companion
+
+    if executable is not None and (not isinstance(executable, (str, Path)) or Path(executable) != require_companion()):
+        raise ValueError("Choose the Mariana Decks companion installed with this player.")
+    return connect(sources)
 
 
 class DJSession:

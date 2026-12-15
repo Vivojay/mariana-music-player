@@ -80,11 +80,11 @@
     if (!panel) return null;
     const doc = panel.ownerDocument, byId = id => doc.getElementById(id);
     const output = byId('native-log'), form = byId('native-command'), editor = byId('native-text');
-    const pending = byId('native-pending'), actions = byId('disconnect').parentElement;
+    const pending = byId('native-pending'), sessionStrip = byId('disconnect').closest('.session-strip');
     const notice = byId('native-browser-notice');
     const viewportElements = [output,pending,form,byId('native-suggestions'),byId('native-assist-status')];
     const issue = byId('native-command-error'), playbackError = byId('native-playback-error');
-    const elements = [...viewportElements,notice,issue,playbackError,actions];
+    const elements = [...viewportElements,notice,issue,playbackError,sessionStrip];
     const origins = elements.map(node => {
       const marker = doc.createComment('paired terminal origin');
       node.parentNode.insertBefore(marker,node);
@@ -102,7 +102,7 @@
     guide.append(keys);
     panel.append(viewport,guide);
     editor.setAttribute('enterkeyhint','send');
-    let size = 0, mode;
+    let size = 0, mode, terminalView;
 
     function bottom() { viewport.scrollTop = viewport.scrollHeight; }
     function focus() {
@@ -114,7 +114,12 @@
       panel.hidden = next !== 'console';
       if (next === 'console') {
         viewport.append(output,pending,notice,issue,playbackError,context,form,...viewportElements.slice(3));
-        guide.append(actions);
+        if (!terminalView) {
+          terminalView = globalThis.MarianaTerminalTranscript?.mount(output, editor);
+          if (terminalView) viewport.prepend(output.previousElementSibling);
+        }
+        terminalView?.fit();
+        guide.append(sessionStrip);
         bottom();
         focus();
       } else {
@@ -132,7 +137,7 @@
     }
     setPlayback(null);
 
-    function clear() { output.replaceChildren(); size = 0; }
+    function clear() { output.replaceChildren(); terminalView?.clear(); size = 0; }
 
     function appendJob(job) {
       const follow = mode !== 'console' || viewport.scrollHeight-viewport.scrollTop-viewport.clientHeight < 40;
@@ -146,6 +151,7 @@
       block.className = 'native-terminal-entry';
       block.append(command);
       const result = typeof job.ansiOutput === 'string' ? job.ansiOutput : String(job.output || '');
+      terminalView?.write(heading + line + '\n' + result.slice(-32000));
       for (const chunk of styledOutput(result.slice(-32000))) {
         if (!chunk.text) continue;
         if (Object.keys(chunk.style).length === 0 || block.childNodes.length >= 1024) {

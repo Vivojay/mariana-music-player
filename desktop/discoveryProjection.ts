@@ -55,7 +55,13 @@ function safeLink(value: unknown): string | null | undefined {
     const bandcampArticle = url.hostname === 'daily.bandcamp.com' && url.pathname.startsWith('/')
     const musicbrainzRelease = url.hostname === 'musicbrainz.org'
       && /^\/release\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(url.pathname)
-    if (url.protocol !== 'https:' || (!bandcampArticle && !musicbrainzRelease && !officialDestination)
+    const news = (/^(?:www\.)?pitchfork\.com$/.test(url.hostname) && /^\/news\/[^/]+\/?$/.test(url.pathname))
+      || (/^(?:www\.)?brooklynvegan\.com$/.test(url.hostname)
+          && /^\/[a-z0-9][a-z0-9%_-]{3,}\/?$/i.test(url.pathname)
+          && !['/feed', '/category', '/about', '/contact'].includes(url.pathname.replace(/\/$/, '')))
+    const concert = /^(?:www\.)?ticketmaster\.(?:com|ca|co\.uk|com\.au|co\.nz|ie|de|fr|es|nl|be|se|no|dk|fi|it|ch|at|pl|com\.mx)$/.test(url.hostname)
+      && /^\/(?:[^/]+\/)*event\/[a-z0-9-]+\/?$/i.test(url.pathname)
+    if (url.protocol !== 'https:' || (!bandcampArticle && !musicbrainzRelease && !officialDestination && !news && !concert)
       || (url.port && url.port !== '443') || url.username || url.password) return undefined
     url.search = ''
     url.hash = ''
@@ -68,7 +74,7 @@ function safeLink(value: unknown): string | null | undefined {
 function projectHomepageItem(value: unknown): HomepageItem | null {
   const item = record(value)
   if (!item || !exactKeys(item, new Set([
-    'id', 'title', 'summary', 'source', 'published_at', 'link', 'image_key', 'image_mime', 'catalogue',
+    'id', 'title', 'summary', 'source', 'published_at', 'link', 'image_key', 'image_mime', 'logo_key', 'catalogue',
   ]))) return null
   const id = safeText(item.id, 128)
   const title = safeText(item.title, 240)
@@ -78,6 +84,8 @@ function projectHomepageItem(value: unknown): HomepageItem | null {
   const link = safeLink(item.link)
   const imageKey = item.image_key
   const imageMime = item.image_mime
+  const logoKey = item.logo_key
+  if (logoKey !== undefined && (typeof logoKey !== 'string' || !ARTWORK_KEY.test(logoKey))) return null
   let catalogue: HomepageItem['catalogue']
   if (item.catalogue !== undefined) {
     const metadata = record(item.catalogue)
@@ -108,6 +116,7 @@ function projectHomepageItem(value: unknown): HomepageItem | null {
     link,
     image_key: imageKey as HomepageItem['image_key'],
     image_mime: imageMime as HomepageItem['image_mime'],
+    ...(typeof logoKey === 'string' ? { logo_key: logoKey } : {}),
     ...(catalogue ? { catalogue } : {}),
   }
 }
@@ -139,7 +148,7 @@ export function projectHomepage(value: unknown): HomepageProjection | null {
     || source.refreshed_at > 4_102_444_800
   )) return null
   const message = safeText(source.safe_message, 240, { optional: true })
-  if (message === undefined || !Array.isArray(source.sections) || source.sections.length > 16) return null
+  if (message === undefined || !Array.isArray(source.sections) || source.sections.length > 24) return null
   const sections = source.sections.map(projectHomepageSection)
   if (sections.some((section) => section === null)) return null
   const projectedSections = sections as HomepageSection[]
@@ -226,7 +235,7 @@ export function projectDiscoverySelection(value: unknown): DiscoverySelection | 
     'tracks', 'candidates', 'message', 'page', 'has_more',
   ])) || data.schema_version !== 1 || !validSelectionHandle(data.request_id)) return null
   if (typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 1) return null
-  if (typeof data.item_id !== 'string' || !/^(release|catalogue):/.test(data.item_id) || !safeText(data.item_id, 128)) return null
+  if (typeof data.item_id !== 'string' || !/^(?:(?:release|catalogue):|local:[a-f0-9]{20}$|local-summary:favorites$)/.test(data.item_id) || !safeText(data.item_id, 128)) return null
   if (data.page !== undefined && (!Number.isSafeInteger(data.page) || Number(data.page) < 0 || Number(data.page) > 7)) return null
   if (data.has_more !== undefined && typeof data.has_more !== 'boolean') return null
   if (typeof data.state !== 'string' || !['loading', 'tracks', 'choices', 'working', 'complete', 'error', 'closed'].includes(data.state)) return null
@@ -247,8 +256,8 @@ export function projectDiscoverySelection(value: unknown): DiscoverySelection | 
       || row.duration <= 0 || row.duration > 604800)) return null
     const base = { id: row.id, title: rowTitle, artist: rowArtist, duration: row.duration as number | null }
     if (candidate) {
-      if (typeof row.source !== 'string' || !['local', 'youtube', 'podcast', 'radio'].includes(row.source) || typeof row.playable !== 'boolean'
-        || typeof row.match !== 'string' || !['recording-id', 'metadata', 'provider-result', 'published-media'].includes(row.match)) return null
+      if (typeof row.source !== 'string' || !['local', 'youtube', 'url', 'podcast', 'radio', 'recommendation', 'catalog'].includes(row.source) || typeof row.playable !== 'boolean'
+        || typeof row.match !== 'string' || !['recording-id', 'metadata', 'provider-result', 'published-media', 'saved-media'].includes(row.match)) return null
       if (row.published_at !== undefined && !safeText(row.published_at, 100)) return null
       if (row.explicit !== undefined && typeof row.explicit !== 'boolean') return null
       return { ...base, source: row.source as DiscoveryCandidate['source'], match: row.match as DiscoveryCandidate['match'], playable: row.playable,

@@ -18,6 +18,10 @@ class Library:
     def errors(self):
         return []
 
+    def jobs_for(self, library_id):
+        assert library_id == "id"
+        return [{"stage": "probe", "status": "pending", "attempts": 0, "next_retry": 0, "error_text": None}]
+
     def retry(self, target=None):
         self.actions.append(("retry", target))
         return 1
@@ -53,7 +57,7 @@ class Service:
 
 @pytest.mark.parametrize(
     "command",
-    ["roots", "status", "pause", "resume", "errors", "verify", "clean --missing --yes", "info 1"],
+    ["roots", "status", "pause", "resume", "errors", "verify", "clean --missing --yes", "info 1", "jobs 1"],
 )
 def test_library_commands_are_stable(monkeypatch, command):
     library, service, printed = Library(), Service(), []

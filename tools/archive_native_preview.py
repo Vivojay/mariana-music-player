@@ -29,6 +29,9 @@ def main():
         directory.mkdir()
         for item in (cli, web, ROOT / 'LICENSE', ROOT / 'docs/PORTABLE_RELEASES.md'):
             shutil.copy2(item, directory / item.name)
+        if os.name == 'nt':
+            subprocess.run([sys.executable, str(ROOT / 'tools/decks/stage.py'), '--copy-to',
+                            str(directory / 'mariana-decks')], check=True)
         standard_license = Path(os.__file__).parent / 'LICENSE.txt'
         if standard_license.is_file():
             shutil.copy2(standard_license, directory / 'PYTHON-LICENSE.txt')

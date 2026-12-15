@@ -1,8 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
 import os
+import shutil
+import runpy
 from pathlib import Path
 
 root = Path.cwd()
+browser_assets = runpy.run_path(str(root / "mariana" / "browser_assets.py"))
+BROWSER_SURFACE_ASSETS = browser_assets["BROWSER_SURFACE_ASSETS"]
+desktop_layout_resources = browser_assets["desktop_layout_resources"]
+XTERM_ASSETS = browser_assets["XTERM_ASSETS"]
+xterm_resources = browser_assets["xterm_resources"]
+
+terminal_stage = root / "build" / "mariana-xterm-assets"
+terminal_stage.mkdir(parents=True, exist_ok=True)
 datas = [
     (str(root / "desktop" / "culture_sources.json"), "desktop"),
     *[(str(root / "web" / "player" / name), "web/player")
@@ -25,6 +35,16 @@ datas = [
     (str(root / "tools" / "manifest.json"), "tools"),
     (str(root / "tools" / "bootstrap-manifest.json"), "tools"),
 ]
+
+datas += [(str(root / "web" / "player" / name), "web/player") for name in BROWSER_SURFACE_ASSETS]
+datas += [(str(path), str(path.parent.relative_to(root)))
+          for _name, path, _mime in desktop_layout_resources(root)]
+for name, (relative, _mime) in XTERM_ASSETS.items():
+    source = xterm_resources(root) / relative
+    if source.is_file():
+        target = terminal_stage / name
+        shutil.copyfile(source, target)
+        datas.append((str(target), "web/player/terminal-xterm"))
 
 a = Analysis(
     [str(root / "main.py")],

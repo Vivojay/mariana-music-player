@@ -108,9 +108,9 @@ class AcoustIDClient:
         self.session = session or requests.Session()
         self.timeout = timeout
 
-    def identify(self, duration: float, fingerprint: str, expected_duration: float | None = None) -> TrackIdentity:
+    def _lookup(self, duration: float, fingerprint: str, meta: str) -> list[dict[str, Any]]:
         if not self.api_key:
-            return TrackIdentity(IdentityStatus.UNAVAILABLE, metadata={"reason": "ACOUSTID_API_KEY is not configured"})
+            raise IdentificationError("No AcoustID application key. Run media identify key in the native terminal.")
         try:
             response = self.session.get(
                 ACOUSTID_URL,
@@ -118,15 +118,39 @@ class AcoustIDClient:
                     "client": self.api_key,
                     "duration": round(duration),
                     "fingerprint": fingerprint,
-                    "meta": "recordings releasegroups compress",
+                    "meta": meta,
                     "format": "json",
                 },
                 headers={"User-Agent": USER_AGENT},
                 timeout=self.timeout,
             )
             response.raise_for_status()
-            results = sorted(response.json().get("results", []), key=lambda item: item.get("score", 0), reverse=True)
-        except (requests.RequestException, ValueError, AttributeError) as error:
+            payload = response.json()
+            results = payload.get("results", [])
+            if not isinstance(results, list):
+                raise ValueError("Invalid results")
+            if payload.get("status") == "error":
+                code = (payload.get("error") or {}).get("code")
+                detail = f" (code {code})" if type(code) is int else ""
+                raise IdentificationError(f"AcoustID rejected the lookup{detail}. Check the application key.")
+            return sorted(results, key=lambda item: float(item.get("score", 0)), reverse=True)
+        except requests.HTTPError as error:
+            status = getattr(error.response, "status_code", None)
+            detail = f" (HTTP {status})" if type(status) is int else ""
+            raise IdentificationError(f"AcoustID lookup failed{detail}. Check the application key and connection.") from None
+        except (requests.RequestException, ValueError, TypeError, AttributeError):
+            raise IdentificationError("AcoustID did not return usable results. Try again shortly.") from None
+
+    def lookup_candidates(self, duration: float, fingerprint: str) -> list[dict[str, Any]]:
+        """Show all linked recordings without applying the automatic match threshold."""
+        return self._lookup(duration, fingerprint, "recordings")
+
+    def identify(self, duration: float, fingerprint: str, expected_duration: float | None = None) -> TrackIdentity:
+        if not self.api_key:
+            return TrackIdentity(IdentityStatus.UNAVAILABLE, metadata={"reason": "ACOUSTID_API_KEY is not configured"})
+        try:
+            results = self._lookup(duration, fingerprint, "recordings releasegroups compress")
+        except IdentificationError as error:
             return TrackIdentity(IdentityStatus.OFFLINE, metadata={"reason": str(error)})
         if not results:
             return TrackIdentity(IdentityStatus.NO_MATCH, provenance=["acoustid"])
@@ -235,7 +259,7 @@ class MusicBrainzClient:
     def recording(self, mbid: str, refresh: bool = False) -> dict[str, Any] | None:
         return self._request(
             f"recording/{mbid}",
-            params={"fmt": "json", "inc": "artists+releases+work-rels+tags"},
+            params={"fmt": "json", "inc": "artists+releases+work-rels+work-level-rels+artist-rels+tags+genres"},
             cache_key=mbid,
             refresh=refresh,
         )

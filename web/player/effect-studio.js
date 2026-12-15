@@ -1,27 +1,64 @@
 (() => {
   'use strict';
   const moduleURL = new URL('effect-worklet.js',document.currentScript.src).href;
-  const presets = {'dry':{}, 'vocal-booth':{deess:65,room:13}, 'choir':{chorus:62,room:33},
-    'cassette':{drive:38,chorus:15}, 'bit-sampler':{bitcrush:75}, 'cavern':{room:85,delay:28}, 'robot':{robot:75,drive:10},
-    'subvoice':{pitch:-5,room:12}, 'bright-voice':{pitch:3,chorus:20},
-    'chromatic':{tune:100,room:10}, 'synth-voice':{vocoder:95,chorus:15}};
-  const effects = ['chorus','delay','room','drive','tremolo','robot','deess','pitch','tune','vocoder','tapestop','bitcrush'];
+  const {groups,controls,choices={},aliases={},scales=[],units={}}=globalThis.MarianaFxCatalogue;
+  const presets=Object.assign(Object.create(null),...Object.values(groups));
+  const maxLayers=4;
+  const nonEffectKeys=new Set(['chorus_rate','chorus_depth','delay_time','delay_repeats','room_size',
+    'convolve_size','reverb_decay','mix','retune_ms',...Object.keys(choices)]);
+  const audible=layer=>!layer.bypass && layer.rack.mix!==0 && Object.entries(layer.rack)
+    .some(([key,value])=>!nonEffectKeys.has(key) && value!==controls[key][2]);
+  const layerFor=name=>({name,rack:{...presets[name]},bypass:false});
+  const label=key=>key.replaceAll('_','-');
+  const showValue=(key,value)=>choices[key]?.[value] ?? value;
+  const forAudio=layers=>({layers:layers.map(layer=>{
+    const scale=layer.rack.tune && scales[layer.rack.tune_scale];
+    return scale ? {...layer,rack:{...layer.rack,tune_notes:scale}} : layer;
+  })});
   const storageKey = name => window.MarianaProfiles?.key('mariana.fx.'+name) ?? 'mariana.fx.'+name;
   const validName = name => /^[a-z0-9][a-z0-9-]{0,39}$/.test(name || '');
-  const validValue = (key,v) => effects.includes(key) && Number.isFinite(v)
-    && (key === 'pitch' ? v >= -12 && v <= 12 : v >= 0 && v <= 100);
+  const validValue=(key,value)=>Object.hasOwn(controls,key) && Number.isFinite(value)
+    && value>=controls[key][0] && value<=controls[key][1] && (!choices[key] || Number.isInteger(value));
+  function readValue(key,text) {
+    const name=text.trim().toLowerCase().replaceAll('♯','#').replaceAll('♭','b').replaceAll(' ','-');
+    const choice=choices[key]?.findIndex(option=>option.toLowerCase()===name);
+    const alias=aliases[key];
+    const value=choice>=0 ? choice : alias && Object.hasOwn(alias,name) ? alias[name] : Number(text);
+    if (!text.trim() || !validValue(key,value)) throw Error('Invalid '+label(key)+'. Try fx controls.');
+    return value;
+  }
+  const validRack=rack=>rack && !Array.isArray(rack) && typeof rack==='object'
+    && Object.entries(rack).every(([key,value])=>validValue(key,value));
 
   function mount(el, audio, active) {
-    let rack = {}, mic = null, ticket = 0, pending = false, enabled = false;
-    let changes = Promise.resolve();
-    const message = el('fx-note');
-    const status = () => {
-      const levels = Object.entries(rack).filter(([,v])=>v).map(([k,v])=>k+' '+v).join(', ') || 'dry';
-      return 'Local file FX: '+levels+' · microphone: '+(mic ? 'monitoring' : pending ? 'awaiting permission' : 'off')
-        +(active()?.url ? ' · remote media uses the original audio' : '');
+    let layers=[layerFor('dry')], mic=null, ticket=0, pending=false, enabled=false, meters=[];
+    let changes=Promise.resolve();
+    const message=el('fx-note'), level=el('fx-level');
+    const status=()=>layers.map((layer,index)=>{
+      const settings=Object.entries(layer.rack).filter(([key,value])=>value!==controls[key][2])
+        .map(([key,value])=>label(key)+' '+showValue(key,value)).join(', ');
+      return (index+1)+'. '+layer.name+': '+(layer.bypass ? 'bypassed' : settings || 'dry');
+    }).join(' · ')+' · microphone: '+(mic ? 'monitoring' : pending ? 'awaiting permission' : 'off')
+      +(active()?.url ? ' · remote media uses the original audio' : '');
+    const show=text=>{ if(message) message.textContent=text; return text; };
+    const meterText=([index,input,output,voice])=>{
+      const peaks=(index+1)+': '+input.toFixed(2)+' → '+output.toFixed(2);
+      if (!voice) return peaks;
+      const [reading,correction]=voice;
+      if (!reading) return peaks+' · waiting for a single voiced note';
+      const [hz,note]=reading, key=choices.tune_key?.[((note%12)+12)%12] ?? note;
+      const cents=Math.round(correction*100);
+      return peaks+' · '+hz.toFixed(1)+' Hz → '+key+(Math.floor(note/12)-1)
+        +' ('+(cents>0 ? '+' : '')+cents+' cents)';
     };
-    const show = text => { if (message) message.textContent=text; return text; };
-    const refresh = () => show(status());
+    const meterStatus=()=>{
+      const values=[];
+      if (meters.length) values.push('Output '+meters.map(meterText).join(' · '));
+      if (mic?.meters?.length) values.push('Mic '+mic.meters.map(meterText).join(' · '));
+      return values.join(' · ');
+    };
+    const showMeter=()=>{ if(level) level.textContent=meterStatus() || 'No active local signal'; };
+    const refresh=()=>show(status());
 
     function stopMic() {
       ticket++; pending=false;
@@ -29,6 +66,7 @@
         mic.stream.getTracks().forEach(track=>track.stop());
         mic.context.close().catch(()=>{});
         mic=null;
+        showMeter();
       }
     }
     async function startMic() {
@@ -47,9 +85,12 @@
         const node=new AudioWorkletNode(context,'mariana-effects',{outputChannelCount:[2]});
         const source=context.createMediaStreamSource(stream), gain=context.createGain();
         gain.gain.value=.35;
-        node.port.postMessage(rack);
+        node.port.postMessage(forAudio(layers));
         source.connect(node); node.connect(gain); gain.connect(context.destination);
         mic={context,node,stream};
+        node.port.onmessage=({data})=>{
+          if (mic?.node===node) { mic.meters=data.meters; showMeter(); }
+        };
         node.onprocessorerror=()=>{stopMic();show('Microphone effect stopped.');};
         stream.getAudioTracks().forEach(track=>track.addEventListener('ended',()=>{if(mic?.stream===stream){stopMic();refresh();}}));
       } finally {
@@ -61,57 +102,171 @@
       }
     }
     function apply(change) {
-      const pending = changes.then(() => applyNow(typeof change==='function' ? change(rack) : change));
-      changes = pending.catch(()=>{});
-      return pending;
+      const result=changes.then(async ()=>{
+        const next=change(layers);
+        const wet=next.some(audible);
+        if ((wet || enabled) && !await window.MarianaSpeech.setRack(audio,forAudio(next),moduleURL,wet))
+          throw Error('This browser could not start local-file effects. Audio is playing dry.');
+        enabled=wet;
+        layers=next;
+        meters=[];
+        if (mic) {
+          mic.meters=[];
+          mic.node.port.postMessage(forAudio(layers));
+        }
+        drawLayers();
+        showMeter();
+        return refresh();
+      });
+      changes=result.catch(()=>{});
+      return result;
     }
-    async function applyNow(next) {
-      // Local media and the mic keep separate clock and filter memories.
-      if (Object.values(next).some(Boolean) || enabled) {
-        const ok = await window.MarianaSpeech.setRack(audio,next,moduleURL);
-        if (!ok) throw Error('This browser could not start local-file effects. Audio is playing dry.');
-      }
-      enabled=Object.values(next).some(Boolean); rack=next;
-      mic?.node.port.postMessage(rack);
-      return refresh();
+
+    function edit(previous, op, values) {
+      const next=[...previous];
+      const index=value=>{
+        const number=Number(value);
+        if (!/^\d+$/.test(value) || number<1 || number>next.length)
+          throw Error('Choose layer 1–'+next.length+'.');
+        return number-1;
+      };
+      if (['preset','add'].includes(op) && values.length===1) {
+        if (!Object.hasOwn(presets,values[0])) throw Error('Unknown preset. Try fx presets.');
+        const layer=layerFor(values[0]);
+        if(op==='preset') return [layer];
+        if (next.length>=maxLayers) throw Error('A rack supports up to '+maxLayers+' layers.');
+        next.push(layer);
+      } else if (op==='set' && [2,3].includes(values.length)) {
+        const [param,value,target='1']=values, key=param.replaceAll('-','_'), position=index(target);
+        next[position]={...next[position],rack:{...next[position].rack,[key]:readValue(key,value)}};
+      } else if (op==='tune' && [2,3].includes(values.length)) {
+        const [key,scale,target='1']=values, position=index(target);
+        const rack=next[position].rack;
+        next[position]={...next[position],rack:{...rack,tune:rack.tune || 100,
+          tune_key:readValue('tune_key',key),tune_scale:readValue('tune_scale',scale)}};
+      } else if (op==='bypass' && values.length===1) {
+        const position=index(values[0]);
+        next[position]={...next[position],bypass:!next[position].bypass};
+      } else if (op==='remove' && values.length===1) {
+        next.splice(index(values[0]),1);
+      } else if (op==='move' && values.length===2) {
+        const from=index(values[0]), to=index(values[1]);
+        next.splice(to,0,next.splice(from,1)[0]);
+      } else if (op==='off' && !values.length) return [layerFor('dry')];
+      else throw Error('Use fx help.');
+      return next.length ? next : [layerFor('dry')];
     }
+
     async function command(args) {
       const [op,...rest]=args;
-      if (!op || (op==='status' && !rest.length)) return refresh();
-      if (op==='help') return 'fx presets · fx preset NAME · fx set EFFECT VALUE · fx save/load NAME · fx mic on/off · fx off. Use speed RATE for media speed.';
-      if (op==='presets' && !rest.length) {
-        const saved=[], prefix=storageKey('');
+      if (!op || ['status','meters'].includes(op)) {
+        await changes;
+        const readings=meterStatus();
+        return refresh()+(readings ? ' · '+readings : '');
+      }
+      if (op==='help') return 'fx presets [FILTER] · fx preset/add NAME · fx set CONTROL VALUE [LAYER] · fx tune KEY SCALE [LAYER] · fx controls · fx move FROM TO · fx bypass/remove LAYER · fx meters · fx save/load NAME · fx mic on/off · fx off';
+      if (op==='controls') return Object.entries(controls).map(([key,[lo,hi,value]])=>
+        label(key)+': '+(choices[key]?.join(' / ') ?? (lo+'–'+hi+' '+(units[key] || '%')))
+          +' (default '+showValue(key,value)+')').join(' · ');
+      if (op==='presets') {
+        const saved=[], prefix=storageKey(''), query=rest.join(' ').toLowerCase();
         try {
           for (let i=0;i<localStorage.length;i++) {
             const key=localStorage.key(i);
             if (key?.startsWith(prefix) && validName(key.slice(prefix.length))) saved.push(key.slice(prefix.length));
           }
         } catch {}
-        return 'Factory: '+Object.keys(presets).join(', ')+(saved.length ? '\nSaved: '+saved.sort().join(', ') : '');
+        return Object.entries({...groups,Saved:Object.fromEntries(saved.sort().map(name=>[name,null]))})
+          .map(([group,entries])=>[group,Object.entries(entries).filter(([name,params])=>
+            [group,name,...Object.keys(params || {})].join(' ').toLowerCase().includes(query)).map(([name])=>name)])
+          .filter(([,names])=>names.length).map(([group,names])=>group+': '+names.join(', ')).join('\n') || 'No matching presets.';
       }
-      if (op==='off' && !rest.length) return apply({});
-      if (op==='preset' && rest.length===1 && Object.prototype.hasOwnProperty.call(presets, rest[0])) return apply({...presets[rest[0]]});
-      if (op==='set' && rest.length===2 && rest[1].trim() && validValue(rest[0],Number(rest[1])))
-        return apply(previous=>({...previous,[rest[0]]:Number(rest[1])}));
+      if (['off','preset','add','set','tune','bypass','remove','move'].includes(op))
+        return apply(previous=>edit(previous,op,rest));
       if (op==='mic' && rest.join(' ')==='on') {await startMic(); return refresh();}
       if (op==='mic' && rest.join(' ')==='off') {stopMic(); return refresh();}
       if (['load','save'].includes(op) && rest.length===1 && validName(rest[0])) {
-        if (op==='save') {await changes;localStorage.setItem(storageKey(rest[0]),JSON.stringify(rack));return show('Saved '+rest[0]);}
+        if (op==='save') {
+          await changes;
+          localStorage.setItem(storageKey(rest[0]),JSON.stringify({version:1,layers}));
+          return show('Saved '+rest[0]);
+        }
         const value=JSON.parse(localStorage.getItem(storageKey(rest[0])) || 'null');
-        if (!value || Array.isArray(value) || typeof value!=='object' || Object.entries(value).some(([k,v])=>!validValue(k,v)))
+        const saved=value?.version===1 ? value.layers : [{name:rest[0],rack:value,bypass:false}];
+        if (!Array.isArray(saved) || !saved.length || saved.length>maxLayers ||
+            !saved.every(layer=>layer && validName(layer.name) && validRack(layer.rack) && typeof layer.bypass==='boolean'))
           throw Error('Saved rack unavailable.');
-        return apply(value);
+        return apply(()=>saved);
       }
-      throw Error('Use fx help. Effects: '+effects.join(', ')+'. Amount 0–100, pitch −12 to +12.');
+      throw Error('Use fx help.');
     }
-    const select=el('fx-preset');
-    if (select) {
-      for (const k of Object.keys(presets)) select.add(new Option(k,k));
-      select.onchange=()=>command(['preset',select.value]).catch(e=>show(e.message));
-      el('fx-mic').onclick=()=>command(['mic',mic || pending ? 'off':'on']).catch(e=>show(e.message));
+
+    const select=el('fx-preset'), list=el('fx-layers'), add=el('fx-add');
+    const run=args=>command(args).catch(error=>show(error.message));
+    function button(text,runAction,disabled=false,focusKey='') {
+      const control=document.createElement('button');
+      control.type='button'; control.textContent=text; control.onclick=runAction;
+      control.disabled=disabled; control.dataset.fxFocus=focusKey;
+      return control;
     }
+    function drawLayers() {
+      if(!list) return;
+      const focusKey=document.activeElement?.dataset?.fxFocus;
+      const expanded=new Set([...list.querySelectorAll('details[open]')].map(node=>node.dataset.layer));
+      list.replaceChildren();
+      add.disabled=layers.length>=maxLayers;
+      layers.forEach((layer,index)=>{
+        const number=index+1, row=document.createElement('li'), header=document.createElement('div');
+        const title=document.createElement('strong');
+        title.textContent=layer.name+(layer.bypass ? ' (bypassed)' : '');
+        header.className='controls';
+        const move=(text,to,disabled)=>button(text,()=>run(['move',String(number),String(to)]),disabled,number+text);
+        header.append(title,button(layer.bypass ? 'Enable' : 'Bypass',()=>run(['bypass',String(number)]),false,number+'bypass'),
+          move('Up',number-1,index===0),move('Down',number+1,index===layers.length-1),
+          button('Remove',()=>run(['remove',String(number)]),false,number+'remove'));
+        const details=document.createElement('details'), summary=document.createElement('summary');
+        details.dataset.layer=String(number); details.open=expanded.has(String(number));
+        summary.textContent='Parameters'; details.append(summary);
+        const fields=document.createElement('div');
+        fields.className='fx-parameters';
+        for (const [key,[lo,hi,defaultValue]] of Object.entries(controls)) {
+          const field=document.createElement('label'), options=choices[key];
+          const input=document.createElement(options ? 'select' : 'input');
+          field.textContent=options ? label(key) : label(key)+' ('+(units[key] || '%')+')';
+          if (options) options.forEach((option,i)=>input.add(new Option(option,String(i))));
+          else { input.type='number'; input.min=lo; input.max=hi; input.step='any'; }
+          input.value=layer.rack[key] ?? defaultValue;
+          input.dataset.fxFocus=number+key;
+          input.onchange=()=>run(['set',key,input.value,String(number)]);
+          field.append(input); fields.append(field);
+        }
+        details.append(fields); row.append(header,details); list.append(row);
+      });
+      if(focusKey) [...list.querySelectorAll('[data-fx-focus]')].find(node=>node.dataset.fxFocus===focusKey)?.focus();
+    }
+    if(select) {
+      for(const [group,entries] of Object.entries(groups)) {
+        const options=document.createElement('optgroup'); options.label=group;
+        for (const name of Object.keys(entries)) options.append(new Option(name,name));
+        select.append(options);
+      }
+      select.onchange=()=>{ if (!add) void run(['preset',select.value]); };
+      if (add) {
+        add.onclick=()=>void run(['add',select.value]);
+        el('fx-replace').onclick=()=>void run(['preset',select.value]);
+        const name=el('fx-rack-name');
+        el('fx-save').onclick=()=>void run(['save',name.value.trim()]);
+        el('fx-load').onclick=()=>void run(['load',name.value.trim()]);
+        drawLayers();
+      }
+      el('fx-mic').onclick=()=>void run(['mic',mic || pending ? 'off':'on']);
+    }
+    audio.addEventListener('mariana-fx-meter',event=>{ if(!audio.paused) { meters=event.detail || []; showMeter(); } });
+    for(const event of ['pause','ended','loadstart']) audio.addEventListener(event,()=>{meters=[];showMeter();});
     window.addEventListener('pagehide',stopMic);
-    audio.addEventListener('mariana-fx-bypass',()=>show('Local effects stopped. The file continues playing dry.'));
+    audio.addEventListener('mariana-fx-bypass',()=>{
+      meters=[]; showMeter(); show('Local effects stopped. The file continues playing dry.');
+    });
     return {command};
   }
   window.MarianaEffects = Object.freeze({mount});

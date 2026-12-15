@@ -20,12 +20,13 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol, cast
+from urllib.parse import urlsplit
 
 import numpy as np
 import sounddevice
 
 from .equalizer import EqualizerProcessor
-from .media_details import normalized_provider_metadata
+from .media_details import display_media_error, normalized_provider_metadata
 from .models import MediaCapabilities, MediaRef, MediaSource, PlaybackSnapshot, PlaybackState, PlayRegion, canonical_uri
 from .output_devices import OutputDeviceInfo, default_output_device
 from .playback_diagnostics import operation, record
@@ -40,6 +41,7 @@ BYTES_PER_FRAME = CHANNELS * SAMPLE_WIDTH
 DEFAULT_BUFFER_SECONDS = 8.0
 FINGERPRINT_SECONDS = 120
 CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+_YOUTUBE_EOF_TOLERANCE_SECONDS = 5.0
 
 
 class PlaybackError(RuntimeError):
@@ -77,7 +79,10 @@ def find_executable(name: str, configured_bin: str | None = None) -> str:
 
 @lru_cache(maxsize=8)
 def _ffmpeg_http_options(executable: str) -> frozenset[str]:
-    optional = {"reconnect_max_retries", "reconnect_delay_total_max", "respect_retry_after"}
+    optional = {
+        "reconnect_max_retries", "reconnect_delay_total_max", "respect_retry_after",
+        "request_size", "initial_request_size", "short_seek_size",
+    }
     try:
         result = subprocess.run(
             [executable, "-hide_banner", "-h", "protocol=http"],
@@ -89,7 +94,8 @@ def _ffmpeg_http_options(executable: str) -> frozenset[str]:
     except (OSError, subprocess.SubprocessError):
         return frozenset()
     output = f"{result.stdout}\n{result.stderr}"
-    return frozenset(option for option in optional if option in output)
+    advertised = set(re.findall(r"^\s+-(\w+)\s", output, re.MULTILINE))
+    return frozenset(optional & advertised)
 
 
 def resolve_input(media: MediaRef) -> str:
@@ -98,6 +104,15 @@ def resolve_input(media: MediaRef) -> str:
 
         return stream_url(media.original_uri, audio_only=True)
     return str(media.resolver_data.get("resolved_uri") or media.original_uri)
+
+
+def _is_youtube_audio_input(media: MediaRef, source: str) -> bool:
+    return (
+        media.source == MediaSource.YOUTUBE
+        and media.capabilities.seekable
+        and not media.capabilities.live
+        and re.match(r"https://(?:[a-z0-9-]+\.)+googlevideo\.com/videoplayback\?", source, re.I) is not None
+    )
 
 
 def probe_media(
@@ -346,6 +361,7 @@ class DecoderSession:
         elif not clock_only:
             if self.start_at and self.media.capabilities.seekable:
                 command += ["-ss", f"{self.start_at:.3f}"]
+        headers = self.resolved.headers if self.resolved else {}
         if not self.input_sources and source.startswith(("http://", "https://")):
             command += [
                 "-rw_timeout",
@@ -373,8 +389,22 @@ class DecoderSession:
                     command += [f"-{option}", value]
             if self.media.capabilities.live:
                 command += ["-icy", "1"]
-        if self.resolved and self.resolved.headers:
-            command += ["-headers", "".join(f"{key}: {value}\r\n" for key, value in self.resolved.headers.items())]
+            elif self.resolved is not None and _is_youtube_audio_input(self.media, source):
+                command += ["-icy", "0"]
+                header_names = {key.casefold() for key in headers}
+                if "accept-encoding" not in header_names:
+                    headers = {**headers, "Accept-Encoding": "identity"}
+                if "range" not in header_names and "request_size" in supported:
+                    # yt-dlp tests the stream with a bounded 10,241-byte request.
+                    # Retain bounded reads while letting FFmpeg manage seeks and offsets.
+                    chunk_bytes = str(1024 * 1024)
+                    command += ["-request_size", chunk_bytes]
+                    if "initial_request_size" in supported:
+                        command += ["-initial_request_size", "10241"]
+                    if "short_seek_size" in supported:
+                        command += ["-short_seek_size", chunk_bytes]
+        if headers:
+            command += ["-headers", "".join(f"{key}: {value}\r\n" for key, value in headers.items())]
         if clock_only and media_duration is not None:
             duration = max(1 / SAMPLE_RATE, media_duration - self.start_at)
             command += ["-f", "lavfi", "-i", f"anullsrc=r={SAMPLE_RATE}:cl=stereo:d={duration:.9f}"]
@@ -598,6 +628,13 @@ class _OutgoingFade:
         return self
 
 
+@dataclass
+class _PauseFade:
+    generation: int
+    gain: float
+    absolute: bool
+
+
 class PlaybackController:
     def __init__(
         self,
@@ -666,10 +703,12 @@ class PlaybackController:
         self.monitor_effect = None
         self.equalizer = EqualizerProcessor(SAMPLE_RATE)
         self._automation_gain = 1.0
+        self._pause_fade: _PauseFade | None = None
         self._muted = False
         self._error: str | None = None
         self._prepared: MediaRef | None = None
         self._resolved: ResolvedMedia | None = None
+        self._last_failed_stream_url: str | None = None
         self._request_generation = 0
         self._completed_media: MediaRef | None = None
         self._completed_position = 0.0
@@ -1304,12 +1343,18 @@ class PlaybackController:
                 raise PlaybackError("Playback attempt was replaced")
         media.capabilities = resolved.capabilities
         if probe and media.source != MediaSource.YOUTUBE:
-            media = probe_media(
-                media,
-                source=resolved.playback_uri,
-                headers=resolved.headers,
-                ffprobe_bin=self.ffprobe_bin,
-            )
+            try:
+                media = probe_media(
+                    media,
+                    source=resolved.playback_uri,
+                    headers=resolved.headers,
+                    ffprobe_bin=self.ffprobe_bin,
+                )
+            except PlaybackError:
+                with self._lock:
+                    if generation == self._request_generation:
+                        self._remember_failed_stream(resolved)
+                raise
         with self._lock:
             if generation != self._request_generation:
                 raise PlaybackError("Playback attempt was replaced")
@@ -1380,6 +1425,9 @@ class PlaybackController:
             session.on_metadata = lambda title, source=session: self._handle_stream_metadata(source, title)
             session.start()
             if not self._wait_for_transition_audio(session, region, seconds):
+                with self._lock:
+                    if generation == self._request_generation:
+                        self._remember_failed_stream(resolved)
                 raise PlaybackError(session.error or "FFmpeg produced no playable audio")
             with self._audio_block_lock, self._lock:
                 if generation != self._request_generation:
@@ -1533,6 +1581,7 @@ class PlaybackController:
             session.stop()
             with self._lock:
                 if self._active is session and generation == self._request_generation:
+                    self._remember_failed_stream(resolved)
                     self._state = PlaybackState.FAILED
                     self._error = error
                     self._playback_session_id = None
@@ -1881,6 +1930,15 @@ class PlaybackController:
         finally:
             self._audio_block_lock.release()
 
+    def _local_gain_locked(self) -> float:
+        if self._muted:
+            return 0.0
+        volume = self._volume
+        fade = self._pause_fade
+        if fade is not None and fade.generation == self._request_generation:
+            volume = fade.gain if fade.absolute else volume * fade.gain
+        return volume * self._automation_gain
+
     def _render_recipe_mix(self, outdata, frames: int) -> bool:
         with self._lock:
             mix = self._recipe_mix
@@ -1901,7 +1959,7 @@ class PlaybackController:
                     self._playback_session_id = mix.session_id
                     self._prepared, self._resolved = mix.outgoing.media, mix.outgoing.resolved
                     self._state = PlaybackState.CROSSFADING if mix.incoming else PlaybackState.PLAYING
-            local_gain = 0 if self._muted else self._volume * self._automation_gain
+            local_gain = self._local_gain_locked()
         self._publish_program(samples, frames)
         samples = self._spoken_samples(samples, outgoing, incoming)
         effect = self.monitor_effect
@@ -1935,7 +1993,7 @@ class PlaybackController:
             active_region = self._active_region
             next_region = self._next_region
             crossfade_seconds = self.crossfade_seconds
-            local_gain = 0.0 if self._muted else self._volume * self._automation_gain
+            local_gain = self._local_gain_locked()
             output_interrupted = self._output_interrupted
             stem_session = self._stem_session
             stem_previous = self._stem_previous
@@ -2122,20 +2180,36 @@ class PlaybackController:
         with self._lock:
             if active is not self._active or self._pending_selection == self._request_generation:
                 return
+            region = self._active_region
+            duration = active.media.duration
+            expected_end = duration
+            if region is not None and region.end_seconds is not None:
+                expected_end = min(duration, region.end_seconds) if duration is not None else region.end_seconds
+            premature_eof = (
+                active.eof and active.buffered_seconds == 0
+                and active.resolved is not None and _is_youtube_audio_input(active.media, active.resolved.playback_uri)
+                and expected_end is not None and math.isfinite(expected_end)
+                and active.position < expected_end - _YOUTUBE_EOF_TOLERANCE_SECONDS
+            )
             if self._fade is not None:
                 self._stop_stem_sessions_async(*self._fade.sessions())
                 self._fade = None
-        if getattr(active, "failed", False):
+        if premature_eof or getattr(active, "failed", False):
+            diagnostic = active.error
+            if premature_eof:
+                stopped_at = f"YouTube audio ended at {active.position:.1f}s of {expected_end:.1f}s"
+                diagnostic = f"{stopped_at}\n{display_media_error(diagnostic)}" if diagnostic else stopped_at
             failure = MediaFailure(
                 FailureCode.DECODE,
                 active.media.source,
-                active.error or "FFmpeg stopped before playback completed",
-                retryable=active.media.source != MediaSource.LOCAL,
+                diagnostic or "FFmpeg stopped before playback completed",
+                retryable=not premature_eof and active.media.source != MediaSource.LOCAL,
             )
             with self._lock:
                 if self._active is not active:
                     return
                 failure.request_generation = self._request_generation
+                self._remember_failed_stream(active.resolved)
                 stem_active, stem_previous = self._stem_session, self._stem_previous
                 self._stem_session = None
                 self._stem_previous = None
@@ -2147,9 +2221,16 @@ class PlaybackController:
                 self._playback_session_id = None
                 self._state = PlaybackState.FAILED
                 self._error = str(failure)
+                if premature_eof:
+                    self._completed_media = active.media
+                    self._completed_duration = duration
+                    self._completed_position = active.position
+                    self._completed_region = region
             threading.Thread(target=active.stop, name="mariana-decoder-cleanup", daemon=True).start()
             self._stop_stem_sessions_async(stem_active, stem_previous)
-            if self.on_failure:
+            # Automatic recovery currently opens a new decoder at zero. An
+            # early EOF at a repeatable CDN boundary would replay indefinitely.
+            if self.on_failure and not premature_eof:
                 threading.Thread(
                     target=self.on_failure,
                     args=(active.media, failure),
@@ -2249,34 +2330,88 @@ class PlaybackController:
 
     @operation("pause")
     def pause(self, *, origin: str = "system") -> None:
-        with self._lock:
-            if self._state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}:
-                raise UnsupportedAction("Nothing is currently playing")
-            self._state = PlaybackState.PAUSED
-            media = self._active.media if self._active else None
-            position = self._active.position if self._active else 0.0
-            session_id = self._playback_session_id
-        self._capture_playback_event(
-            "pause", origin=origin, position_seconds=position, media=media, session_id=session_id
-        )
+        self._set_paused(True, origin=origin)
 
     @operation("resume")
     def resume(self, *, origin: str = "system") -> None:
+        self._set_paused(False, origin=origin)
+
+    def _set_paused(self, paused: bool, *, origin: str, fade: _PauseFade | None = None) -> None:
         with self._lock:
-            if self._state != PlaybackState.PAUSED:
-                raise UnsupportedAction("Playback is not paused")
-            self._state = PlaybackState.CROSSFADING if self._fade or self._auto_fade else PlaybackState.PLAYING
+            if fade is not None:
+                self._check_pause_fade_locked(fade)
+            if paused:
+                if self._state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}:
+                    raise UnsupportedAction("Nothing is currently playing")
+                self._state = PlaybackState.PAUSED
+            else:
+                if self._state != PlaybackState.PAUSED:
+                    raise UnsupportedAction("Playback is not paused")
+                self._state = PlaybackState.CROSSFADING if self._fade or self._auto_fade else PlaybackState.PLAYING
+            if paused or fade is None:
+                self._pause_fade = None
             media = self._active.media if self._active else None
             position = self._active.position if self._active else 0.0
             session_id = self._playback_session_id
         self._capture_playback_event(
-            "play",
-            origin=origin,
-            position_seconds=position,
-            media=media,
-            session_id=session_id,
-            play_kind="resume",
+            "pause" if paused else "play", origin=origin, position_seconds=position,
+            media=media, session_id=session_id, play_kind=None if paused else "resume",
         )
+
+    def _check_pause_fade_locked(self, fade: _PauseFade) -> None:
+        if self._pause_fade is not fade or self._request_generation != fade.generation:
+            raise UnsupportedAction("Playback changed during the fade")
+
+    def fade_pause(
+        self,
+        paused: bool,
+        *,
+        seconds: float,
+        session_id: str | None,
+        origin: str = "system",
+        progress: Callable[[float], None] | None = None,
+        start_volume: float | None = None,
+    ) -> None:
+        """Ramp monitor audio without changing the chosen volume or sleep automation."""
+        if not math.isfinite(seconds) or seconds < 0:
+            raise ValueError("Fade duration must be finite and non-negative")
+        if start_volume is not None and (not paused or not 0 <= start_volume <= 1):
+            raise ValueError("A fade-out start volume must be between 0 and 1")
+        playing = {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
+        with self._lock:
+            expected = playing if paused else {PlaybackState.PAUSED}
+            if self._playback_session_id != session_id or self._state not in expected:
+                raise UnsupportedAction("Playback changed before the fade")
+            if self._pause_fade is not None and self._pause_fade.generation == self._request_generation:
+                raise UnsupportedAction("A pause or resume fade is already in progress")
+            start = start_volume if start_volume is not None else (1.0 if paused else 0.0)
+            end = 0.0 if paused else 1.0
+            fade = _PauseFade(self._request_generation, start, start_volume is not None)
+            self._pause_fade = fade
+            duration = 0.0 if self._muted else seconds
+        try:
+            if not paused:
+                self._set_paused(False, origin=origin, fade=fade)
+            start_at = time.monotonic()
+            while True:
+                elapsed = time.monotonic() - start_at
+                fraction = min(1.0, elapsed / duration) if duration > 0 else 1.0
+                with self._lock:
+                    self._check_pause_fade_locked(fade)
+                    if self._state not in playing:
+                        raise UnsupportedAction("Playback stopped during the fade")
+                    fade.gain = start + (end - start) * fraction
+                if progress is not None:
+                    progress(fraction)
+                if fraction == 1.0:
+                    break
+                time.sleep(min(0.01, duration - elapsed))
+            if paused:
+                self._set_paused(True, origin=origin, fade=fade)
+        finally:
+            with self._lock:
+                if self._pause_fade is fade:
+                    self._pause_fade = None
 
     def toggle_pause(self, *, origin: str = "system") -> None:
         if self.snapshot().state == PlaybackState.PAUSED:
@@ -2468,10 +2603,31 @@ class PlaybackController:
         with self._lock:
             return self._resolved.playback_uri if self._resolved else None
 
+    def _remember_failed_stream(self, resolved: ResolvedMedia | None) -> None:
+        """Called under the controller lock. Retain one URL for local diagnostics."""
+        if resolved is None or resolved.media.source in {MediaSource.LOCAL, MediaSource.CATALOG}:
+            return
+        if resolved.metadata.get("credential_ref"):
+            return
+        url = resolved.playback_uri
+        if not url.isprintable() or any(char.isspace() for char in url):
+            return
+        try:
+            parsed = urlsplit(url)
+        except ValueError:
+            return
+        if parsed.scheme in {"http", "https"} and parsed.hostname and parsed.username is None:
+            self._last_failed_stream_url = url
+
+    def last_failed_stream_url(self) -> str | None:
+        """Read the exact saved decoder or probe input without resolving the source again."""
+        with self._lock:
+            return self._last_failed_stream_url
+
     @operation("volume")
-    def set_volume(self, value: float) -> None:
+    def set_volume(self, value: float, *, percent: bool = False) -> None:
         value = float(value)
-        if value > 1:
+        if percent or value > 1:
             value /= 100
         if not 0 <= value <= 2:
             raise ValueError("Volume must be between 0 and 200 percent")

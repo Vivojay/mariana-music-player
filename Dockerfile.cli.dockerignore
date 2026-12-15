@@ -24,6 +24,10 @@
 !tools/build_web_player.py
 !desktop/
 !desktop/culture_sources.json
+!desktop/editorialHome.css
+!desktop/home-cover.webp
+!desktop/fonts/
+!desktop/fonts/**
 !web/
 !web/player/
 !web/player/**

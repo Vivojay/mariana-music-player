@@ -1,0 +1,103 @@
+html,body { margin:0; background:#080b16 }
+      .mariana-launch {position:fixed;inset:0;z-index:29;display:grid;place-content:center;justify-items:center;
+        color:#f4f5ed;background:radial-gradient(ellipse at 50% 78%,#172631 0%,#0a101a 53%,#080b16 85%);
+        font-family:system-ui,sans-serif;text-align:center}
+      .launch-disc {position:relative;width:6rem;height:6rem;border-radius:50%;margin-bottom:1.4rem;
+        background:repeating-radial-gradient(circle,transparent 0 4px,#c4ffec20 5px,transparent 6px),
+          conic-gradient(from 12deg,#162232,#70cbb1,#243644 20%,#101824 43%,#9381af 57%,#202533 74%,#162232);
+        box-shadow:0 12px 40px #0007;animation:launch-spin 4s linear infinite}
+      .launch-disc::after {content:"";position:absolute;inset:32%;border-radius:50%;
+        background:radial-gradient(circle,#0a101a 0 10%,#ebdcc4 12% 55%,#caaf92 80%)}
+      .mariana-launch strong {font:italic 400 clamp(3rem,8vw,6rem)/1 Georgia,serif;letter-spacing:-.075em}
+      .mariana-launch small {margin-top:1rem;color:#a9c2be;font-size:.85rem}
+      .mariana-launch button {margin-top:1.3rem;background:transparent;border:1px solid #43595e;
+        color:#cfdfdd;border-radius:1rem;padding:.35rem .85rem;cursor:pointer}
+      @keyframes launch-spin {to {transform:rotate(360deg)}}
+      @media(prefers-reduced-motion:reduce) {.launch-disc {animation:none}}
+.launch-bar{position:fixed;z-index:30;inset:0 0 auto;display:flex;align-items:center;height:38px;color:#d6e5e1;
+  background:#0c121c;border-bottom:1px solid #22313a;-webkit-app-region:drag;font:600 13px/1 system-ui,sans-serif}
+.launch-bar span{flex:1;padding-inline:16px}.launch-bar button{display:grid;place-items:center;width:46px;height:100%;
+  -webkit-app-region:no-drag;color:inherit;border:0;background:transparent;cursor:pointer}
+.launch-bar button:hover,.launch-bar button:focus-visible{background:#28313c}
+.launch-bar button::before{content:'';width:11px;border-bottom:1px solid currentColor}
+.launch-bar #maximize::before{box-sizing:border-box;width:11px;height:10px;border:1px solid currentColor}
+.launch-bar #maximize.restore::before{box-shadow:2px -2px #0c121c,3px -3px currentColor}
+
+
+.mariana-launch {
+  --launch-photo: url("https://images.unsplash.com/photo-1738174722315-e2b7bf1a28c8?auto=format&fit=max&w=2560&q=88");
+  --launch-travel: min(30vw, 39vh, 22rem);
+  --launch-depth: min(12vh, 12vw, 6rem);
+  --launch-mask-width: min(76vw, 80vh, 40rem);
+  --launch-mask-height: min(53vw, 46vh, 24rem);
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  isolation: isolate;
+  overflow: hidden;
+  padding-top: 38px;
+  background:
+    linear-gradient(135deg, #06080bd9, #06080bbd 53%, #06080bd9),
+    var(--launch-photo) center / cover #16191f;
+}
+
+.mariana-launch::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: -1;
+  pointer-events: none;
+  /* Expose the matching source pixels only where the moving penumbra passes. */
+  background: var(--launch-photo) center / cover #34373d;
+  filter: brightness(1.34);
+  -webkit-mask-image: radial-gradient(ellipse closest-side, #000 0%, #000d 45%, #0007 73%, transparent 100%);
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: var(--launch-mask-width) var(--launch-mask-height);
+  -webkit-mask-position: 50% 58%;
+  animation: launch-exposure-sweep 7.2s cubic-bezier(.3642, 0, .6358, 1) -1.8s infinite;
+}
+
+.mariana-launch strong,
+.mariana-launch small { text-shadow: 0 2px 14px #030509, 0 1px 4px #030509; }
+.mariana-launch small { color: #e8f0f6; }
+#mariana-handoff-cover { z-index: 2147483647; padding-top: 0; }
+
+@keyframes launch-exposure-sweep {
+  0%, 100% {
+    -webkit-mask-position: calc(50% - var(--launch-travel)) calc(58% + var(--launch-depth) / 2);
+  }
+  50% {
+    -webkit-mask-position: calc(50% + var(--launch-travel)) calc(58% - var(--launch-depth) / 2);
+  }
+}
+@property --mariana-spotlight-phase {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+@supports (transform: translateX(calc(1px * sin(1deg)))) {
+  .mariana-launch::before {
+    --swing: sin(var(--mariana-spotlight-phase));
+    -webkit-mask-position:
+      calc(50% + var(--launch-travel) * var(--swing))
+      calc(58% + var(--launch-depth) * (-.5 * var(--swing) + .38 * var(--swing) * var(--swing)));
+    animation: launch-exposure-phase 7.2s linear infinite;
+  }
+  @keyframes launch-exposure-phase {
+    from { --mariana-spotlight-phase: 0deg; }
+    to { --mariana-spotlight-phase: 360deg; }
+  }
+}
+@media (max-height: 320px) {
+  .launch-disc { width: 3.75rem; height: 3.75rem; margin-bottom: .65rem; }
+  .mariana-launch strong { font-size: clamp(2rem, 7vw, 3.5rem); }
+  .mariana-launch small { margin-top: .6rem; }
+  .mariana-launch button { margin-top: .65rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mariana-launch::before { animation: none; -webkit-mask-position: 50% 58%; }
+}

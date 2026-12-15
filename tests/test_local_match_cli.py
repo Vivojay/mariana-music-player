@@ -37,6 +37,16 @@ def local_match_cli(monkeypatch):
     snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, duration=120)
     monkeypatch.setattr(main.vas.controller, "snapshot", lambda: snapshot)
     monkeypatch.setattr(main, "IPrint", lambda value="", **_kwargs: output.append(str(value)))
+    path = "/library/matched-track.mp3"
+    original_fetchone = main.DATABASE.fetchone
+
+    def fetchone(sql, parameters=()):
+        if parameters == ("library-safe-id",) and sql.startswith("SELECT canonical_path FROM library_files"):
+            return {"canonical_path": path}
+        return original_fetchone(sql, parameters)
+
+    monkeypatch.setattr(main.DATABASE, "fetchone", fetchone)
+    monkeypatch.setattr(main, "_sound_files", [f"/library/{index}.mp3" for index in range(6)] + [path])
     return output, media
 
 
@@ -59,6 +69,31 @@ def test_media_local_match_prints_safe_selected_result(monkeypatch, local_match_
     assert "fingerprint" not in joined
     assert "resolver" not in joined
     assert "credential" not in joined
+
+
+def test_local_copy_never_prints_an_index_from_a_different_library_view(monkeypatch, local_match_cli):
+    output, media = local_match_cli
+    match = _result(LocalMatchStatus.MATCHED)
+    monkeypatch.setattr(main, "_LOCAL_COPY_HINTED_MEDIA_IDS", set())
+    monkeypatch.setattr(main, "LOCAL_MATCHER", SimpleNamespace(match=lambda _media: match))
+    files = main._sound_files
+    monkeypatch.setattr(main, "_sound_files", files[:-1] + ["/library/unrelated-track.mp3"])
+
+    result = main._show_local_copy_hint(media)
+    assert result is not None and result.library_index is None
+    assert output == ['Local copy found. Run "reload" to update library numbers.']
+    output.clear()
+
+    result = main.media_command(["local-match", "current"])
+    assert result.library_index is None
+    assert output[-1] == 'Run "reload" to update library numbers, then try again.'
+    assert all("library item" not in line and '"path ' not in line for line in output)
+    output.clear()
+
+    monkeypatch.setattr(main, "_sound_files", files[-1:] + files[:-1])
+    result = main.media_command(["local-match", "current"])
+    assert result.library_index == 1
+    assert output[0] == "Local copy found: library item 1 - Artist - Track"
 
 
 @pytest.mark.parametrize(
