@@ -55,7 +55,8 @@ function safeLink(value: unknown): string | null | undefined {
     const bandcampArticle = url.hostname === 'daily.bandcamp.com' && url.pathname.startsWith('/')
     const musicbrainzRelease = url.hostname === 'musicbrainz.org'
       && /^\/release\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(url.pathname)
-    if (url.protocol !== 'https:' || (!bandcampArticle && !musicbrainzRelease && !officialDestination)
+    const pitchforkArticle = url.hostname === 'pitchfork.com' && /^\/news\/[a-z0-9-]+\/$/i.test(url.pathname)
+    if (url.protocol !== 'https:' || (!bandcampArticle && !musicbrainzRelease && !pitchforkArticle && !officialDestination)
       || (url.port && url.port !== '443') || url.username || url.password) return undefined
     url.search = ''
     url.hash = ''

@@ -185,6 +185,7 @@ from mariana.adhoc_identification import (
     CapturePhase,
 )
 from mariana.identity import AcoustIDClient, IdentificationService, LRCLIBClient, MusicBrainzClient, MIN_FINGERPRINT_SECONDS, IdentificationError, find_fpcalc
+from mariana.homepage import PitchforkNewsProvider
 from mariana.homepage import HOMEPAGE_CACHE_STATE_KEY, HomepageConfiguration, HomepageService, ListenBrainzFreshReleasesProvider, create_homepage_image_cache, official_destination_sections
 from mariana.lyrics_presentation import LyricsPresentationService
 from mariana.library import LibraryCatalog, LibraryError
@@ -1465,7 +1466,7 @@ HOMEPAGE = HomepageService(
     local_loader=_homepage_local_content,
     cache_load=lambda: DATABASE.get_state(HOMEPAGE_CACHE_STATE_KEY),
     cache_save=lambda payload: DATABASE.set_state(HOMEPAGE_CACHE_STATE_KEY, payload),
-    additional_providers=(ListenBrainzFreshReleasesProvider(),),
+    additional_providers=(ListenBrainzFreshReleasesProvider(), PitchforkNewsProvider()),
     image_cache=create_homepage_image_cache(RUNTIME_PATHS.state('cache', 'homepage')),
     on_update=lambda payload: _emit_discovery_event('homepage', payload),
 )

@@ -27,7 +27,7 @@ from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, Literal, NotRequired, Protocol, TypedDict
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import feedparser
 import requests
@@ -255,6 +255,36 @@ def _official_bandcamp_image(value: object) -> str | None:
     ):
         return None
     return urlunsplit(("https", hostname.casefold(), parsed.path, "", ""))
+
+
+def _official_pitchfork_link(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme != "https" or parsed.hostname not in {"pitchfork.com", "www.pitchfork.com"}
+            or parsed.username is not None or parsed.password is not None or port not in {None, 443}
+            or re.fullmatch(r"/news/[a-z0-9-]+/?", parsed.path, re.IGNORECASE) is None):
+        return None
+    return f"https://pitchfork.com{parsed.path.rstrip('/')}/"
+
+
+def _official_pitchfork_image(value: object) -> str | None:
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError:
+        return None
+    if (parsed.scheme != "https" or parsed.hostname != "media.pitchfork.com"
+            or parsed.username is not None or parsed.password is not None or port not in {None, 443}
+            or not parsed.path.startswith("/photos/")):
+        return None
+    return urlunsplit(("https", "media.pitchfork.com", parsed.path, "", ""))
 
 
 def _official_musicbrainz_link(value: object) -> str | None:
@@ -674,6 +704,102 @@ class HomepageImageCache:
             path.unlink(missing_ok=True)
 
 
+class _PitchforkNewsParser(HTMLParser):
+    """Collect only anchors to official news articles and their linked artwork."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.articles = {}
+        self.link = None
+        self.text = []
+        self.title = None
+        self.image = None
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "a":
+            self.handle_endtag("a")
+            self.link = _official_pitchfork_link(urljoin("https://pitchfork.com/news/", values.get("href") or ""))
+            self.text = []
+            self.title = values.get("aria-label") or values.get("title")
+            self.image = None
+        elif self.link and tag in {"img", "source"} and self.image is None:
+            srcset = values.get("srcset") or values.get("data-srcset") or ""
+            for src in (values.get("src"), values.get("data-src"), srcset.split()[0] if srcset.split() else None):
+                if src and (image := _official_pitchfork_image(urljoin("https://pitchfork.com/", src))):
+                    self.image = image
+                    break
+
+    def handle_data(self, data):
+        if self.link:
+            self.text.append(data)
+
+    def handle_endtag(self, tag):
+        if tag != "a" or self.link is None:
+            return
+        title = _plain_text(" ".join(self.text), maximum=180) or _plain_text(self.title, maximum=180)
+        previous_title, previous_image = self.articles.get(self.link, (None, None))
+        self.articles[self.link] = (previous_title or title, previous_image or self.image)
+        self.link = None
+
+
+class PitchforkNewsProvider:
+    """Read public news headlines and their credited publisher artwork."""
+
+    source_name = "Pitchfork"
+
+    def __init__(self, *, fetcher: ArtworkFetcher | None = None):
+        self._owns_fetcher = fetcher is None
+        self._fetcher = fetcher or SafeArtworkFetcher(
+            timeout=(3.0, 5.0), total_timeout=8.0,
+            accept="text/html,application/rss+xml,application/xml,text/xml",
+        )
+
+    def close(self) -> None:
+        if self._owns_fetcher:
+            self._fetcher.close()
+
+    def fetch(self, cancelled: threading.Event) -> tuple[HomepageArticle, ...]:
+        try:
+            payload = self._fetcher.fetch(
+                "https://pitchfork.com/news/", max_bytes=2_000_000, cancel=cancelled,
+            ).data
+            parser = _PitchforkNewsParser()
+            parser.feed(payload.decode("utf-8", errors="replace"))
+            parser.close()
+            articles = self._articles(parser.articles)
+            if articles:
+                return articles
+        except ArtworkCancelled:
+            raise _RefreshCancelled from None
+        except (ArtworkError, OSError, ValueError):
+            pass
+
+        try:
+            payload = self._fetcher.fetch(
+                "https://pitchfork.com/feed/feed-news/rss", max_bytes=MAX_FEED_BYTES, cancel=cancelled,
+            ).data
+        except ArtworkCancelled:
+            raise _RefreshCancelled from None
+        rows = {}
+        for entry in feedparser.parse(payload).entries[:DEFAULT_MAX_ITEMS]:
+            link = _official_pitchfork_link(entry.get("link"))
+            if link:
+                pictures = [image for key in ("media_thumbnail", "media_content") for image in entry.get(key, ())]
+                image = next((url for picture in pictures if (url := _official_pitchfork_image(picture.get("url")))), None)
+                rows[link] = (_plain_text(entry.get("title"), maximum=180), image)
+        return self._articles(rows)
+
+    def _articles(self, rows) -> tuple[HomepageArticle, ...]:
+        return tuple(
+            HomepageArticle(
+                hashlib.sha256(link.encode()).hexdigest()[:20], title,
+                "Read at Pitchfork", self.source_name, link, None, image_url=image,
+            )
+            for link, (title, image) in rows.items() if title
+        )[:DEFAULT_MAX_ITEMS]
+
+
 class BandcampDailyProvider:
     """Fetch short, attributed entries from Bandcamp Daily's official RSS feed."""
 
@@ -1032,6 +1158,8 @@ def _article_from_cache(value: object) -> HomepageArticle | None:
     link = (
         _official_bandcamp_link(value.get("link"))
         if source == BandcampDailyProvider.source_name and section == "culture"
+        else _official_pitchfork_link(value.get("link"))
+        if source == PitchforkNewsProvider.source_name and section == "culture"
         else _official_musicbrainz_link(value.get("link"))
         if source == ListenBrainzFreshReleasesProvider.source_name and section == "releases"
         else None
@@ -1099,6 +1227,9 @@ def _safe_provider_article(value: object) -> HomepageArticle | None:
     if value.source == BandcampDailyProvider.source_name and value.section == "culture":
         link = _official_bandcamp_link(value.link)
         image_url = _official_bandcamp_image(value.image_url)
+    elif value.source == PitchforkNewsProvider.source_name and value.section == "culture":
+        link = _official_pitchfork_link(value.link)
+        image_url = _official_pitchfork_image(value.image_url)
     elif value.source == ListenBrainzFreshReleasesProvider.source_name and value.section == "releases":
         link = _official_musicbrainz_link(value.link)
         image_url = _official_cover_art_image(value.image_url)
@@ -1253,8 +1384,15 @@ class HomepageService:
             "key": "culture",
             "title": "Music, art, and culture",
             "items": [
-                article.to_projection_item() for article in articles if article.section == "culture"
+                article.to_projection_item() for article in articles
+                if article.section == "culture" and article.source != PitchforkNewsProvider.source_name
             ],
+        }
+        pitchfork_section: HomepageSectionProjection = {
+            "key": "pitchfork-news",
+            "title": "Pitchfork news",
+            "items": [article.to_projection_item() for article in articles
+                      if article.source == PitchforkNewsProvider.source_name][:8],
         }
         release_section: HomepageSectionProjection = {
             "key": "releases",
@@ -1302,7 +1440,8 @@ class HomepageService:
             "refreshed_at": fetched_at,
             "safe_message": message,
             "sections": [
-                *local_sections, editorial_section, release_section,
+                *local_sections, editorial_section, *([pitchfork_section] if pitchfork_section["items"] else []),
+                release_section,
                 *([spotlight_section] if spotlight_cards else []), *catalogue_sections(), *official_destination_sections(),
             ],
         }

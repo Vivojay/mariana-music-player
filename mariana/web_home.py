@@ -9,6 +9,7 @@ from .homepage import (
     HOMEPAGE_IMAGE_MIME,
     _official_bandcamp_link,
     _official_musicbrainz_link,
+    _official_pitchfork_link,
     _plain_text,
     catalogue_sections,
     official_destination_sections,
@@ -28,7 +29,7 @@ def _public_link(link):
         return None
     if link.startswith("https://") and link in OFFICIAL_DESTINATIONS:
         return link
-    return _official_bandcamp_link(link) or _official_musicbrainz_link(link)
+    return _official_bandcamp_link(link) or _official_musicbrainz_link(link) or _official_pitchfork_link(link)
 
 
 def _picker_projection(picker, published, share_library):
@@ -91,7 +92,7 @@ def browser_homepage(home, share_library=False, picker=None):
                 "link": _public_link(card.get("link")),
                 "selectable": selectable,
                 "kind": "station" if (card.get("catalogue") or {}).get("kind") == "station" else None,
-                **({"artwork": image} if artwork and section["key"] in {"culture", "releases", "artist-spotlight"} else {}),
+                **({"artwork": image} if artwork and section["key"] in {"culture", "releases", "artist-spotlight", "pitchfork-news"} else {}),
             })
         sections.append({"key": section["key"], "title": section["title"], "items": items})
     return {
