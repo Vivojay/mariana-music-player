@@ -177,7 +177,7 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
 .playback-progress::-moz-progress-bar { border-radius: 999px; background: var(--accent); }
 .playback-hotspots {
   position: absolute; z-index: 1; inset: auto 0 calc(50% + 3px); width: 100%; height: 16px;
-  fill: #fff; opacity: .58; pointer-events: none;
+  fill: color-mix(in srgb, var(--accent) 60%, var(--text)); opacity: .86; pointer-events: none;
 }
 .playback-progress-track:hover .playback-hotspots,
 .playback-progress-track:focus-visible .playback-hotspots { opacity: 1; }

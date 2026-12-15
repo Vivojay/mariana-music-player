@@ -6381,22 +6381,20 @@ def hotspots_command(arguments):
             snapshot.media.stable_id,
             bin_seconds=bin_seconds,
             scaling=scaling,
+            seeks_only=True,
         )
-        IPrint('Personal interaction hotspots (local user actions only)', visible=visible)
+        IPrint('Personal interaction hotspots (deliberate seek destinations)', visible=visible)
         IPrint(
             tbl(
                 [
                     (
                         _status_time(row['start_seconds']),
-                        row['play_starts'],
-                        row['play_resumes'],
-                        row['pauses'],
                         row['seek_destinations'],
                         f'{row["intensity"]:.3f}',
                     )
                     for row in rows
                 ],
-                headers=('Position', 'Starts', 'Resumes', 'Pauses', 'Seek destinations', 'Intensity'),
+                headers=('Position', 'Seek destinations', 'Intensity'),
                 tablefmt='plain',
             ),
             visible=visible,
@@ -8216,6 +8214,35 @@ def _apply_selected_media(media: MediaRef, intent: str, *, origin: str) -> None:
 
 def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[str, object]:
     """Apply one allowlisted desktop intent against authoritative backend state."""
+    if action == 'playback.hotspots':
+        if payload.keys() != {'media_id'} or not isinstance(payload['media_id'], str):
+            return {'ok': False, 'error': 'Invalid hotspot request.'}
+
+        status = _playback_status_projection()
+        if payload['media_id'] != status.media_id:
+            return {'ok': False, 'error': 'The selected recording changed.'}
+
+        duration = status.duration_seconds if status.finite and not status.live else None
+        # Keep the overlay within its renderer bin budget, even for long recordings.
+        width = max(1.0, (duration or 0.0) / 120)
+        bins = []
+        if duration:
+            bins = [
+                row for row in PLAYBACK_EVENTS.aggregate(
+                    status.media_id, bin_seconds=width, scaling='log1p', flush_pending=False, seeks_only=True,
+                )
+                if row['start_seconds'] < duration
+            ]
+        DESKTOP_CONTROL.emit('hotspots', {
+            'schema_version': 1,
+            'media_id': status.media_id,
+            'label': 'Deliberate seek hotspots',
+            'scaling': 'log1p',
+            'bin_seconds': width,
+            'bins': bins,
+        })
+        return {'ok': True}
+
     if action in {'focus.recovery.status', 'focus.recovery.retry'}:
         if payload:
             return {'ok': False, 'error': 'Invalid Focus recovery request'}

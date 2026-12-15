@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from 'react'
 import { timelineChapters, validateSeekIntent } from './playbackSeek'
 import { SeekTimeline } from './SeekTimeline'
-import { hotspotAreaPoints } from './playbackHotspots'
+import { hotspotAreaPoints, hotspotEnvelopePath } from './playbackHotspots'
 import type { PlaybackHotspots, PlaybackStatus } from './shared'
 import type { VideoBufferCoverage } from './videoBuffering'
 
@@ -61,8 +61,9 @@ export function PlaybackTimeline({
   const bufferedEndPercent = progress !== null && duration !== null && duration > 0 && bufferedSeconds !== null
     ? Math.min(100, Math.max(progress, ((status.position_seconds + Math.max(0, bufferedSeconds)) / duration) * 100))
     : null
-  const hotspotPoints = duration !== null && hotspots?.media_id === status.media_id
-    ? hotspotAreaPoints(hotspots, duration) : ''
+  const activeHotspots = hotspots?.media_id === status.media_id ? hotspots : null
+  const hotspotPoints = duration !== null && activeHotspots ? hotspotAreaPoints(activeHotspots, duration) : ''
+  const hotspotEnvelope = duration !== null && activeHotspots ? hotspotEnvelopePath(activeHotspots, duration) : ''
   const videoRanges = progress !== null && duration !== null && videoBuffered?.mediaId === status.media_id
     ? videoBuffered.ranges.filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end)
       && start >= 0 && end > start && end <= duration).slice(0, 64) : []
@@ -129,8 +130,10 @@ export function PlaybackTimeline({
       {hotspotPoints && (
         <svg className="playback-hotspots" viewBox="0 0 1000 30" preserveAspectRatio="none"
           role="img" aria-label="Personal interaction hotspots">
-          <title>Personal interaction hotspots based on this installation&apos;s play, pause, and seek actions</title>
-          <polygon points={hotspotPoints} />
+          <title>Personal interaction hotspots based on deliberate seeks</title>
+          <path d={hotspotEnvelope} fillOpacity=".22" stroke="var(--accent)" strokeOpacity=".42"
+            strokeWidth=".75" vectorEffect="non-scaling-stroke" />
+          <polygon points={hotspotPoints} fillOpacity=".78" />
         </svg>
       )}
       <progress

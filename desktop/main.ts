@@ -1180,7 +1180,10 @@ function registerIpc() {
       'playback.seek',
       { media_id: mediaId, target_seconds: validation.targetSeconds, origin },
       seekControlMessages,
-    )
+    ).then(result => {
+      if (result.ok && playbackStatus?.media_id === mediaId) scheduleHotspotRefresh(mediaId)
+      return result
+    })
   }
   ipcMain.handle('backend:seek', (event, mediaId, targetSeconds) => (
     seekPlayback(validateSender(event), mediaId, targetSeconds, 'desktop')
