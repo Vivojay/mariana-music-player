@@ -165,7 +165,7 @@ export type DiscoveryTrack = {
 
 export type DiscoveryCandidate = Omit<DiscoveryTrack, 'position'> & {
   source: 'local' | 'youtube' | 'podcast' | 'radio'
-  match: 'recording-id' | 'metadata' | 'provider-result' | 'published-media'
+  match: 'recording-id' | 'metadata' | 'provider-result' | 'published-media' | 'saved-media'
   playable: boolean
   published_at?: string
   explicit?: boolean

@@ -76,7 +76,8 @@ def browser_homepage(home, share_library=False, picker=None):
             title = _plain_text(card.get("title"), maximum=240)
             if not title or not isinstance(card_id, str) or not CARD_ID.fullmatch(card_id):
                 continue
-            selectable = bool(enabled and card_id.startswith(("release:", "catalogue:"))
+            is_local = section["key"] == "local"
+            selectable = bool((share_library if is_local else enabled)
                               and home.release_target(card_id) is not None)
             if selectable:
                 published.add(card_id)

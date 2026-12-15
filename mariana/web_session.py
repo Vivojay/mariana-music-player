@@ -647,9 +647,24 @@ def terminal_control(session, line, write):
     return True
 
 
+def _saved_home_action(command, selection_id):
+    words = split_command(command)
+    if len(words) < 2 or words[0].casefold() != "home":
+        return False
+    route = words[1].casefold()
+    if route == "pick" and len(words) >= 3:
+        item_id = words[2]
+    elif route in {"choices", "play", "queue", "cancel"}:
+        item_id = selection_id()
+    else:
+        return False
+    return isinstance(item_id, str) and (item_id.startswith("local:") or item_id == "local-summary:favorites")
+
+
 def serve_session(*, assets, catalog, project, dispatch, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
-                  control=None, homepage=None, homepage_image=None, collections=None, similarity=None, value_provider=None):
+                  control=None, homepage=None, homepage_image=None, collections=None, similarity=None, value_provider=None,
+                  home_selection_id=lambda: None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -830,6 +845,9 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
                         continue
                 if not running():
                     break
+                if intent is None and not session.share_library and _saved_home_action(command, home_selection_id):
+                    session.finish("Library browsing is required to open saved Home recordings.")
+                    continue
                 output = _OutputTail(32000)
 
                 install_prompt = host_install_prompt()

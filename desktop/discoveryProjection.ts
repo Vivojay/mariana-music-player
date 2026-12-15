@@ -220,6 +220,10 @@ export function validSelectionHandle(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{32}$/.test(value)
 }
 
+export function isSavedHomeCard(id: unknown): id is string {
+  return typeof id === 'string' && (/^local:[a-f0-9]{20}$/.test(id) || id === 'local-summary:favorites')
+}
+
 export function projectDiscoverySelection(value: unknown): DiscoverySelection | null {
   const data = record(value)
   if (!data || !exactKeys(data, new Set([
@@ -227,7 +231,7 @@ export function projectDiscoverySelection(value: unknown): DiscoverySelection | 
     'tracks', 'candidates', 'message', 'page', 'has_more',
   ])) || data.schema_version !== 1 || !validSelectionHandle(data.request_id)) return null
   if (typeof data.revision !== 'number' || !Number.isSafeInteger(data.revision) || data.revision < 1) return null
-  if (typeof data.item_id !== 'string' || !/^(release|catalogue):/.test(data.item_id) || !safeText(data.item_id, 128)) return null
+  if (typeof data.item_id !== 'string' || (!isSavedHomeCard(data.item_id) && !/^(release|catalogue):/.test(data.item_id)) || !safeText(data.item_id, 128)) return null
   if (data.page !== undefined && (!Number.isSafeInteger(data.page) || Number(data.page) < 0 || Number(data.page) > 7)) return null
   if (data.has_more !== undefined && typeof data.has_more !== 'boolean') return null
   if (typeof data.state !== 'string' || !['loading', 'tracks', 'choices', 'working', 'complete', 'error', 'closed'].includes(data.state)) return null
@@ -249,7 +253,7 @@ export function projectDiscoverySelection(value: unknown): DiscoverySelection | 
     const base = { id: row.id, title: rowTitle, artist: rowArtist, duration: row.duration as number | null }
     if (candidate) {
       if (typeof row.source !== 'string' || !['local', 'youtube', 'podcast', 'radio'].includes(row.source) || typeof row.playable !== 'boolean'
-        || typeof row.match !== 'string' || !['recording-id', 'metadata', 'provider-result', 'published-media'].includes(row.match)) return null
+        || typeof row.match !== 'string' || !['recording-id', 'metadata', 'provider-result', 'published-media', 'saved-media'].includes(row.match)) return null
       if (row.published_at !== undefined && !safeText(row.published_at, 100)) return null
       if (row.explicit !== undefined && typeof row.explicit !== 'boolean') return null
       return { ...base, source: row.source as DiscoveryCandidate['source'], match: row.match as DiscoveryCandidate['match'], playable: row.playable,

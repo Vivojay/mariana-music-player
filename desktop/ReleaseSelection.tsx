@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { projectDiscoverySelection } from './discoveryProjection'
+import { isSavedHomeCard, projectDiscoverySelection } from './discoveryProjection'
 import type { DiscoverySelection, MarianaDesktopApi } from './shared'
 
 export type ReleaseSelectionApi = Pick<MarianaDesktopApi['backend'],
@@ -13,6 +13,7 @@ const matchLabels = {
   'recording-id': 'Matching recording identity; verify edition',
   metadata: 'Similar library metadata; verify version',
   'provider-result': 'Provider search result; not a verified edition match',
+  'saved-media': 'From your Mariana library or queue',
   'published-media': 'Official published feed or station; availability can vary by region',
 }
 
@@ -25,7 +26,7 @@ export function ReleaseSelection({ itemId, api, onClose }: {
   const [error, setError] = useState<string | null>(null)
   const [pending, setPending] = useState(false)
   const [page, setPage] = useState(0)
-  const catalogue = itemId.startsWith('catalogue:')
+  const catalogue = itemId.startsWith('catalogue:') || isSavedHomeCard(itemId)
   const current = useRef<DiscoverySelection | null>(null)
   const pendingRef = useRef(false)
   const request = useRef<string | null>(null)
@@ -87,10 +88,10 @@ export function ReleaseSelection({ itemId, api, onClose }: {
       <p role="status">{selection?.message ?? (error ? 'No selection started; playback is unchanged' : 'Loading metadata; playback is unchanged')}</p>
       {error && <p role="alert">{error}</p>}
       {catalogue && selection?.page !== undefined && (selection.has_more || selection.page > 0) && (
-        <nav aria-label="Episode pages" className="homepage-actions">
-          <button type="button" disabled={busy || selection.page === 0} onClick={() => { setSelection(null); setPage(page - 1) }}>Previous episodes</button>
+        <nav aria-label="Media pages" className="homepage-actions">
+          <button type="button" disabled={busy || selection.page === 0} onClick={() => { setSelection(null); setPage(page - 1) }}>Previous page</button>
           <span>Page {selection.page + 1}</span>
-          <button type="button" disabled={busy || !selection.has_more} onClick={() => { setSelection(null); setPage(page + 1) }}>More episodes</button>
+          <button type="button" disabled={busy || !selection.has_more} onClick={() => { setSelection(null); setPage(page + 1) }}>Next page</button>
         </nav>
       )}
       <ol className="release-track-list" aria-label="Edition recordings">

@@ -107,7 +107,8 @@ class DiscoverySelection:
         self._condition.notify_all()
 
     def begin(self, item_id: str, request_id: str, page: int = 0) -> None:
-        is_catalogue = item_id.startswith("catalogue:") and self.catalogue_choices is not None
+        is_saved = item_id.startswith("local:") or item_id == "local-summary:favorites"
+        is_catalogue = (is_saved or item_id.startswith("catalogue:")) and self.catalogue_choices is not None
         if (not HANDLE.fullmatch(request_id) or not (is_catalogue or item_id.startswith("release:"))
             or len(item_id) > 128 or type(page) is not int or not 0 <= page < 8 or (page and not is_catalogue)):
             raise ValueError("Release selection request is invalid")
@@ -116,7 +117,7 @@ class DiscoverySelection:
                 raise ValueError("Selection is unavailable while an action is running")
             binding = self.source(item_id)
             if binding is None:
-                raise ValueError("Enable online discovery and select a current release card")
+                raise ValueError("Choose a currently available Home card")
             self._binding = binding
             self._generation += 1
             self._expires = self.clock() + 600
@@ -127,7 +128,8 @@ class DiscoverySelection:
             self._state.pop("has_more", None)
             self._change(
                 "loading", request_id=request_id, item_id=item_id, tracks=[], candidates=[],
-                title="Opening published media" if is_catalogue else "Loading this release edition",
+                title=("Opening saved media" if is_saved else
+                       "Opening published media" if is_catalogue else "Loading this release edition"),
                 artist=None, message=None,
             )
             self._schedule("catalogue", (binding[0], page)) if is_catalogue else self._schedule("release", binding[0])
@@ -241,21 +243,26 @@ class DiscoverySelection:
             with self._condition:
                 if not self._valid(request_id, generation=generation):
                     return
-                self._candidates = {uuid.uuid4().hex: PlaybackCandidate(media, "published-media")
+                saved = identifier.startswith("local:") or identifier == "local-summary:favorites"
+                match = "saved-media" if saved else "published-media"
+                self._candidates = {uuid.uuid4().hex: PlaybackCandidate(media, match)
                                     for media in media_choices[page * 15:(page + 1) * 15]}
                 live = bool(media_choices) and all(media.capabilities.live for media in media_choices)
                 self._change(
-                    "choices", title="Live radio" if live else "Published media choices", page=page,
+                    "choices", title=("Your Mariana" if saved else "Live radio" if live else "Published media choices"),
+                    page=page,
                     has_more=(page + 1) * 15 < min(len(media_choices), 120),
                     candidates=[{
                         "id": key, "title": _text(candidate.media.title, "Published media"),
-                        "artist": _text(candidate.media.artist or candidate.media.album, "Publisher supplied media", 160),
+                        "artist": _text(candidate.media.artist or candidate.media.album, "Unknown artist" if saved else "Publisher supplied media", 160),
                         "source": candidate.media.source.value, "duration": _duration(candidate.media.duration),
                         "match": candidate.match, "playable": self.unavailable(candidate.media) is None,
                         "published_at": _text(candidate.media.resolver_data.get("published"), "Date unknown", 100),
                         "explicit": candidate.media.resolver_data.get("explicit") in (True, "true", "yes", "explicit"),
                     } for key, candidate in self._candidates.items()],
-                    message=("Choose Play now to tune in." if live else "Choose an episode to play or queue."),
+                    message=("Choose a recording to play or queue." if saved and self._candidates else
+                             "No saved recordings are available." if saved else
+                             "Choose Play now to tune in." if live else "Choose an episode to play or queue."),
                 )
         elif operation == "release":
             assert isinstance(argument, str)

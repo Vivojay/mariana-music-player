@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { isSavedHomeCard } from './discoveryProjection'
 import { useModalFocusTrap } from './modalFocus'
 import { ReleaseSelection, type ReleaseSelectionApi } from './ReleaseSelection'
 import { homepageSearch } from './homepageSearch'
@@ -14,6 +15,7 @@ type HomepagePanelProps = {
   onClose(): void
   onRefresh(): void
   onOpenSettings(): void
+  onOpenCollection?(view: 'queue' | 'playlists'): void
   onOpenLink(url: string): void
   loadImage(cacheKey: string): Promise<ArtworkDataResult>
   settings?: ReactNode
@@ -99,6 +101,7 @@ export function HomepagePanel({
   onClose,
   onRefresh,
   onOpenSettings,
+  onOpenCollection,
   onOpenLink,
   loadImage,
   settings,
@@ -120,10 +123,11 @@ export function HomepagePanel({
     matches(item) && !(preview && section.key === 'local' && item.source === 'Mariana current')) }))
     .filter((section) => !query || section.items.length)
   const selectionOrigin = useRef<HTMLButtonElement | null>(null)
-  const boundItem = homepage?.sections.filter((section) => section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
+  const boundItem = homepage?.sections.filter((section) => section.key === 'local' || section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
     .find((item) => item.id === selectedItem?.id && item.link === selectedItem.link
       && item.title === selectedItem.title && item.published_at === selectedItem.published_at)
-  const selectionVisible = Boolean(boundItem && homepage?.online_enabled && backendReady && selectionApi)
+  const selectionVisible = Boolean(boundItem && backendReady && selectionApi
+    && (isSavedHomeCard(boundItem.id) || homepage?.online_enabled))
 
   useEffect(() => {
     if (!selectionVisible && active && selectionOrigin.current?.isConnected && !selectionOrigin.current.disabled) {
@@ -178,7 +182,7 @@ export function HomepagePanel({
       <p className="homepage-empty">Searches the displayed/indexed cards only, not entire provider catalogues.
         Programme cards have no release date; episode dates appear after opening a programme.</p>
       {searchError && <p role="alert">{searchError}</p>}
-      {boundItem && homepage?.online_enabled && backendReady && selectionApi && (
+      {boundItem && selectionVisible && selectionApi && (
         <ReleaseSelection key={boundItem.id} itemId={boundItem.id} api={selectionApi} onClose={() => setSelectedItem(null)} />
       )}
       {!homepage && <p className="homepage-empty">Local homepage information will appear when the backend is ready.</p>}
@@ -230,6 +234,17 @@ export function HomepagePanel({
                     <button type="button" disabled={!homepage?.online_enabled || !backendReady || Boolean(boundItem)}
                       onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedItem(item) }}>
                       Find playable versions
+                    </button>
+                  )}
+                  {section.key === 'local' && isSavedHomeCard(item.id) && selectionApi && (
+                    <button type="button" disabled={!backendReady || Boolean(boundItem)}
+                      onClick={(event) => { selectionOrigin.current = event.currentTarget; setSelectedItem(item) }}>
+                      {item.id === 'local-summary:favorites' ? 'Open rated media' : 'Play or queue'}
+                    </button>
+                  )}
+                  {onOpenCollection && (item.id === 'local-summary:queue' || item.id === 'local-summary:playlists') && (
+                    <button type="button" onClick={() => onOpenCollection(item.id === 'local-summary:queue' ? 'queue' : 'playlists')}>
+                      Open {item.title.toLowerCase()}
                     </button>
                   )}
                   {item.link && (

@@ -38,6 +38,7 @@
   const home = globalThis.MarianaPairedHome?.mount({
     root:byId('native-home-content'), request:() => api('homepage',token), submit:text => send(text,true),
     requestArtwork:(key,signal) => api('homepage-image',token,{key},signal),
+    openCollection:key => showPanel(key),
   });
   const collections = globalThis.MarianaCollections?.mount({
     root:byId('native-collections'), request:data => api('collections',token,data),

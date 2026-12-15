@@ -22,6 +22,7 @@ import {
   durableArtworkStatus,
   durableHomepageProjection,
   projectArtworkStatus,
+  isSavedHomeCard,
   projectDiscoverySelection,
   projectHomepage,
   validArtworkCacheKey,
@@ -1330,9 +1331,11 @@ function registerIpc() {
     if (!sections) {
       return { ok: false, error: 'Select a current release with online discovery enabled' }
     }
-    const item = sections.filter((section) => section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
+    const saved = isSavedHomeCard(itemId)
+    const item = sections.filter((section) => saved ? section.key === 'local'
+      : section.key === 'releases' || section.key.startsWith('catalogue-')).flatMap((section) => section.items)
       .find((entry) => entry.id === itemId)
-    if (!validateSender(event) || !validSelectionHandle(requestId) || !item || !homepageProjection?.online_enabled
+    if (!validateSender(event) || !validSelectionHandle(requestId) || !item || (!saved && !homepageProjection?.online_enabled)
       || !Number.isSafeInteger(page) || Number(page) < 0 || Number(page) > 7) {
       return { ok: false, error: 'Select a current release with online discovery enabled' }
     }
@@ -1344,7 +1347,7 @@ function registerIpc() {
     if (!validateSender(event) || !validSelectionHandle(requestId) || !validSelectionHandle(choiceId)
       || !Number.isSafeInteger(revision) || !['versions', 'play', 'queue'].includes(String(intent))
       || requestId !== discoverySelection?.request_id || revision !== discoverySelection?.revision
-      || !homepageProjection?.online_enabled) {
+      || (!isSavedHomeCard(discoverySelection?.item_id) && !homepageProjection?.online_enabled)) {
       return { ok: false, error: 'Selection changed; find versions again' }
     }
     return requestBackendControl('discovery.choose', {

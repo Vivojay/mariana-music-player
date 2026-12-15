@@ -1,10 +1,13 @@
 (() => {
   'use strict';
 
-  function mount({root, request, submit, requestArtwork}) {
+  function mount({root, request, submit, requestArtwork, openCollection}) {
     if (!root) return null;
     let visible = false, busy = false, hostBusy = false, timer, model, modelKey, generation = 0;
     const expanded = new Set();
+    const collections = new Map([
+      ['local-summary:library', 'library'], ['local-summary:queue', 'queue'], ['local-summary:playlists', 'playlists'],
+    ]);
 
     function make(tag, label, className) {
       const el = document.createElement(tag);
@@ -91,7 +94,7 @@
     root.append(bar, commandStatus, query, discovery, rows);
 
     const validChoiceId = value => typeof value === 'string' && value.length <= 128 &&
-      /^(release|catalogue):[A-Za-z0-9_.:-]+$/.test(value);
+      /^(?:(?:release|catalogue):[A-Za-z0-9_.:-]+|local:[a-f0-9]{20}|local-summary:favorites)$/.test(value);
 
     function drawDiscovery() {
       discovery.replaceChildren();
@@ -103,9 +106,9 @@
       const known = model.sections.some(section => section.items.some(item => item.id === itemId && item.selectable));
       if (!known) return;
       discovery.append(make('h3', title), make('p', message), action('Close selection', 'home cancel'));
-      if (page > 0) discovery.append(action('Previous episodes', `home pick ${itemId} ${page}`));
+      if (page > 0) discovery.append(action('Previous page', `home pick ${itemId} ${page}`));
       if (hasMore && Number.isSafeInteger(page) && page >= 0 && page < 7) {
-        discovery.append(action('More episodes', `home pick ${itemId} ${page + 2}`));
+        discovery.append(action('Next page', `home pick ${itemId} ${page + 2}`));
       }
       const list = make('ol', '', 'paired-home-choice-list');
       for (const row of selection.rows || []) {
@@ -177,9 +180,18 @@
               }
             } catch {}
           }
+          const collection = collections.get(item.id);
+          if (collection && openCollection) {
+            const browse = make('button', `Open ${item.title.toLowerCase()}`);
+            browse.type = 'button';
+            browse.onclick = () => openCollection(collection);
+            card.append(browse);
+          }
           if (item.selectable && validChoiceId(item.id)) {
             const label = item.kind === 'station' ? 'Listen live' :
-              item.id.startsWith('catalogue:') ? 'Browse episodes' : 'Find playable versions';
+              item.id.startsWith('catalogue:') ? 'Browse episodes' :
+              item.id === 'local-summary:favorites' ? 'Open rated media' :
+              item.id.startsWith('local:') ? 'Play or queue' : 'Find playable versions';
             card.append(action(label, `home pick ${item.id}`));
           }
           cards.append(card);

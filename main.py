@@ -19,6 +19,8 @@
 import math
 import sys
 import threading
+import hashlib
+import secrets
 import time
 from typing import TYPE_CHECKING, TypedDict, cast
 
@@ -1430,40 +1432,59 @@ reload_sounds(quick_load = not FIRST_BOOT) # First boot requires quick_load to b
 PREFERENCES.migrate_legacy(RUNTIME_PATHS.state('data', 'track-infos.yml'), LIBRARY)
 
 
+_HOME_CARD_SECRET = secrets.token_bytes(32)
+
+
+def _home_saved_media(entry):
+    media = PREFERENCES.media(entry.stable_id)
+    if media is None and entry.source == MediaSource.LOCAL:
+        info = LIBRARY.info(entry.stable_id)
+        if info and info.get('state') == 'available' and info.get('canonical_path'):
+            media = MediaRef(MediaSource.LOCAL, info['canonical_path'], stable_id=entry.stable_id, title=entry.label)
+    return media
+
+
+def _home_recordings():
+    current = vas.controller.snapshot().media
+    entries = [('current', current, 'Current media')] if current is not None else []
+    entries.extend(
+        ('favorite', media, entry.label) for entry in PREFERENCES.list(PreferenceState.FAVORITE, limit=4)
+        if (media := _home_saved_media(entry)) is not None
+    )
+    entries.extend(('queue', queued.media, 'Queued media') for queued in QUEUE.items()[:4])
+    return {
+        'local:' + hashlib.sha256(_HOME_CARD_SECRET + f'{kind}:{media.stable_id}'.encode()).hexdigest()[:20]:
+            (kind, _indexed_local_playback_media(media), label)
+        for kind, media, label in entries if media.source in {MediaSource.LOCAL, MediaSource.YOUTUBE}
+    }
+
+
 def _homepage_local_content():
-    """Build a bounded title-only local summary without publishing media identities."""
-    snapshot = vas.controller.snapshot()
-    items = []
-    if snapshot.media is not None:
-        items.append({
-            'kind': 'current',
-            'title': snapshot.media.title or 'Current media',
-            'subtitle': snapshot.media.artist or snapshot.media.source.value,
-        })
-    for entry in PREFERENCES.list(PreferenceState.FAVORITE, limit=4):
-        items.append({
-            'kind': 'favorite',
-            'title': entry.label,
-            'subtitle': entry.source.value if entry.source else 'Saved media',
-        })
-    for queued in QUEUE.items()[:4]:
-        items.append({
-            'kind': 'queue',
-            'title': queued.media.title or 'Queued media',
-            'subtitle': queued.media.artist or queued.media.source.value,
-        })
+    """Project printable titles and opaque selection IDs."""
     return {
         'library_count': len(LIBRARY.media_refs()),
-        'favorite_count': len(PREFERENCES.list(PreferenceState.FAVORITE)),
+        'favorite_count': len(PREFERENCES.list_rated()),
         'playlist_count': len(QUEUE.playlists.list()),
         'queue_count': len(QUEUE.items()),
-        'items': items,
+        'items': [
+            {'card_id': card_id, 'kind': kind, 'title': (media.title or Path(media.original_uri).stem) if media.source == MediaSource.LOCAL
+             else media.title or label,
+             'subtitle': media.artist or media.source.value}
+            for card_id, (kind, media, label) in _home_recordings().items()
+        ],
     }
+
+
+def _home_local_target(item_id):
+    if item_id == 'local-summary:favorites':
+        return (item_id, item_id) if PREFERENCES.list_rated(limit=1) else None
+    return (item_id, item_id) if item_id in _home_recordings() else None
 
 
 HOMEPAGE = HomepageService(
     configuration=_configured_homepage(SETTINGS),
     local_loader=_homepage_local_content,
+    local_target=_home_local_target,
     cache_load=lambda: DATABASE.get_state(HOMEPAGE_CACHE_STATE_KEY),
     cache_save=lambda payload: DATABASE.set_state(HOMEPAGE_CACHE_STATE_KEY, payload),
     additional_providers=(ListenBrainzFreshReleasesProvider(), PitchforkNewsProvider()),
@@ -7549,6 +7570,7 @@ def web_session_command(arguments):
             view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output,
             homepage=lambda share: browser_homepage(HOMEPAGE, share, DISCOVERY),
             homepage_image=HOMEPAGE.cached_image, similarity=similarity,
+            home_selection_id=lambda: DISCOVERY.snapshot()['item_id'],
             collections=WebCollections(queue=QUEUE, albums=ALBUMS,
                                        favorites=lambda: PREFERENCES.list(PreferenceState.FAVORITE), radio=RADIO),
             library=lambda: library_rows(DATABASE, _sound_files_names_only, _sound_files, include_folder=False),
@@ -8092,6 +8114,20 @@ def _playback_status_projection(snapshot=None) -> PlaybackStatusProjection:
 
 
 def _catalogue_choices(identifier, cancelled):
+    if cancelled():
+        return []
+    if identifier == 'local-summary:favorites':
+        choices = []
+        for entry in PREFERENCES.list_rated(limit=120):
+            if cancelled():
+                break
+            media = _home_saved_media(entry)
+            if media and media.source in {MediaSource.LOCAL, MediaSource.YOUTUBE}:
+                choices.append(_indexed_local_playback_media(media))
+        return choices
+    if identifier.startswith('local:'):
+        record = _home_recordings().get(identifier)
+        return [record[1]] if record else []
     entry = ENTERTAINMENT_ENTRIES.get(identifier)
     if entry is None or not entry.native or cancelled():
         raise ValueError('Catalogue selection is unavailable')

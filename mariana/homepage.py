@@ -385,11 +385,12 @@ class HomepageLocalItem:
     kind: str
     title: str
     subtitle: str | None = None
+    card_id: str | None = None
 
     def to_projection_item(self) -> HomepageItemProjection:
         identity = f"{self.kind}\0{self.title}\0{self.subtitle or ''}"
         return {
-            "id": f"local:{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:20]}",
+            "id": self.card_id or f"local-info:{hashlib.sha256(identity.encode('utf-8')).hexdigest()[:20]}",
             "title": self.title,
             "summary": self.subtitle,
             "source": f"Mariana {self.kind}",
@@ -1115,10 +1116,12 @@ def _local_content(value: object) -> HomepageLocalContent:
         for candidate in raw_items[:MAX_LOCAL_ITEMS]:
             if isinstance(candidate, HomepageLocalItem):
                 kind, title, subtitle = candidate.kind, candidate.title, candidate.subtitle
+                card_id = candidate.card_id
             elif isinstance(candidate, Mapping):
                 kind = candidate.get("kind")
                 title = candidate.get("title")
                 subtitle = candidate.get("subtitle")
+                card_id = candidate.get("card_id")
             else:
                 continue
             if kind not in _LOCAL_KINDS:
@@ -1126,7 +1129,8 @@ def _local_content(value: object) -> HomepageLocalContent:
             safe_title = _plain_text(title, maximum=160)
             safe_subtitle = _plain_text(subtitle, maximum=160) if subtitle is not None else None
             if safe_title:
-                items.append(HomepageLocalItem(kind, safe_title, safe_subtitle))
+                valid_id = card_id if isinstance(card_id, str) and re.fullmatch(r"local:[0-9a-f]{20}", card_id) else None
+                items.append(HomepageLocalItem(kind, safe_title, safe_subtitle, valid_id))
     return HomepageLocalContent(
         library_count=_bounded_count(raw.get("library_count")),
         favorite_count=_bounded_count(raw.get("favorite_count")),
@@ -1280,6 +1284,7 @@ class HomepageService:
     now: Callable[[], float] = time.time
     cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS
     cache_max_age_seconds: float = DEFAULT_CACHE_MAX_AGE_SECONDS
+    local_target: Callable[[str], tuple[str, str] | None] = field(default=lambda _item_id: None)
 
     def __post_init__(self) -> None:
         self._lock = threading.RLock()
@@ -1449,7 +1454,11 @@ class HomepageService:
     def release_target(self, item_id: str) -> tuple[str, str] | None:
         """Bind an eligible current card without trusting a renderer-supplied URL."""
         with self._lock:
-            if self._closed or not self.configuration.online_enabled:
+            if self._closed:
+                return None
+            if item_id.startswith("local:") or item_id == "local-summary:favorites":
+                return self.local_target(item_id)
+            if not self.configuration.online_enabled:
                 return None
             if item_id.startswith("catalogue:"):
                 entry = BY_ID.get(item_id.removeprefix("catalogue:"))

@@ -876,6 +876,7 @@ export default function App() {
           <HomepagePanel homepage={homepage} error={homeError} refreshing={homeRefreshing}
             onClose={closeHomepage} onRefresh={() => void refreshHomepage()}
             onOpenSettings={() => setHomeSettingsOpen((open) => !open)}
+            onOpenCollection={(view) => { closeHomepage(); setMediaView(view); setMediaOpen(true) }}
             onOpenLink={(link) => { void window.mariana.openExternal(link).catch(() => setHomeError('Could not open this source')) }}
             loadImage={window.mariana.backend.homepageImageData}
             selectionApi={window.mariana.backend} backendReady={backendState === 'ready'}
