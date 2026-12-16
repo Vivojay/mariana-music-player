@@ -71,6 +71,7 @@ public final class MainActivity extends Activity {
         ASSETS.put("library-view.js","application/javascript");
         ASSETS.put("library-view.css","text/css");
         ASSETS.put("platform.js","application/javascript");
+        ASSETS.put("forward-graph.js","application/javascript");
         ASSETS.put("tone.js","application/javascript");
         ASSETS.put("speech-capture.js","application/javascript");
         ASSETS.put("speech-dsp.js","application/javascript");
