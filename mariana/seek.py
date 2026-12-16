@@ -119,6 +119,9 @@ def parse_seek_target(
     if not values or any(not value for value in values):
         raise SeekSyntaxError("Usage: seek <time|relative|percent|start|end>")
 
+    if len(values) == 2 and values[0] in {"+", "-"} and _RELATIVE.fullmatch(values[0] + values[1]):
+        values = [values[0] + values[1]]
+
     if len(values) > 1:
         target = _absolute_target(_labeled_seconds(values), duration)
         return SeekTarget(target, format_seek_position(target))
