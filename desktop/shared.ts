@@ -102,6 +102,7 @@ export type PlaybackHotspots = {
   scaling: 'log1p'
   bin_seconds: number
   bins: PlaybackHotspotBin[]
+  activity?: { starts: number; finishes: number }
 }
 
 export type PlaybackResumeOffer = {
@@ -349,6 +350,7 @@ export type MarianaDesktopApi = {
     commandCatalog(options?: CommandCatalogOptions): Promise<CommandCatalogResult>
     toggleFavorite(mediaId: string): Promise<FavoriteToggleResult>
     setRating(mediaId: string, rating: number): Promise<DesktopControlResult>
+    replay(mediaId: string): Promise<DesktopControlResult>
     seek(mediaId: string, targetSeconds: number): Promise<SeekResult>
     onEvent(callback: (event: BackendEvent) => void): () => void
     play(mediaId: string): Promise<DesktopControlResult>

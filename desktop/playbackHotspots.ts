@@ -5,7 +5,7 @@ function finite(value: unknown): value is number {
 }
 
 function count(value: unknown): value is number {
-  return Number.isInteger(value) && typeof value === 'number' && value >= 0
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
 /** Allowlist the local aggregate before it reaches either renderer surface. */
@@ -14,7 +14,7 @@ export function projectPlaybackHotspots(value: unknown): PlaybackHotspots | null
   const raw = value as Record<string, unknown>
   if (raw.schema_version !== 1 || typeof raw.media_id !== 'string' || !raw.media_id
     || /(?:https?:\/\/|[a-z]:[\\/]|\\\\|\b(?:cookie|token|secret|authorization)\b)/i.test(raw.media_id)
-    || raw.label !== 'Personal interaction hotspots' || raw.scaling !== 'log1p'
+    || (raw.label !== 'Personal interaction hotspots' && raw.label !== 'Deliberate seek hotspots') || raw.scaling !== 'log1p'
     || !finite(raw.bin_seconds) || raw.bin_seconds <= 0 || !Array.isArray(raw.bins)
     || raw.bins.length > 256) return null
 
@@ -43,6 +43,7 @@ export function projectPlaybackHotspots(value: unknown): PlaybackHotspots | null
     })
     previousEnd = bin.end_seconds
   }
+  const activity = raw.activity as Record<string, unknown> | undefined | null
   return {
     schema_version: 1,
     media_id: raw.media_id,
@@ -50,6 +51,8 @@ export function projectPlaybackHotspots(value: unknown): PlaybackHotspots | null
     scaling: 'log1p',
     bin_seconds: raw.bin_seconds,
     bins,
+    ...(activity && count(activity.starts) && count(activity.finishes)
+      ? { activity: { starts: activity.starts, finishes: activity.finishes } } : {}),
   }
 }
 

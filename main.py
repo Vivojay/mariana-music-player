@@ -6465,11 +6465,15 @@ def catalog_command(arguments):
     IPrint(f'Playing Mariana catalog edition {media.original_uri}', visible=visible)
 
 
-def restart_command(arguments, *, start_playing=False):
+def restart_command(arguments, *, start_playing=False, expected_media_id=None):
     """Seek to the preferred start and optionally play immediately."""
     if arguments:
         raise ValueError('Usage: ..' if start_playing else 'Usage: restart')
     snapshot = vas.controller.snapshot()
+    if expected_media_id is not None:
+        if snapshot.media is None or snapshot.media.stable_id != expected_media_id:
+            raise ValueError('Current media changed; try again')
+        _ensure_media_playable(snapshot.media)
     if snapshot.media is None:
         if not currentsong_length or currentsong_length == -1:
             raise ValueError('No finite audio is available to restart')
@@ -8233,7 +8237,14 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
                 )
                 if row['start_seconds'] < duration
             ]
+        activity = DATABASE.fetchone(
+            "SELECT COUNT(CASE WHEN event_type = 'start' THEN 1 END) AS starts, "
+            "COUNT(CASE WHEN event_type = 'completion' THEN 1 END) AS finishes "
+            "FROM interaction_events WHERE stable_id = ? AND event_type IN ('start', 'completion')",
+            (status.media_id,),
+        )
         DESKTOP_CONTROL.emit('hotspots', {
+            'activity': {'starts': activity['starts'], 'finishes': activity['finishes']},
             'schema_version': 1,
             'media_id': status.media_id,
             'label': 'Deliberate seek hotspots',
@@ -8690,6 +8701,19 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
             vas.controller.seek(min(target, float(duration)), origin=action_origin)
         except Exception:
             return {'ok': False, 'error': 'Could not seek playback'}
+        DESKTOP_CONTROL.emit('playback', _playback_status_projection().to_dict())
+        return {'ok': True}
+
+    if action == 'playback.replay':
+        media_id = payload.get('media_id')
+        if set(payload) != {'media_id'} or not isinstance(media_id, str) or not media_id:
+            return {'ok': False, 'error': 'Playback target is unavailable'}
+        if not FOCUS_MODE.allows_command(['..']):
+            return {'ok': False, 'error': 'Replay is restricted in Focus mode'}
+        try:
+            restart_command([], start_playing=True, expected_media_id=media_id)
+        except ValueError as error:
+            return {'ok': False, 'error': str(error)}
         DESKTOP_CONTROL.emit('playback', _playback_status_projection().to_dict())
         return {'ok': True}
 
@@ -10892,6 +10916,9 @@ def timed_lyrics_command(arguments):
         state = TIMED_LYRICS.request(
             media_id=snapshot.media.stable_id, refresh=arguments[1:] == ['--refresh'],
         )
+        if DESKTOP_CONTROL.enabled:
+            # A repeated request can reuse an unchanged, already loaded projection.
+            DESKTOP_CONTROL.emit('lyrics', TIMED_LYRICS.projection())
     elif operation == 'offset' and len(arguments) == 2 and re.fullmatch(r'[+-]?\d{1,6}', arguments[1]):
         if snapshot.media is None:
             raise ValueError('No media is active')
@@ -12642,12 +12669,18 @@ def process(command):
                         IPrint(f'{singer}  ·  {line}', visible=visible)
                 except (OSError, ValueError) as error:
                     IPrint(_command_rejection(raw_command, str(error)), visible=visible)
-            elif len(commandslist) == 1:
-                lyrics_ops(show_window = True)
-            elif commandslist[1] in {'current', 'status', 'offset', 'hide'}:
+            elif len(commandslist) == 1 or commandslist[1] in {'current', 'status', 'offset', 'hide'}:
                 try:
-                    timed_lyrics_command(commandslist[1:])
-                except (ValueError, PlaybackBlockedError) as error:
+                    state = timed_lyrics_command(commandslist[1:] or ['current'])
+                    if len(commandslist) == 1:
+                        if DESKTOP_CONTROL.enabled:
+                            IPrint('Lyrics requested in the player. Use lyrics status to inspect or lyrics hide to close.', visible=visible)
+                        else:
+                            from mariana.terminal_io import current_session
+                            from mariana.lyrics_display import show_terminal_lyrics
+                            show_terminal_lyrics(TIMED_LYRICS, current_session(), state,
+                                                 lambda line: IPrint(line, visible=visible))
+                except (ValueError, RuntimeError, OSError, PlaybackBlockedError) as error:
                     IPrint(_command_rejection(raw_command, str(error)), visible=visible)
             elif commandslist[1] == 'edit':
                 try:
@@ -13300,6 +13333,7 @@ def run():
     DESKTOP_CONTROL.emit('ready', {
         'listener_profile_id': RUNTIME_PATHS.profile_id,
         'workspace_id': RUNTIME_PATHS.workspace_id,
+        'runtime_directory': str(RUNTIME_PATHS.data),
         'version': __version__,
         'theme': active_theme(SETTINGS.get('appearance', {})),
         'theme_colors': saved_colors(SETTINGS.get('appearance', {}), active_theme(SETTINGS.get('appearance', {}))),

@@ -7,11 +7,12 @@ import {
 import { acceptPlaybackStatusEvent, projectPlaybackStatus } from './playbackProjection'
 import { projectPlaybackHotspots } from './playbackHotspots'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
+import { LyricsDock } from './LyricsDock'
 import { PlaybackTimeline } from './PlaybackTimeline'
 import { MediaStudio } from './MediaStudio'
 import { HomepagePanel } from './HomepagePanel'
 import { projectLocalVideo, type LocalVideoStatus } from './localVideo'
-import { projectHomepage } from './discoveryProjection'
+import { projectArtworkStatus, projectHomepage } from './discoveryProjection'
 import { StrudelPanel } from './StrudelPanel'
 import { projectStrudelProjection, type StrudelProjection } from './strudelProjects'
 import { ListeningControls } from './ListeningControls'
@@ -121,6 +122,7 @@ export default function App() {
   })
   const [reducedMotion, setReducedMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [homepage, setHomepage] = useState<HomepageProjection | null>(null)
+  const [homeArtwork, setHomeArtwork] = useState<import('./shared').ArtworkStatus | null>(null)
   const [homeVideo, setHomeVideo] = useState<LocalVideoStatus | null>(null)
   const [homeOpen, setHomeOpen] = useState(false)
   const [homeSettingsOpen, setHomeSettingsOpen] = useState(false)
@@ -209,6 +211,7 @@ export default function App() {
     let playbackEventReceived = false
     let hotspotsEventReceived = false
     let homepageEventReceived = false
+    let artworkEventReceived = false
     let homeVideoEventReceived = false
     let homepageInitialized = false
     let active = true
@@ -254,6 +257,7 @@ export default function App() {
       if (!hotspotsEventReceived) setHotspots(projectPlaybackHotspots(snapshot.hotspots))
       if (!homepageEventReceived) receiveHomepage(snapshot.homepage)
       if (!homeVideoEventReceived) setHomeVideo(projectLocalVideo(snapshot.video))
+      if (!artworkEventReceived) setHomeArtwork(projectArtworkStatus(snapshot.artwork))
     })
     const backend = window.mariana.backend.onEvent((event: BackendEvent) => {
       if (event.event === 'starting') {
@@ -265,6 +269,8 @@ export default function App() {
         setHomeError(null)
         homeVideoEventReceived = true
         setHomeVideo(null)
+        artworkEventReceived = true
+        setHomeArtwork(null)
         playbackEventReceived = true
         hotspotsEventReceived = true
         setHotspots(null)
@@ -292,6 +298,13 @@ export default function App() {
         )
       }
       if (event.event === 'homepage' && receiveHomepage(event.payload)) homepageEventReceived = true
+      if (event.event === 'artwork') {
+        const next = projectArtworkStatus(event.payload)
+        if (next) {
+          artworkEventReceived = true
+          setHomeArtwork(next)
+        }
+      }
       if (event.event === 'video') {
         const next = projectLocalVideo(event.payload)
         if (next) {
@@ -523,6 +536,26 @@ export default function App() {
     favoritePendingRef.current = false
     setFavoritePending(false)
     if (!result.ok) setFavoriteError(result.error || 'Favourite update failed')
+  }
+
+  const replayPendingRef = useRef(false)
+  const [replayPending, setReplayPending] = useState(false)
+  const [replayFailure, setReplayFailure] = useState<{ mediaId: string; error: string } | null>(null)
+  const replayCurrent = async () => {
+    const mediaId = playbackStatusRef.current?.media_id
+    if (backendState !== 'ready' || !mediaId || replayPendingRef.current) return
+    replayPendingRef.current = true
+    setReplayPending(true)
+    setReplayFailure(null)
+    try {
+      const result = await window.mariana.backend.replay(mediaId)
+      if (!result.ok) setReplayFailure({ mediaId, error: result.error || 'Could not replay this track' })
+    } catch {
+      setReplayFailure({ mediaId, error: 'Replay is unavailable' })
+    } finally {
+      replayPendingRef.current = false
+      setReplayPending(false)
+    }
   }
 
   const seekPlayback = async (targetSeconds: number, mediaId = playbackStatusRef.current?.media_id) => {
@@ -827,12 +860,19 @@ export default function App() {
           favoritePending={favoritePending}
           favoriteError={favoriteError}
           onToggleFavorite={() => void toggleFavorite()}
-          seekError={seekError}
+          reducedMotion={reducedMotion}
+          artwork={homeArtwork?.media_id === playbackStatus?.media_id ? homeArtwork : null}
+          loadArtwork={window.mariana.backend.artworkData}
+          activity={hotspots?.media_id === playbackStatus?.media_id ? hotspots?.activity : undefined}
+          onReplay={() => void replayCurrent()}
+          replayDisabled={backendState !== 'ready' || replayPending || seekPending}
+          seekError={replayFailure && replayFailure.mediaId === playbackStatus?.media_id ? replayFailure.error : seekError}
           timeline={playbackStatus && <PlaybackTimeline status={playbackStatus} seekEnabled={seekEnabled}
             seekPending={seekPending} snapChapters={snapChapters} hotspots={hotspots}
             onSeek={(targetSeconds, mediaId) => void seekPlayback(targetSeconds, mediaId)} />}
         />
         <div className="statusbar-operations" aria-label="Desktop operational status">
+          <LyricsDock ready={backendState === 'ready'} status={playbackStatus} />
           <MediaStudio ready={backendState === 'ready'} status={playbackStatus} />
           <span><b>PTY</b> {backendState}</span><span>{window.mariana.platform}</span>
           {desktopNotice && <span role="status" title={desktopNotice}>{desktopNotice}</span>}

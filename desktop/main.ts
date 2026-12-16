@@ -117,7 +117,9 @@ let equalizerProjection: EqualizerState | null = null
 let sleepActive = false
 let backendReady = false
 let listenerParts: string[] = []
+let backendListenerDirectory: string | null = null
 function listenerDirectory(): string {
+  if (backendListenerDirectory) return backendListenerDirectory
   const base = path.join(app.getPath('userData'), 'runtime')
   return path.join(base, ...listenerParts)
 }
@@ -519,6 +521,11 @@ function handleBackendEvent(event: BackendEvent) {
   if (event.event === 'ready') {
     const parts = listenerPathParts(event.payload.listener_profile_id, event.payload.workspace_id)
     if (!parts) return
+    const { runtime_directory: runtimeDirectory, ...readyPayload } = event.payload
+    backendListenerDirectory = typeof runtimeDirectory === 'string' && path.isAbsolute(runtimeDirectory)
+      ? runtimeDirectory
+      : null
+    forwardedEvent = { ...event, payload: readyPayload }
     listenerParts = parts
     backendReady = true
     backendDiagnostic = null
@@ -647,6 +654,7 @@ function startTerminal() {
   send('backend:event', { event: 'starting', payload: {}, timestamp: Date.now() / 1000 } satisfies BackendEvent)
   finishPendingControlRequests()
   listenerParts = []
+  backendListenerDirectory = null
   homepageProjection = null
   artworkStatus = null
   strudelProjection = null
@@ -660,6 +668,9 @@ function startTerminal() {
   backendShutdownAcknowledged = false
   backendExitClosesView = true
   const command = backendCommand()
+  const isolateRuntime = process.env.MARIANA_E2E === '1'
+    || process.env.MARIANA_DESKTOP_ISOLATED === '1'
+    || (app.isPackaged && !process.env.MARIANA_DATA_DIR?.trim())
   const spawnedProcess = pty.spawn(command.executable, command.args, {
     name: 'xterm-256color',
     cols: 120,
@@ -671,7 +682,7 @@ function startTerminal() {
       COLORTERM: 'truecolor',
       MARIANA_DESKTOP: '1',
       MARIANA_RESOURCE_DIR: command.resources,
-      MARIANA_DATA_DIR: path.join(app.getPath('userData'), 'runtime'),
+      ...(isolateRuntime ? { MARIANA_DATA_DIR: path.join(app.getPath('userData'), 'runtime') } : {}),
       MARIANA_CONTROL_ENDPOINT: controlEndpoint,
       MARIANA_CONTROL_TOKEN: controlToken,
     },
@@ -1185,6 +1196,12 @@ function registerIpc() {
       return result
     })
   }
+  ipcMain.handle('backend:replay', async (event, mediaId: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id) {
+      return { ok: false, error: 'Current media changed; try again' }
+    }
+    return requestBackendControl('playback.replay', { media_id: mediaId }, playbackControlMessages)
+  })
   ipcMain.handle('backend:seek', (event, mediaId, targetSeconds) => (
     seekPlayback(validateSender(event), mediaId, targetSeconds, 'desktop')
   ))

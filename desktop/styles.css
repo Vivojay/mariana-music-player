@@ -416,3 +416,115 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
 .account-popover label { display: grid; gap: .3rem; margin-block: .65rem; }
 .account-buttons { display: flex; flex-wrap: wrap; gap: .4rem; }
 .account-popover [role=status] { white-space: pre-line; }
+
+/* Keep the artwork and source fixed while the title travels within its own viewport. */
+.playback-identity:has(.now-playing-title) { align-items: center; }
+.now-playing-title { display: block; min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.playback-title.now-playing-title-text {
+  display: block; width: max-content; max-width: none; overflow: visible; text-overflow: clip;
+}
+.now-playing-cover {
+  flex: none; inline-size: 28px; block-size: 28px; overflow: hidden; display: grid; place-items: center;
+  border-radius: 5px; background: var(--panel); color: var(--muted);
+}
+.now-playing-cover img { width: 100%; height: 100%; object-fit: cover; }
+.playback-buttons { display: flex; align-items: center; gap: 4px; }
+.desktop-player-row .playback-buttons { display: contents; }
+.statusbar button.playback-replay {
+  display: grid; place-items: center; inline-size: 30px; block-size: 28px; padding: 0;
+  border: 1px solid transparent; border-radius: 50%; background: transparent; color: var(--text);
+}
+.playback-replay svg { inline-size: 19px; block-size: 19px; }
+.statusbar button.playback-replay:hover:not(:disabled),
+.statusbar button.playback-replay:focus-visible { border-color: currentColor; }
+.statusbar button.playback-replay:disabled { color: var(--muted); opacity: .5; }
+.desktop-player-row .playback-replay {
+  grid-area: 1 / 2; align-self: center; justify-self: end; margin-inline-end: 4px;
+}
+.playback-activity { white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.desktop-player-row .playback-activity { flex-basis: 100%; }
+@media (max-width: 840px) {
+  .desktop-player-row .playback-replay { margin-inline-end: 0; }
+}
+@media (max-width: 530px) {
+  .desktop-player-row .playback-replay { grid-area: 1 / 3; justify-self: start; }
+  .desktop-player-row .playback-timing { padding-inline-start: 32px; }
+}
+
+/* Paired transport rings. Keep the main control aligned to the seek bar. */
+.statusbar { position: relative; }
+.statusbar .desktop-player-row {
+  --ring: 44px;
+  grid-template-columns: minmax(0, 1fr) minmax(232px, 1.8fr) minmax(0, 1fr);
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2),
+.statusbar .desktop-player-row button.playback-replay {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  width: var(--ring); height: var(--ring);
+  inline-size: var(--ring); block-size: var(--ring);
+  border: 3px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+  transition: transform .15s ease;
+}
+.statusbar .desktop-player-row button.playback-replay {
+  grid-area: 1 / 2; justify-self: end; align-self: center;
+  margin-inline-end: max(0px, calc(50% - 140px));
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2) svg,
+.statusbar .desktop-player-row button.playback-replay svg {
+  display: block; width: 24px; height: 24px; inline-size: 24px; block-size: 24px;
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2) svg path,
+.statusbar .desktop-player-row button.playback-replay svg path {
+  fill: none; stroke: #fff; stroke-width: 2.15; stroke-linecap: round; stroke-linejoin: round;
+}
+.statusbar .desktop-player-row button.playback-replay svg path { stroke-width: 2.5; }
+.statusbar .desktop-player-row button.playback-replay:disabled { opacity: .43; }
+.statusbar .desktop-player-row :is(.desktop-transport button:nth-child(2),button.playback-replay):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 4px;
+}
+.statusbar .desktop-player-row .playback-timing { padding-inline-start: 0; max-width: 100%; overflow-wrap: anywhere; }
+.statusbar .desktop-player-row .playback-activity { white-space: normal; }
+@media (max-width: 640px) {
+  .statusbar .desktop-player-row { grid-template-columns: 1fr 1fr; }
+  .statusbar .desktop-player-row .desktop-transport { grid-area: 2 / 1 / 3 / -1; }
+  .statusbar .desktop-player-row button.playback-replay { grid-area: 2 / 1 / 3 / -1; }
+  .statusbar .desktop-player-row .playback-timing { grid-area: 1 / 2; }
+  .statusbar .desktop-player-row .playback-progress-slot { grid-area: 3 / 1 / 4 / -1; }
+  .statusbar .desktop-player-row .playback-state { grid-area: 4 / 1; }
+  .statusbar .desktop-player-row .playback-queue { grid-area: 4 / 2; }
+  .statusbar .desktop-player-row .playback-error { grid-area: 5 / 1 / 6 / -1; }
+  .statusbar .desktop-player-row .playback-policy { grid-area: 6 / 1 / 7 / -1; }
+}
+.statusbar .dock-lyrics {
+  position: absolute; z-index: 12; inset: auto 12px calc(100% + 10px) auto;
+  width: min(32rem, calc(100vw - 24px)); max-height: min(55vh, 32rem);
+  overflow: auto; overflow-wrap: anywhere; padding: 1.15rem 1.35rem;
+  border-radius: 18px; border: 1px solid #ffffff35; background: #111625;
+  background-image: radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--accent) 19%, transparent), transparent 85%);
+  box-shadow: 0 16px 60px #0009; color: #fff; user-select: text;
+  font: 500 15px/1.5 system-ui, sans-serif; white-space: normal;
+}
+.statusbar .dock-lyrics header { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.statusbar .dock-lyrics header strong { flex: 1; font-size: 14px; }
+.statusbar .dock-lyrics header button {
+  height: auto; padding: 5px 9px; border: 1px solid #ffffff42; border-radius: 14px; color: white;
+  font-size: 12px; background: transparent;
+}
+.statusbar .dock-lyrics header button:disabled { opacity: .55; }
+.statusbar .dock-lyrics .lyric-text { max-height: 32vh; overflow-y: auto; white-space: pre-wrap; }
+.statusbar .dock-lyrics .lyric-lines p { color: #bcc2d0; font: 600 18px/1.3 system-ui, sans-serif; margin: .65rem 0; }
+.statusbar .dock-lyrics .lyric-lines p[aria-current] { color: #fff; font-size: clamp(21px, 2.2vw, 32px); font-weight: 750; }
+.statusbar .dock-lyrics small { display: block; color: #bcc2d0; margin-top: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .statusbar .desktop-player-row button.playback-replay:hover:not(:disabled),
+  .statusbar .desktop-player-row .desktop-transport button:nth-child(2):hover:not(:disabled) { transform: scale(1.05); }
+  .statusbar .dock-lyrics .lyric-lines { animation: lyrics-rise .26s ease-out; }
+}
+@keyframes lyrics-rise { from { transform: translateY(6px); opacity: .7; } }

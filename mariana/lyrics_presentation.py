@@ -202,9 +202,10 @@ class LyricsPresentationService:
             # Copy only resolver input fields: large/private resolver_data is not
             # needed by IdentificationService.lyrics and must not be retained.
             request_media = replace(media, resolver_data={}, chapters=[], capabilities=replace(media.capabilities))
+            from .lyrics_display import lookup_title
             request_identity = deepcopy(self._identity) if self._identity else TrackIdentity(
                 IdentityStatus.IDENTIFIED if media.title and media.artist else IdentityStatus.NO_MATCH,
-                title=media.title,
+                title=lookup_title(media.title, media.artist),
                 artist=media.artist,
                 album=media.album,
                 duration=media.duration,
@@ -320,7 +321,9 @@ class LyricsPresentationService:
                 reason = None if timeline else (
                     "Synchronized timing is unavailable; showing plain lyrics" if plain else
                     "Lyrics provider is offline; no cached lyrics were available" if result.status == IdentityStatus.OFFLINE else
-                    "No usable lyrics are available for this media"
+                    "Missing artist or title metadata. Add the tags or a matching .lrc file."
+                    if not request.identity.title or not request.identity.artist else
+                    "No matching lyrics found. Check the tags or add a matching .lrc file."
                 )
             except Exception:
                 timeline, plain, provider, attribution = None, None, None, None

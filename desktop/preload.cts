@@ -43,6 +43,7 @@ const api: MarianaDesktopApi = {
     strudelSave: (input) => ipcRenderer.invoke('backend:strudel-save', input),
     strudelDelete: (projectId, revision) => ipcRenderer.invoke('backend:strudel-delete', projectId, revision),
     strudelPreview: (input) => ipcRenderer.invoke('backend:strudel-preview', input),
+    replay: (mediaId) => ipcRenderer.invoke('backend:replay', mediaId),
     seek: (mediaId, targetSeconds) => ipcRenderer.invoke('backend:seek', mediaId, targetSeconds),
     play: (mediaId) => ipcRenderer.invoke('backend:play', mediaId),
     pause: (mediaId) => ipcRenderer.invoke('backend:pause', mediaId),
