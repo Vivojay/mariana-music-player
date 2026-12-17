@@ -33,6 +33,7 @@
   const approval = byId('native-approval'), sessionTime = byId('native-session-time');
   const browserNotice = byId('native-browser-notice'), revoke = byId('native-revoke');
   const commands = [...document.querySelectorAll('#native-transport button, #paired-accounts button'), ...byId('native-command').querySelectorAll('input,button')];
+  const lyricView = globalThis.MarianaListeningLyrics?.mount({paired:true});
   const consoleView = globalThis.MarianaPairedConsole?.mount(byId('native-console'));
   const flow = globalThis.MarianaPairedFlow?.mount({byId, send:sendControl, clock,
     coverRequest:key => api('current-image',token,{key}), streamRequest:data => api('stream-times',token,data)});
@@ -109,6 +110,7 @@
     if (shownMedia.occurrence) showPanel('similar',true,{occurrence:shownMedia.occurrence,title:shownMedia.title});
   };
   function finish(message) {
+    lyricView?.allow(false);
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
@@ -159,6 +161,7 @@
     if (approval.textContent !== status) approval.textContent = status;
     sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : '';
     revoke.hidden = state?.mode !== 'session';
+    lyricView?.allow(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
   }
   function applyBrowserAction(action, value) {
     if (action === 'view') {
@@ -312,10 +315,13 @@
   async function poll() {
     const version = pollVersion, policy = policyVersion, auth = token;
     try {
-      const result = await api('state', auth);
+      const result = await api('state', auth, lyricView?.opened() ? {lyrics:true} : {});
       if (!token || token !== auth) return;
       if (version === pollVersion) draw(result);
-      if (policy === policyVersion && !revoking) drawSession(result.session);
+      if (policy === policyVersion && !revoking) {
+        drawSession(result.session);
+        if (version === pollVersion) lyricView?.update(result.lyrics, result.playback);
+      }
       receiveBrowserAction(result.browserAction, auth);
       timer = setTimeout(poll, busy ? 220 : 450);
     } catch (error) {
@@ -494,6 +500,7 @@
     const auth = token;
     policyVersion++;
     revoking = true;
+    lyricView?.allow(false);
     revoke.disabled = true;
     try {
       const result = await api('revoke', auth);

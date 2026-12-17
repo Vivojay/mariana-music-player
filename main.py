@@ -8016,6 +8016,13 @@ def web_session_command(arguments):
             fields['cover_key'] = art.cache_key
         return fields
 
+    def shared_lyrics():
+        snapshot = vas.controller.snapshot()
+        if not snapshot.media or _is_media_blocked(snapshot.media):
+            return None
+        state = TIMED_LYRICS.projection()
+        return state if state.get('media_id') == snapshot.media.stable_id else None
+
     def control(intent):
         COMMAND_BUSY.set()
         try:
@@ -8027,7 +8034,7 @@ def web_session_command(arguments):
         COMMAND_BUSY.clear()
         return serve_session(
             assets=RUNTIME_PATHS.resource('web', 'player'), catalog=serialize_command_catalog(include_compatibility=True),
-            project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control,
+            project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control, lyrics_projection=shared_lyrics,
             dispatch_local=lambda command: dispatch(command, native_terminal=True),
             value_provider=make_value_provider(sys.modules[__name__]),
             palette=lambda: resolved_theme(SETTINGS.get('appearance', {}))['chrome'],
@@ -9107,6 +9114,10 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
                     raise ValueError('Invalid lyrics selection.')
             else:
                 expected = {'media_id', 'refresh' if action == 'lyrics.request' else 'offset_ms'}
+                if action == 'lyrics.request' and 'extras' in payload:
+                    expected.add('extras')
+                    if type(payload['extras']) is not bool:
+                        raise ValueError('Invalid lyrics source preference.')
                 if set(payload) != expected or not snapshot.media \
                         or payload.get('media_id') != snapshot.media.stable_id:
                     raise ValueError('Current media changed; request lyrics again')
@@ -9116,6 +9127,7 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
                     _ensure_media_playable(snapshot.media)
                     state = TIMED_LYRICS.request(
                         media_id=snapshot.media.stable_id, refresh=cast(bool, payload['refresh']),
+                        extras=cast(bool | None, payload.get('extras')),
                     )
                 else:
                     state = TIMED_LYRICS.set_offset(snapshot.media.stable_id, payload.get('offset_ms'))
@@ -11812,8 +11824,12 @@ def timed_lyrics_command(arguments):
             IPrint(' · '.join(x for x in (query[1], info.get('album'), info.get('source')) if x), visible=visible)
         if info.get('musicbrainz'):
             IPrint('MusicBrainz · ' + info['musicbrainz'], visible=visible)
+        if 'http' in info:
+            IPrint(f"{info['http']} network calls · {info['hits']} cache hits", visible=visible)
         if info.get('requests'):
-            IPrint(f"LRCLIB · {info['requests']} replies · {info['records']} distinct records", visible=visible)
+            IPrint(f"LRCLIB · {info['records']} distinct records", visible=visible)
+        if info.get('other'):
+            IPrint(info['other'], visible=visible)
     if state.get('active'):
         IPrint(state['active']['text'], visible=visible)
     elif state.get('plain') and operation == 'status':
@@ -11824,7 +11840,7 @@ def timed_lyrics_command(arguments):
         for number, match in enumerate(state['matches'], 1):
             seconds = round(match.get('duration') or 0)
             length = f"{seconds//60}:{seconds%60:02d}" if seconds else "—"
-            kind = 'synced' if match['timed'] else 'plain'
+            kind = 'word-timed' if match.get('wordTimed') else 'synced' if match['timed'] else 'plain'
             album = ' · ' + match['album'] if match['album'] else ''
             IPrint(f"{number}. {match['artist']} — {match['title']}{album} · {length} · {kind}", visible=visible)
         IPrint('Select a recording with lyrics pick N.', visible=visible)

@@ -137,6 +137,7 @@ class NativeSession:
         self.terminal_revision = 0
         self.terminal_error = None
         self.wake = threading.Event()
+        self.lyrics_projection = None
         self.current_cover = None
         self.stream_page = None
         self.history_page = None
@@ -285,6 +286,20 @@ class NativeSession:
         return 200, page
 
     def request(self, route, bearer, data, catalog):
+        lyrics = None
+        if route == "state" and data.get("lyrics") is True:
+            with self.lock:
+                allowed = (self.token and isinstance(bearer, str) and hmac.compare_digest(bearer, self.token)
+                           and self.trusted and self.share_output and self.share_library and not self.expired())
+                read = self.lyrics_projection if allowed else None
+                occurrence = self.playback.get("occurrence")
+                revision = self.install_revocations
+            # Avoid taking the controller/lyrics locks under the session lock.
+            if read:
+                try:
+                    lyrics = read()
+                except Exception:
+                    lyrics = None
         if route == "similarity":
             return self.similarity_page(bearer, data)
         if route in {"homepage-image", "current-image"}:
@@ -308,9 +323,17 @@ class NativeSession:
             self.last_contact = self.clock()
             if route == "state":
                 self._expire_action()
-                return 200, {"playback": self.playback, "job": self.job, "session": self._policy(),
-                             "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
-                             "terminalError": self.terminal_error}
+                reply = {"playback": self.playback, "job": self.job, "session": self._policy(),
+                         "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
+                         "terminalError": self.terminal_error}
+                if (self.trusted and self.share_output and self.share_library and isinstance(lyrics, dict)
+                        and revision == self.install_revocations and occurrence == self.playback.get("occurrence")
+                        and lyrics.get("visible") is True and lyrics.get("media_id")
+                        and lyrics["media_id"] == self.playback.get("media_id")):
+                    reply["lyrics"] = {k: lyrics.get(k) for k in (
+                        "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes",
+                        "word_timed", "state", "attribution", "plain")}
+                return 200, reply
             if route == "revoke":
                 return 200, {"session": self._change_policy(False)}
             if route == "browser-ack":
@@ -679,7 +702,7 @@ def terminal_control(session, line, write):
 def serve_session(*, assets, catalog, project, dispatch, current_cover=None, stream_page=None, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
-                  value_provider=None, dispatch_local=None, history_page=None):
+                  value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -689,6 +712,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         return (host is None or not host.cancelled.is_set()) and available()
 
     session = NativeSession(trusted=trusted, share_output=share_output)
+    session.lyrics_projection = lyrics_projection
     session.current_cover = current_cover
     session.stream_page = stream_page
     session.history_page = history_page

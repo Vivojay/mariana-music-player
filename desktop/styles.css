@@ -1100,3 +1100,30 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
   color: #10141a; background: var(--accent);
 }
 .flow-picture.sleeve-art button.missing-cover:disabled { opacity: .6; cursor: default; }
+
+.statusbar .dock-lyrics .lyric-modes {
+  display: inline-flex; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 11px;
+}
+.statusbar .dock-lyrics .lyric-modes button {
+  min-height: 30px; border: 0; border-radius: 8px; background: transparent; padding-inline: 14px;
+}
+.statusbar .dock-lyrics .lyric-modes button[aria-pressed="true"] {
+  color: var(--app-bg, #111); background: var(--accent);
+}
+.statusbar .dock-lyrics .lyric-extras {
+  display: flex; gap: 9px; align-items: flex-start; margin-top: 14px; cursor: pointer;
+  font-size: 13px; line-height: 1.4; white-space: normal;
+}
+.statusbar .dock-lyrics .lyric-extras input { width: 16px; height: 16px; margin: 2px 0; accent-color: var(--accent); }
+.statusbar .dock-lyrics .lyric-extras small { margin-top: 2px; font-size: 12px; }
+.lyric-sweep .lyric-lane { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lyric-lane [data-token] {
+  background: linear-gradient(var(--lyric-direction, to right), var(--accent) var(--lyric-fill,0%), var(--muted) var(--lyric-fill,0%));
+  background-clip: text; -webkit-background-clip: text; color: transparent;
+}
+.lyric-lane:dir(rtl) { --lyric-direction: to left; }
+.lyric-lane .is-current { text-decoration: underline var(--accent) 2px; text-underline-offset: .17em; }
+@media (forced-colors: active) {
+  .lyric-lane [data-token] { color: CanvasText; background: none; }
+  .lyric-lane .is-current { text-decoration-color: Highlight; }
+}

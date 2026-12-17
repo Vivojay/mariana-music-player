@@ -1,0 +1,35 @@
+body .listening-lyrics {
+  position: fixed; z-index: 150; right: 16px; bottom: 12rem; width: min(460px, 100vw - 32px);
+  max-height: min(60vh, 100vh - 14rem); overflow: auto; box-sizing: border-box; padding: 18px;
+  border-radius: 20px; border: 1px solid var(--border,#454f65); color: var(--text,#fafafa);
+  background: var(--panel,#172334); box-shadow: 0 10px 35px #0005; font: 500 15px/1.4 system-ui,sans-serif;
+}
+body .listening-lyrics[hidden], .listening-lyrics [hidden], #listening-lyrics[hidden] { display: none; }
+body .listening-lyrics header { display:flex; align-items:center; justify-content:space-between; position:static; padding:0; }
+body .listening-lyrics p { white-space:pre-wrap; overflow-wrap:anywhere; color:var(--muted,#abbace); }
+body .listening-lyrics p:first-of-type { color:inherit; font-size:clamp(19px, 3.4vw, 29px); font-weight:700; }
+.listening-lyrics p > span, .listening-lyrics small { display:block; }
+.listening-lyrics small { margin-block:10px; color:var(--muted,#abbace); }
+.listening-lyrics input { max-width:100%; margin-top:6px; }
+.listening-lyrics button {
+  min-height:38px; margin-inline-end:4px; color:var(--text,#fafafa); background:transparent;
+  border:1px solid var(--border,#454f65); border-radius:9px; padding:6px 12px; cursor:pointer;
+}
+.listening-lyrics button:hover { border-color:var(--accent,#74daff); }
+.listening-lyrics button:focus-visible { outline:2px solid var(--accent,#74daff); outline-offset:2px; }
+.listening-lyrics button[aria-pressed=true] { background:var(--accent,#74daff); color:var(--background,#111522); }
+.listening-lyrics .lyric-now { text-decoration:underline var(--accent,#74daff); text-underline-offset:.16em; }
+@supports ((background-clip:text) or (-webkit-background-clip:text)) {
+  .listening-lyrics p span span {
+    color:transparent; background:linear-gradient(var(--dir,to right),var(--accent,#74daff) var(--fill,0%),var(--muted,#abbace) var(--fill,0%));
+    background-clip:text; -webkit-background-clip:text;
+  }
+  .listening-lyrics p > span:dir(rtl) { --dir:to left; }
+}
+@media (max-height:580px) {
+  body .listening-lyrics { bottom:12px; max-height:calc(100vh - 24px); }
+}
+@media (forced-colors:active) {
+  .listening-lyrics p span span { color:CanvasText; background:none; }
+  .listening-lyrics .lyric-now { text-decoration-color:Highlight; }
+}

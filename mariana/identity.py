@@ -23,7 +23,9 @@ from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
 from .artist_catalogues import catalogue_error
-from . import lyric_lookup, lyric_recording
+from . import lyric_lookup, lyric_recording, lyric_timing
+from .lyric_fallback import OtherLyrics
+from .listening_cache import count, extra_sources, key_for
 from .listening_cache import DAY, MISS, ListeningCache, checkpoint, refreshing
 from .database import MarianaDatabase
 from .models import IdentityStatus, LyricsResult, MediaRef, MediaSource, TrackIdentity
@@ -129,6 +131,7 @@ class AcoustIDClient:
         if not self.api_key:
             raise IdentificationError("No AcoustID application key. Run media identify key in the native terminal.")
         try:
+            count("http")
             response = self.session.get(
                 ACOUSTID_URL,
                 params={
@@ -250,6 +253,7 @@ class MusicBrainzClient:
                     time.sleep(delay)
                 checkpoint()
                 try:
+                    count("http")
                     response = self.session.get(
                         f"{MUSICBRAINZ_URL}/{endpoint.lstrip('/')}",
                         params=params,
@@ -290,6 +294,7 @@ class MusicBrainzClient:
         now = time.monotonic()
         cached = getattr(self, "_lyric_cache", {}).get(key)
         if not refresh and not refreshing() and cached and now < cached[0]:
+            count("hits")
             return cached[1]
         if refresh or refreshing():
             with self._lock:
@@ -519,12 +524,16 @@ class LRCLIBClient:
                 time.sleep(remaining)
             try:
                 checkpoint()
+                if time.monotonic() < self._retry_at:
+                    raise requests.HTTPError("Lyrics provider is cooling down")
+                count("http")
                 result = self._get_one(endpoint, params)
                 if cache is not None:
                     keys = ("id", "name", "trackName", "artistName", "albumName", "duration",
-                            "instrumental", "syncedLyrics", "plainLyrics")
+                            "instrumental", "syncedLyrics", "plainLyrics", "hasWordSync", "lyricsfile")
                     def public(row):
-                        return {k: row[k] for k in keys if k in row}
+                        return {k: row[k] for k in keys if k in row and (
+                            k != "lyricsfile" or row.get("hasWordSync") is True)}
                     if isinstance(result, list) and endpoint == "search":
                         rows = [public(row) for row in result[:20] if isinstance(row, dict)]
                         if not result or rows:
@@ -538,8 +547,6 @@ class LRCLIBClient:
                 self._last_end = time.monotonic()
 
     def _get_one(self, endpoint: str, params: dict[str, Any]) -> Any:
-        if time.monotonic() < self._retry_at:
-            raise requests.HTTPError("Lyrics provider is cooling down")
         response = self.session.get(
             f"{LRCLIB_URL}/{endpoint}", params=params, headers={"User-Agent": USER_AGENT},
             timeout=self.timeout, stream=True,
@@ -581,6 +588,7 @@ class LRCLIBClient:
             if not isinstance(chunks, Iterable) or isinstance(chunks, (str, bytes, bytearray)):
                 raise ValueError("Lyrics response stream is malformed")
             for chunk in chunks:
+                checkpoint()
                 if time.monotonic() > deadline:
                     raise requests.Timeout("Lyrics response exceeded the time limit")
                 if not isinstance(chunk, bytes):
@@ -598,7 +606,7 @@ class LRCLIBClient:
 
     @staticmethod
     def _result(payload: dict[str, Any], confidence: float) -> LyricsResult:
-        return LyricsResult(
+        result = LyricsResult(
             IdentityStatus.IDENTIFIED,
             plain=payload.get("plainLyrics"),
             synced=payload.get("syncedLyrics"),
@@ -608,6 +616,10 @@ class LRCLIBClient:
             attribution="Lyrics provided by LRCLIB",
             identity_confidence=confidence,
         )
+
+        if payload.get("hasWordSync") is True:
+            return lyric_timing.enrich(result, payload.get("lyricsfile"), "lyricsfile")
+        return result
 
     def find(self, identity: TrackIdentity, *, manual: bool = False) -> LyricsResult:
         try:
@@ -636,6 +648,7 @@ class IdentificationService:
         self.musicbrainz = musicbrainz or MusicBrainzClient()
         self.lrclib = lrclib or LRCLIBClient()
         self.listening_cache = ListeningCache(database)
+        self.other_lyrics = OtherLyrics(self.listening_cache)
         for client in (self.musicbrainz, self.lrclib, self.acoustid):
             if isinstance(client, (MusicBrainzClient, LRCLIBClient, AcoustIDClient)):
                 client._listening = self.listening_cache
@@ -780,62 +793,122 @@ class IdentificationService:
 
     def search_lyrics(self, identity: TrackIdentity) -> LyricsResult:
         recording, info = lyric_recording.resolve(self.musicbrainz, identity, manual=True)
-        return lyric_lookup.with_info(self.lrclib.find(recording, manual=True), info)
+        result = self.lrclib.find(recording, manual=True)
+        if extra_sources() and result.status not in (IdentityStatus.AMBIGUOUS, IdentityStatus.IDENTIFIED):
+            suggestion = self._upgrade(recording, result, info)
+            if suggestion is not result:
+                candidate = lyric_lookup.Match(recording.title or "", recording.artist or "",
+                                               recording.album or "", recording.duration, suggestion)
+                result = lyric_lookup.Options(IdentityStatus.AMBIGUOUS, choices=(candidate,),
+                                              note="Check this extra source before selecting the recording.")
+        return lyric_lookup.with_info(result, info)
+
+    def _pick_key(self, media, identity):
+        # A manual correction belongs to the exact item, including the chapter and file version.
+        try:
+            signature = self._file_signature(media)
+        except OSError:
+            return None
+        return "picked:" + key_for("lyrics", [media.stable_id, signature, identity.title, identity.artist,
+                                                identity.album, identity.duration, identity.metadata.get("chapter_ms")])
+
+    def remember_lyrics(self, media, identity, result):
+        key = self._pick_key(media, identity)
+        if not key:
+            raise ValueError("Cannot bind lyrics to this file version")
+        if result.status == IdentityStatus.IDENTIFIED:
+            checkpoint()
+            self._save_lyrics(key, result, getattr(result, "lookup_info", None) or {})
+
+    def _saved_lyrics(self, key):
+        if not key or self.database is None:
+            return None
+        row = self.database.fetchone("SELECT * FROM lyrics_cache WHERE cache_key=?", (key,))
+        if not row or row["status"] != IdentityStatus.IDENTIFIED.value:
+            return None
+        saved = LyricsResult(
+            status=IdentityStatus.IDENTIFIED, plain=row["plain_lyrics"], synced=row["synced_lyrics"],
+            provider=row["provider"], provider_id=row["provider_id"], retrieved_at=row["retrieved_at"],
+            attribution=f"Lyrics provided by {row['provider']}", identity_confidence=row["identity_confidence"],
+        )
+        details = {}
+        with suppress(AttributeError, ValueError, RecursionError):
+            details = self.database.get_state("lyrics-credit:" + key, {})
+        if not isinstance(details, dict):
+            details = {}
+        if details.get("timing"):
+            saved = lyric_timing.enrich(saved, details["timing"], "cache")
+        saved = lyric_lookup.cleaned(saved)
+        if not saved:
+            return None
+        count("hits")
+        return lyric_lookup.with_info(saved, {
+            **{name: lyric_lookup.field(details.get(name)) for name in ("artist", "album", "title")},
+            "source": "Saved selection" if key.startswith("picked:") else "Saved lyrics match",
+        })
+
+    def _save_lyrics(self, key, result, info):
+        details = {name: lyric_lookup.field(info.get(name)) for name in ("artist", "album", "title")}
+        if result.timing:
+            details["timing"] = result.timing
+        now = time.time()
+        with self.database.transaction() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO lyrics_cache(cache_key,status,provider,plain_lyrics,synced_lyrics,"
+                "provider_id,identity_confidence,retrieved_at) VALUES(?,?,?,?,?,?,?,?)",
+                (key, result.status.value, result.provider or "LRCLIB", result.plain, result.synced,
+                 result.provider_id, result.identity_confidence, result.retrieved_at or now),
+            )
+            db.execute("INSERT OR REPLACE INTO app_state(key,value_json,updated_at) VALUES(?,?,?)",
+                       ("lyrics-credit:" + key, json.dumps(details, ensure_ascii=False), now))
+
+    def _upgrade(self, recording, result, info):
+        if not extra_sources() or lyric_timing.word_sync(result) or result.status == IdentityStatus.AMBIGUOUS:
+            return result
+        alternative = self.other_lyrics.find(recording, info, need_line=not result.synced)
+        if alternative and (lyric_timing.word_sync(alternative) or not result.synced):
+            return alternative
+        return result
 
     def lyrics(self, media: MediaRef, identity: TrackIdentity, refresh: bool = False) -> LyricsResult:
-        local = lyric_lookup.cleaned(local_lyrics(media))
+        if not refresh:
+            selected = self._saved_lyrics(self._pick_key(media, identity))
+            if selected:
+                return selected
+        local = lyric_lookup.cleaned(lyric_timing.local_timing(media) or local_lyrics(media))
         if local:
             return local
         identity = lyric_lookup.local_identity(self,media,identity)
         cache_key = identity.recording_mbid or hashlib.sha256(
             f"{identity.artist}\0{identity.title}\0{identity.album}\0{identity.duration}".encode()
         ).hexdigest()
-        if not refresh:
-            row = self.database.fetchone("SELECT * FROM lyrics_cache WHERE cache_key=?", (cache_key,))
-            if row and row["status"] == IdentityStatus.IDENTIFIED.value:
-                cached = lyric_lookup.cleaned(LyricsResult(
-                    status=IdentityStatus(row["status"]),
-                    plain=row["plain_lyrics"],
-                    synced=row["synced_lyrics"],
-                    provider=row["provider"],
-                    provider_id=row["provider_id"],
-                    retrieved_at=row["retrieved_at"],
-                    attribution=f"Lyrics provided by {row['provider']}",
-                    identity_confidence=row["identity_confidence"],
-                ))
-                if cached:
-                    details = self.database.get_state("lyrics-credit:" + cache_key, {})
-                    if isinstance(details, dict) and lyric_lookup.field(details.get("artist")):
-                        return lyric_lookup.with_info(cached, {
-                            "artist": lyric_lookup.field(details["artist"]),
-                            "album": lyric_lookup.field(details.get("album")),
-                            "source": "Saved lyrics match",
-                        })
-                    return cached
+        cached = self._saved_lyrics(cache_key)
+        if not refresh and cached and (not identity.title or lyric_timing.word_sync(cached)
+                                       or time.time() - (cached.retrieved_at or 0) < 7 * DAY):
+            if not extra_sources() or lyric_timing.word_sync(cached):
+                return cached
+            from dataclasses import replace
+            info = dict(cached.lookup_info or {})
+            enriched = replace(identity, artist=info.get("artist") or identity.artist,
+                               album=info.get("album") or identity.album)
+            result = self._upgrade(enriched, cached, info)
+            if result is not cached:
+                checkpoint()
+                self._save_lyrics(cache_key, result, info)
+            return lyric_lookup.with_info(result, info)
         recording, info = lyric_recording.resolve(self.musicbrainz, identity, refresh=refresh)
-        result = lyric_lookup.with_info(self.lrclib.find(recording), info)
-        if result.status != IdentityStatus.IDENTIFIED:
-            return result
-        with self.database.transaction() as connection:
-            connection.execute(
-                "INSERT INTO lyrics_cache(cache_key, status, provider, plain_lyrics, synced_lyrics, provider_id, "
-                "identity_confidence, retrieved_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(cache_key) "
-                "DO UPDATE SET status=excluded.status, provider=excluded.provider, plain_lyrics=excluded.plain_lyrics, "
-                "synced_lyrics=excluded.synced_lyrics, provider_id=excluded.provider_id, "
-                "identity_confidence=excluded.identity_confidence, retrieved_at=excluded.retrieved_at",
-                (
-                    cache_key,
-                    result.status.value,
-                    result.provider or "LRCLIB",
-                    result.plain,
-                    result.synced,
-                    result.provider_id,
-                    result.identity_confidence,
-                    result.retrieved_at or time.time(),
-                ),
-            )
-        if info.get("artist"):
-            with suppress(Exception):
-                self.database.set_state("lyrics-credit:" + cache_key,
-                                        {"artist": info["artist"], "album": info.get("album", "")})
-        return result
+        result = self.lrclib.find(recording)
+        if not recording.artist and info.get("artist"):
+            from dataclasses import replace
+            recording = replace(recording, artist=info["artist"], album=info.get("album") or recording.album)
+        result = self._upgrade(recording, result, info)
+        if cached and ((result.status != IdentityStatus.IDENTIFIED and (not refresh or not getattr(result, "choices", ())))
+                       or (result.status == IdentityStatus.IDENTIFIED and (
+                           (cached.synced and not result.synced)
+                           or (lyric_timing.word_sync(cached) and not lyric_timing.word_sync(result))))):
+            info["source"] = "Saved lyrics match"
+            return lyric_lookup.with_info(cached, info)
+        if result.status == IdentityStatus.IDENTIFIED:
+            checkpoint()
+            self._save_lyrics(cache_key, result, info)
+        return lyric_lookup.with_info(result, info)

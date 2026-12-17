@@ -13,6 +13,32 @@ _active = ContextVar("listening_active", default=None)
 _refresh = ContextVar("listening_refresh", default=False)
 
 
+_stats = ContextVar("lyric_calls", default=None)
+_extra = ContextVar("lyric_extras", default=False)
+
+
+@contextmanager
+def meter(extras):
+    totals = {"http": 0, "hits": 0}
+    previous = _stats.set(totals)
+    flag = _extra.set(extras)
+    try:
+        yield totals
+    finally:
+        _extra.reset(flag)
+        _stats.reset(previous)
+
+
+def count(kind):
+    stats = _stats.get()
+    if stats is not None:
+        stats[kind] += 1
+
+
+def extra_sources():
+    return _extra.get()
+
+
 class Superseded(Exception):
     """Raised between provider calls after the user closes or changes the song."""
 
@@ -70,7 +96,9 @@ class ListeningCache:
                 decoder = zlib.decompressobj()
                 raw = decoder.decompress(bytes(row["response"]), 4 * 1024 * 1024 + 1)
                 if decoder.eof and len(raw) <= 4 * 1024 * 1024:
-                    return json.loads(raw)
+                    result = json.loads(raw)
+                    count("hits")
+                    return result
         except Exception:
             pass
         return MISS

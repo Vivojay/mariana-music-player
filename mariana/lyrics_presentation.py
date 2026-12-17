@@ -47,6 +47,7 @@ class _Request:
     refresh: bool
     query: tuple[str,str] | None = None
     selection: LyricsResult | None = None
+    extras: bool = False
 
 
 def _text(value: object, maximum: int) -> str | None:
@@ -127,6 +128,7 @@ class LyricsPresentationService:
         self._query = None
         self._lookup_info = {}
         self._duration = None
+        self._extras = False
         self._position = 0.0
         self._timeline: LyricsTimeline | None = None
         self._plain: str | None = None
@@ -201,6 +203,7 @@ class LyricsPresentationService:
         query: tuple[str,str] | None = None,
         choice: int | None = None,
         ticket: int | None = None,
+        extras: bool | None = None,
     ) -> dict[str, object]:
         """Explicitly show/load lyrics through the existing resolver, asynchronously.
 
@@ -236,8 +239,13 @@ class LyricsPresentationService:
                 self._session_revision += 1
                 self._offset = 0
                 self._identity = deepcopy(identity)
+            if extras is not None and type(extras) is not bool:
+                raise ValueError("Invalid lyrics source preference")
+            changed_sources = extras is not None and self._extras != extras
+            if extras is not None:
+                self._extras = extras
             self._visible = True
-            if not refresh and self._state in {"loading", "timed", "plain"}:
+            if not changed_sources and not refresh and self._state in {"loading", "timed", "plain"}:
                 self._condition.notify_all()
                 return self._emit_locked()
             self._generation += 1
@@ -261,11 +269,12 @@ class LyricsPresentationService:
                 request_identity = TrackIdentity(
                     IdentityStatus.IDENTIFIED if track.artist else IdentityStatus.NO_MATCH,
                     title=track.title, artist=track.artist, duration=track.duration,
+                    metadata={"chapter_ms": round(track.start*1000)},
                 )
             if not request_identity.duration and self._duration:
                 request_identity = replace(request_identity,duration=self._duration)
                 request_media = replace(request_media,duration=self._duration)
-            self._pending = _Request(self._generation,request_media,request_identity,refresh,query,selection)
+            self._pending = _Request(self._generation,request_media,request_identity,refresh,query,selection,self._extras)
             self._clear_result_locked()
             self._query = query or (field(request_identity.title), field(request_identity.artist))
             self._state = "loading"
@@ -287,6 +296,7 @@ class LyricsPresentationService:
     def hide(self) -> dict[str, object]:
         with self._condition:
             self._visible = False
+            self._extras = False
             self._observation_revision += 1
             # Hidden work must not reopen the panel. Drop its ability to publish.
             if self._state == "loading":
@@ -358,18 +368,26 @@ class LyricsPresentationService:
                 continue
             assert request is not None
             choices = ()
+            totals = {}
             try:
-                from .listening_cache import lookup_scope
+                from .listening_cache import lookup_scope, meter
 
                 def current():
                     with self._condition:
                         return not self._closed and self._visible and request.generation == self._generation
 
-                with lookup_scope(current, request.refresh and not request.query and not request.selection):
+                force = request.refresh and not request.query and not request.selection
+                with lookup_scope(current, force), meter(request.extras) as totals:
                     if self._permitted is not None and not self._permitted(request.media):
                         raise ValueError("Lyrics unavailable for blocked media")
                     if request.selection is not None:
                         result = request.selection
+                        remember = getattr(self._identification, "remember_lyrics", None)
+                        if remember and current():
+                            try:
+                                remember(request.media, request.identity, result)
+                            except Exception:
+                                totals["unsaved"] = True
                     elif request.query is not None:
                         title,artist = request.query
                         from .lyric_lookup import norm
@@ -421,8 +439,11 @@ class LyricsPresentationService:
                         if artist and self._query:
                             self._query = (field(info.get("title")) or self._query[0], artist)
                         self._lookup_info = {k: field(info.get(k)) for k in ("album", "musicbrainz", "source")}
+                        for key in ("other", "alternate"):
+                            self._lookup_info[key] = field(info.get(key))
                         if type(info.get("requests")) is int:
                             self._lookup_info.update(requests=info["requests"], records=info.get("records", 0))
+                    self._lookup_info.update(totals)
                     self._timeline, self._plain = timeline, plain
                     self._provider, self._attribution = provider, attribution
                     self._state, self._reason = state, reason
@@ -469,6 +490,9 @@ class LyricsPresentationService:
             "position_ms": round(self._position * 1_000),
             "offset_ms": self._offset,
             "source_offset_ms": self._timeline.source_offset_ms if self._timeline else 0,
+            "extras": self._extras,
+            "word_timed": bool(self._visible and self._timeline and self._timeline.word_timed),
+            "word_lanes": cursor.active.lanes if cursor and cursor.active and self._visible else (),
             "active_index": cursor.active_index if cursor else None,
             "line_count": len(self._timeline.lines) if self._timeline else 0,
             "matches": [m.summary() for m in self._choices] if self._visible else [],

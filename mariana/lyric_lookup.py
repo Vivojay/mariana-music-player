@@ -8,6 +8,8 @@ import math
 import re
 import unicodedata
 
+from .lyric_timing import word_sync
+from .lyric_aliases import aliases
 from .models import IdentityStatus, LyricsResult, MediaSource, TrackIdentity
 
 _TIME = re.compile(r"^(?:\[\d{1,4}:[0-9.:]+\]\s*)+")
@@ -44,7 +46,8 @@ def cleaned(result):
     plain, synced = clean_text(result.plain), clean_text(result.synced)
     if synced and not plain:
         plain = "\n".join(_TIME.sub("",s) for s in synced.splitlines() if not _META.fullmatch(s.strip())).strip()
-    return replace(result,plain=plain,synced=synced) if plain or synced else None
+    timing = tuple(row for row in result.timing if clean_text(row["text"]))
+    return replace(result, plain=plain, synced=synced, timing=timing) if plain or synced else None
 
 
 def norm(value):
@@ -110,7 +113,7 @@ class Match:
 
     def summary(self):
         return dict(title=self.title,artist=self.artist,album=self.album,duration=self.duration,
-                    timed=bool(re.search(r"(?m)^\s*\[\d{1,4}:\d{2}", self.lyrics.synced or "")))
+                    wordTimed=word_sync(self.lyrics), timed=bool(re.search(r"(?m)^\s*\[\d{1,4}:\d{2}", self.lyrics.synced or "")))
 
 
 @dataclass(slots=True)
@@ -163,7 +166,7 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
         text = cleaned(client._result(row,identity.confidence))
         if not text or len(text.synced or "")>256000 or len(text.plain or "")>64000:
             continue
-        token = (track,norm(credit),norm(record),length,bool(text.synced))
+        token = (track,norm(credit),norm(record),length,bool(text.synced),word_sync(text))
         if token in seen:
             continue
         seen.add(token)
@@ -171,7 +174,7 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
         safe = (same_title and (same_artist and (difference is None or difference<=5)
                 or not artist and difference is not None and difference<=3))
         quality = (int(safe),int(same_title),int(same_artist),int(same_album),
-                   int(difference is not None and difference<=3),int(bool(text.synced)),
+                   int(difference is not None and difference<=3),int(word_sync(text)),int(bool(text.synced)),
                    -(difference if difference is not None else 100000),
                    SequenceMatcher(None,title,track).ratio())
         ordered.append((quality,Match(name,credit,record,length,text)))
@@ -208,14 +211,22 @@ def lookup(client, identity, *, manual=False):
         if (endpoint, params) not in queries:
             queries.append((endpoint, params))
 
+    variants = aliases(identity.title)
     length = round(identity.duration or 0)
     if identity.artist:
         for artist in (identity.artist, primary):
             add("get", track_name=identity.title, artist_name=artist,
                 album_name=identity.album, duration=length if 1 <= length <= 3600 else None)
-        add("search", track_name=identity.title, artist_name=primary)
+        if len(queries) < 2 or not variants:
+            add("search", track_name=identity.title, artist_name=primary)
     add("search", track_name=identity.title)
-    add("search", q=identity.title)
+    # Exhaust exact fields first. Alternate spellings can only become picker choices.
+    if not identity.artist:
+        add("search", q=identity.title)
+    for variant in variants[:max(0, (4 if identity.artist else 5)-len(queries))]:
+        add("search", track_name=variant)
+    if identity.artist:
+        add("search", q=identity.title)
 
     seen = set()
     best = None
@@ -241,7 +252,10 @@ def lookup(client, identity, *, manual=False):
             if isinstance(row, dict):
                 seen.add(tuple(str(row.get(k, ""))[:200] for k in ("id", "trackName", "artistName", "duration")))
         info["records"] = len(seen)
-        candidate = ranked(client, identity, rows, manual=manual, exact=endpoint == "get")
+        variant_query = endpoint == "search" and params.get("track_name") in variants
+        candidate = ranked(client, identity, rows, manual=manual or variant_query, exact=endpoint == "get")
+        if candidate and variant_query:
+            info["alternate"] = params["track_name"]
         if not candidate:
             if best and endpoint == "search" and manual:
                 return best
@@ -266,6 +280,6 @@ def lookup(client, identity, *, manual=False):
 def merge_options(first, second):
     entries = {}
     for item in (*first.choices, *second.choices):
-        key = (norm(item.title), norm(item.artist), norm(item.album), item.duration, bool(item.lyrics.synced))
+        key = (norm(item.title), norm(item.artist), norm(item.album), item.duration, bool(item.lyrics.synced), word_sync(item.lyrics))
         entries.setdefault(key, item)
     return replace(first, choices=tuple(entries.values())[:6])

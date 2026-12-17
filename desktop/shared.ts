@@ -405,7 +405,7 @@ export type MarianaDesktopApi = {
     chapterLike(mediaId: string, start: number, liked: boolean): Promise<DesktopControlResult>
     streamTimes(mediaId: string, offset: number): Promise<DesktopControlResult>
     lyricsStatus(): Promise<DesktopControlResult>
-    lyricsRequest(mediaId: string, refresh: boolean): Promise<DesktopControlResult>
+    lyricsRequest(mediaId: string, refresh: boolean, extras?: boolean): Promise<DesktopControlResult>
     lyricsSearch(mediaId: string, title: string, artist: string): Promise<DesktopControlResult>
     lyricsPick(mediaId: string, choice: number, ticket: number): Promise<DesktopControlResult>
     lyricsOffset(mediaId: string, offsetMs: number): Promise<DesktopControlResult>

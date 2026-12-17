@@ -12,7 +12,8 @@
   <link rel="stylesheet" href="/companion-collections.css">
   <link rel="stylesheet" href="/companion.css">
   <link rel="stylesheet" href="/companion-console.css">
-  <link rel="stylesheet" href="/library-view.css"><script src="/art-stage.js" defer></script><script src="/library-view.js" defer></script>
+  <link rel="stylesheet" href="/listening-lyrics.css"><script defer src="/listening-lyrics.js"></script>
+<link rel="stylesheet" href="/library-view.css"><script src="/art-stage.js" defer></script><script src="/library-view.js" defer></script>
   <link rel="stylesheet" href="/editorial-home.css"><link rel="stylesheet" href="/publisher-viewer.css">
   <link rel="stylesheet" href="/terminal-xterm.css"><link rel="stylesheet" href="/terminal-chrome.css">
   <script src="/terminal-xterm.js" defer></script><script src="/terminal-transcript.js" defer></script>
@@ -40,7 +41,7 @@
         <h1 id="pair-title">Connect to<br>Mariana<span aria-hidden="true">.</span></h1>
         <p>Control the player from this tab. Your Mariana terminal handles playback and command approval.</p>
         <label class="native-library-optin">
-          <input id="share-native-library" type="checkbox" checked> Show my library, listening history, collections and followed artists in this tab
+          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. Allow lyric mirroring when command output is shared.
         </label>
         <button id="pair" class="primary">Connect native session</button>
       </div>
@@ -98,6 +99,7 @@
             <div id="native-preferences">
               <div class="quick-controls">
                 <button type="button" id="native-like" aria-pressed="false">♡ Like</button>
+                <button type="button" id="listening-lyrics" aria-expanded="false" hidden>Lyrics</button>
                 <button type="button" id="native-find-similar" hidden>Find similar</button>
                 <label class="volume-control">Volume <input id="native-volume" type="range" min="0" max="100" step="1" value="100" aria-label="Player volume"></label>
                 <button type="button" id="native-mute" aria-pressed="false">Mute</button>

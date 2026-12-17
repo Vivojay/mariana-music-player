@@ -7,6 +7,7 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
+from .lyric_timing import expanded_lines, enhanced_line
 from .models import IdentityStatus, LyricsResult
 
 MAX_SYNCED_LYRICS_CHARACTERS = 1_000_000
@@ -27,6 +28,7 @@ class TimedLyricLine:
 
     start_ms: int
     text: str
+    lanes: tuple[tuple[dict, ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,9 +54,11 @@ class LyricsTimeline:
     duration_ms: int | None = None
     provider: str | None = None
     attribution: str | None = None
+    word_timed: bool = field(init=False, default=False)
     _timestamps: tuple[int, ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "word_timed", any(line.lanes for line in self.lines))
         object.__setattr__(self, "_timestamps", tuple(line.start_ms for line in self.lines))
 
     def cursor(self, position_seconds: float, *, user_offset_ms: int = 0) -> LyricsCursor:
@@ -154,7 +158,7 @@ def parse_lrc(
                     raise LyricsTimelineError("Synchronized lyrics contain too many cues")
 
     lines = tuple(
-        TimedLyricLine(timestamp_ms, "\n".join(texts))
+        enhanced_line(timestamp_ms, "\n".join(texts))
         for timestamp_ms, texts in sorted(cues.items())
     )
     if not lines:
@@ -180,6 +184,9 @@ def timeline_from_result(
     if result.status != IdentityStatus.IDENTIFIED or not result.synced:
         return None
     try:
+        if result.timing:
+            return LyricsTimeline(stable_id, tuple(expanded_lines(result.timing)), 0,
+                                  _duration_ms(duration_seconds), result.provider, result.attribution)
         return parse_lrc(
             result.synced,
             stable_id=stable_id,

@@ -122,7 +122,8 @@ class LookupTest(unittest.TestCase):
             self.ask(choice=1, ticket=old["ticket"])
 
     def test_no_result_can_retry_and_no_false_credit(self):
-        self.get.side_effect = [requests.Timeout(), [], [], [record()]]
+        # Two title queries and two bounded alternate spellings on the miss.
+        self.get.side_effect = [requests.Timeout(), [], [], [], [], [record()]]
         for message in ("reach", "No lyrics"):
             state = self.ask()
             self.assertIn(message, state["unavailable_reason"])

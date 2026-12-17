@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { LyricSweep, lanesFor, type Highlight, type Token } from './LyricSweep'
 import { DockIcon } from './DockIcon'
 import type { PlaybackStatus } from './shared'
 
-type Match = { title: string; artist: string; album: string; duration: number | null; timed: boolean }
+type Match = { title: string; artist: string; album: string; duration: number | null; timed: boolean; wordTimed?: boolean }
 function isMatch(row: unknown): row is Match {
   const item = row as Partial<Match> | null
   return typeof item?.title === 'string' && typeof item.artist === 'string'
@@ -30,7 +31,7 @@ function VersionPicker({ item, title, disabled, search, pick }: {
           onChange={event => setSong(event.target.value)} /></label>
         <label>Artist (optional)<input value={artist} maxLength={200} autoComplete="off"
           onChange={event => setArtist(event.target.value)} /></label>
-        <button type="submit" disabled={disabled || !song.trim()} title="Search LRCLIB">
+        <button type="submit" disabled={disabled || !song.trim()} title="Search for another recording">
           <DockIcon name="search" />Search
         </button>
       </form>
@@ -38,10 +39,10 @@ function VersionPicker({ item, title, disabled, search, pick }: {
         {item.matches.map((row, index) => <button type="button" key={index} disabled={disabled}
           onClick={() => pick(index + 1)}>
           <span><strong>{row.title}</strong><small>{[row.artist, row.album].filter(Boolean).join(' · ')}</small></span>
-          <time>{lengthLabel(row.duration)}</time><b>{row.timed ? 'Synced' : 'Plain'}</b>
+          <time>{lengthLabel(row.duration)}</time><b>{row.wordTimed === true ? 'Word' : row.timed ? 'Line' : 'Plain'}</b>
         </button>)}
       </div>}
-      <small className="lyric-hint">Search MusicBrainz and LRCLIB for this playback. Your file tags stay unchanged.</small>
+      <small className="lyric-hint">Choose a version to remember it on this device. Your file tags stay unchanged.</small>
     </>}
   </div>
 }
@@ -63,6 +64,12 @@ type Display = {
   text: string
   credit: string
   index: number
+  wordTimed: boolean
+  lanes: Token[][]
+  position: number
+  extras: boolean
+  detail: string
+  unsaved: boolean
 }
 
 function line(cue: unknown) {
@@ -80,10 +87,19 @@ function project(value: Record<string, unknown>): Display | null {
   const textField = (key: string) => typeof info[key] === 'string' ? String(info[key]).slice(0, 200) : ''
   return {
     id, state,
+    extras: value.extras === true,
+    unsaved: info.unsaved === true,
+    wordTimed: value.word_timed === true,
+    lanes: lanesFor(value.word_lanes),
+    position: Number(value.position_ms || 0) - Number(value.offset_ms || 0) - Number(value.source_offset_ms || 0),
+    detail: [typeof info.http === 'number' && typeof info.hits === 'number'
+      ? info.http + ' network ' + (info.http === 1 ? 'call' : 'calls') + ' · ' + info.hits +
+        (info.hits === 1 ? ' cache hit' : ' cache hits') : '',
+      textField('alternate') && 'Alternate spelling · ' + textField('alternate'), textField('other')].filter(Boolean).join(' · '),
     album: textField('album'), artistSource: textField('source'), recordingStatus: textField('musicbrainz'),
     lyricsStatus: typeof info.requests === 'number' && typeof info.records === 'number'
-      ? 'LRCLIB returned ' + info.records + (info.records === 1 ? ' distinct record' : ' distinct records')
-        + ' across ' + info.requests + (info.requests === 1 ? ' lookup.' : ' lookups.') : '',
+      ? 'LRCLIB · ' + info.records + (info.records === 1 ? ' distinct record' : ' distinct records')
+        + ' in ' + info.requests + (info.requests === 1 ? ' lookup' : ' lookups') : '',
     ticket: typeof value.ticket === 'number' ? value.ticket : -1,
     matches: Array.isArray(value.matches) ? value.matches.slice(0, 6).filter(isMatch) : [],
     title: Array.isArray(value.query) && typeof value.query[0] === 'string' ? value.query[0] : '',
@@ -96,6 +112,13 @@ function project(value: Record<string, unknown>): Display | null {
 }
 
 export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; ready: boolean }) {
+  const [mode, setMode] = useState<Highlight>(() => {
+    try {
+      const stored = localStorage.getItem('mariana.lyrics.highlight')
+      if (stored === 'word' || stored === 'line' || stored === 'sweep') return stored
+    } catch { /* Storage may be disabled. */ }
+    return window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'word' : 'sweep'
+  })
   const id = status?.media_id
   const [display, setDisplay] = useState<Display | null>(null)
   const [problem, setProblem] = useState('')
@@ -141,6 +164,8 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         && last.previous === next.previous && last.following === next.following
         && last.artist === next.artist && last.recordingStatus === next.recordingStatus
         && last.lyricsStatus === next.lyricsStatus && last.artistSource === next.artistSource
+        && last.wordTimed === next.wordTimed && last.extras === next.extras && last.detail === next.detail
+        && (!next.lanes.length || last.position === next.position)
         && last.credit === next.credit && last.ticket === next.ticket ? last : next)
       if (next) setProblem('')
     })
@@ -148,14 +173,14 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
     return () => { generation.current++; unsubscribe() }
   }, [api])
 
-  async function load(refresh: boolean, action?: { song: string; artist: string } | { choice: number; ticket: number }) {
+  async function load(refresh: boolean, action?: { song: string; artist: string } | { choice: number; ticket: number }, extras?: boolean) {
     if (!enabled || !id) return
     hiding.current = false
     const token = ++generation.current
     setPending(true)
     setProblem('')
     try {
-      const response = !action ? await api.lyricsRequest(id, refresh)
+      const response = !action ? await api.lyricsRequest(id, refresh, extras)
         : 'choice' in action ? await api.lyricsPick(id, action.choice, action.ticket)
         : await api.lyricsSearch(id, action.song, action.artist)
       if (generation.current === token && !response.ok) setProblem(response.error || 'Lyrics request failed.')
@@ -208,21 +233,41 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
       {problem ? <p role="status">{problem}</p>
         : current?.state === 'timed' ? <div className="lyric-lines" key={current.index}>
             <p>{current.previous}</p>
-            <p aria-current="true" aria-live="polite">{current.active || '♪'}</p>
+            <p aria-current="true" aria-live="polite" dir="auto">{current.lanes.length && mode !== 'line'
+              ? <LyricSweep lanes={current.lanes} mode={mode} position={current.position}
+                  playing={status?.state === 'playing' || status?.state === 'crossfading'} rate={status?.playback_rate || 1} />
+              : current.active || '♪'}</p>
             <p>{current.following}</p>
           </div>
         : current?.state === 'plain' ? <div className="lyric-text" tabIndex={0}>{current.text}</div>
         : <p role="status">{waiting && current?.state === 'loading'
           ? 'Still checking for lyrics. You can keep listening while the search finishes.'
           : !id ? 'Waiting for the next track…' : current?.text || 'Looking for lyrics…'}</p>}
+      {current?.state === 'timed' && current.wordTimed && (
+        <div className="lyric-modes" role="group" aria-label="Highlight style">
+          {(['line', 'word', 'sweep'] as const).map(kind => <button type="button" key={kind}
+            aria-pressed={mode === kind} onClick={() => {
+              setMode(kind)
+              try { localStorage.setItem('mariana.lyrics.highlight', kind) } catch { /* Session only. */ }
+            }}>{kind[0].toUpperCase() + kind.slice(1)}</button>)}
+        </div>
+      )}
+      {current?.unsaved && <small role="status">Could not save this selection. It will last for this playback.</small>}
       {current?.credit && ['timed', 'plain'].includes(current.state) && <small>{current.credit}</small>}
-      {current && (current.recordingStatus || current.lyricsStatus) && (
+      {current && (current.detail || current.recordingStatus || current.lyricsStatus) && (
         <details className="lyric-trace">
           <summary>Lookup details</summary>
+          {current.detail && <div>{current.detail}</div>}
           {current.recordingStatus && <div>MusicBrainz · {current.recordingStatus}</div>}
           {current.lyricsStatus && <div>{current.lyricsStatus}</div>}
         </details>
       )}
+      {current && current.state !== 'idle' && <label className="lyric-extras">
+        <input type="checkbox" checked={current.extras} disabled={!enabled || pending || current.state === 'loading'}
+          onChange={e => void load(false, undefined, e.currentTarget.checked)} />
+        <span>Try Better Lyrics while open
+          <small>Shares title, artist, album and duration when more timing is needed.</small></span>
+      </label>}
       {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={current.id + ':' + current.ticket}
         item={current} title={(status?.title || '').slice(0, 200)} disabled={!enabled || pending}
         search={(song, artist) => void load(true, { song, artist })}

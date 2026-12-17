@@ -358,6 +358,7 @@ class LyricsResult:
     retrieved_at: float | None = None
     attribution: str | None = None
     identity_confidence: float = 0.0
+    timing: tuple[dict[str, Any], ...] = ()
 
 
 @dataclass(slots=True)

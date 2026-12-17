@@ -27,3 +27,10 @@
 .strudel-panel label { display: grid; gap: .25rem; }
 .strudel-panel textarea { width: 100%; min-height: 12rem; resize: vertical; box-sizing: border-box; padding: .75rem; background: var(--app-bg); color: var(--text); border: 1px solid var(--border); font: inherit; }
 .strudel-panel footer { display: block; white-space: normal; }
+
+@media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
+  .studio-part .singing {
+    background: linear-gradient(var(--accent),var(--accent)) no-repeat left center var(--text);
+    color: transparent; background-clip: text; -webkit-background-clip: text; text-decoration-color: var(--accent);
+  }
+}

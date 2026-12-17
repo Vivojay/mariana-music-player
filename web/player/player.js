@@ -33,6 +33,7 @@ const picture = localPicture && window.MarianaVideo?.mount(el, saved.pictureFilt
 const queue = Array.isArray(saved.queue) ? saved.queue : [];
 const library = window.MarianaWorkspace.makeLibrary(saved, queue);
 let current = null;
+const lyricView = globalThis.MarianaListeningLyrics?.mount({audio:() => audio, item:() => current});
 const recordingCanvas = window.MarianaRecordingCanvas?.mount(el, storedFile, () => !audio.paused && !audio.ended);
 const effectStudio = window.MarianaEffects.mount(el, localAudio, () => current);
 const micStudio = globalThis.MarianaMic?.mount(el);
@@ -206,6 +207,7 @@ async function select(item, autoplay, pictureMode='auto') {
   void recordingCanvas?.select(item);
   audio = item && !item.url ? localAudio : dryAudio;
   picture?.show(false);
+  lyricView?.change();
   void karaoke.change(item);
   el('voice').disabled = !item || Boolean(item.url);
   el('voice').value = item?.voiceMode || 'off';
@@ -702,7 +704,7 @@ async function command(text) {
       ?? 'Picture controls are unavailable.';
     case 'strudel': return strudelStudio.command(args);
     case 'karaoke': return karaoke.command(arg);
-    case 'lyrics': if (args[0]?.toLowerCase() === 'voices') return karaoke.voices(); return 'Use lyrics voices for singer-labelled lyrics.';
+    case 'lyrics': if (args[0]?.toLowerCase() === 'voices') return karaoke.voices(); if (lyricView && (!arg || arg === 'hide')) { lyricView.toggle(!arg); return arg ? 'Lyrics closed.' : 'Choose local lyrics for this track.'; } return 'Use lyrics voices for singer-labelled lyrics.';
     case 'streams': {
       const entries = engagement.report();
       return entries.length ? time(entries.reduce((sum,r)=>sum+r.seconds,0)) + ' total · ' + entries.length + ' timed streams\n' +

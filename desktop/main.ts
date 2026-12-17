@@ -1521,10 +1521,11 @@ function registerIpc() {
     if (!validateSender(event)) return { ok: false, error: 'Invalid lyrics request' }
     return requestBackendControl('lyrics.hide', {}, homepageControlMessages)
   })
-  ipcMain.handle('backend:lyrics-request', (event, mediaId: unknown, refresh: unknown) => {
+  ipcMain.handle('backend:lyrics-request', (event, mediaId: unknown, refresh: unknown, extras?: unknown) => {
+    if (extras !== undefined && typeof extras !== 'boolean') return { ok: false, error: 'Invalid source preference' }
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
       || typeof refresh !== 'boolean') return { ok: false, error: 'Current media changed; request lyrics again' }
-    return requestBackendControl('lyrics.request', { media_id: mediaId, refresh }, homepageControlMessages)
+    return requestBackendControl('lyrics.request', { media_id: mediaId, refresh, ...(extras === undefined ? {} : { extras }) }, homepageControlMessages)
   })
   ipcMain.handle('backend:lyrics-search', (event, mediaId: unknown, title: unknown, artist: unknown) => {
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
