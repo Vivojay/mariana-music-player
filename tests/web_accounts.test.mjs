@@ -7,7 +7,9 @@ import vm from 'node:vm';
 const providers=JSON.parse(readFileSync(new URL('../mariana/connection_providers.json',import.meta.url)));
 const source=readFileSync(new URL('../web/player/accounts.js',import.meta.url),'utf8');
 class Element {
-  children=[]; value=''; textContent='';
+  children=[]; value=''; _text='';
+  set textContent(text){this.children=[];this._text=String(text);}
+  get textContent(){return this._text;}
   constructor(tag){this.tag=tag;}
   append(...items){this.children.push(...items);if(this.tag==='select'&&!this.value)this.value=items[0].value;}
   replaceChildren(){this.children=[];}
@@ -27,7 +29,7 @@ function app({href='https://player.test/music/',client='',snap='',session=storag
   location.assign=target=>{redirected=target};
   const window={MarianaAccountConfig:{providers,spotifyClientId:client,snapchatClientId:snap},isSecureContext:true,...windowFeatures};
   const history={replaceState(_a,_b,url){location.href=url;}};
-  vm.runInNewContext(source,{window,document,location,history,fetch,crypto:webcrypto,TextEncoder,
+  vm.runInNewContext(source,{window,document,location,history,fetch,crypto:webcrypto,TextEncoder,setTimeout,clearTimeout,
     URL,URLSearchParams,Uint8Array,btoa,localStorage:local,sessionStorage:session});
   return {window,session,local,elements,location,redirected:()=>redirected,run:args=>window.MarianaAccounts.command(args)};
 }
@@ -36,7 +38,7 @@ test('public links work on the web without configuration and never assert owners
   const player=app();
   await player.run(['link','bandcamp','summer']);
   assert.equal(player.local.getItem('mariana.profile.v1.bandcamp'),'summer');
-  assert.equal(player.elements.get('account-detail').children[0].textContent,'Public profile links available.');
+  assert.equal(player.elements.get('account-detail').children[0].textContent,'This build offers public links for Bandcamp.');
   await assert.rejects(player.run(['link','bandcamp','//foreign.test']),/valid/);
   await assert.rejects(player.run(['connect','bandcamp']),/unavailable/);
   await player.run(['unlink','bandcamp']);
