@@ -9,6 +9,10 @@ import {
 import { acceptPlaybackStatusEvent, projectPlaybackStatus } from './playbackProjection'
 import { projectPlaybackHotspots } from './playbackHotspots'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
+import { LyricsDock } from './LyricsDock'
+import { DockIcon } from './DockIcon'
+import { ListeningDetails } from './ListeningDetails'
+import { useArtworkStage } from './useArtworkStage'
 import { PlaybackTimeline } from './PlaybackTimeline'
 import { MediaStudio } from './MediaStudio'
 import '../web/player/terminal-chrome.css'
@@ -740,6 +744,8 @@ export default function App() {
     if (activeTab === id) setActiveTab(remaining[Math.max(0, index - 1)].id)
   }
 
+  useArtworkStage(playbackStatus, homeArtwork, controlFlowPlayback, seekPlayback,
+    canControl && activeTrack, playbackStatus?.seekable === true && !seekPending && backendState === 'ready', snapChapters)
   const chapterLabel = formatChapterLabel(playbackStatus?.chapter ?? null)
   const stationTracks = Array.isArray(stationStatus.next)
     ? stationStatus.next as Array<{ id?: string; title?: string; artist?: string; reasons?: string[] }>
@@ -1037,41 +1043,52 @@ export default function App() {
         {transportError && <div role="status">{transportError} <button type="button"
           onClick={() => setTransportError('')}>Dismiss</button></div>}
         <div className="statusbar-operations" aria-label="Desktop operational status">
-          <MediaStudio ready={backendState === 'ready'} status={playbackStatus} />
-          <span><b>PTY</b> {backendState}</span><span>{window.mariana.platform}</span>
-          {desktopNotice && <span role="status" title={desktopNotice}>{desktopNotice}</span>}
-          <span title="Program loudness normalization"><b>RG</b> {Number(loudnessStatus.replaygain_db || 0).toFixed(1)} dB{loudnessStatus.live_leveling ? ' · live' : ''}</span>
-          <span title={String(broadcastStatus.error || 'Icecast source status')}><b>CAST</b> {String(broadcastStatus.state || 'idle')}{broadcastStatus.codec ? ` · ${String(broadcastStatus.codec)}` : ''}{broadcastStatus.reconnects ? ` · ↻${String(broadcastStatus.reconnects)}` : ''}</span>
-          <button
-            className={String(stationStatus.state) === 'ready' ? 'active' : ''}
-            title="Open the next ten station tracks"
-            aria-label="Station recommendations"
-            onClick={() => setStationOpen((open) => !open)}
-          >
-            <b>STN</b> {String(stationStatus.state || 'stopped')} {Number(stationStatus.ready_ahead || 0)}/10
-          </button>
-          <button aria-label="Open queue tree" onClick={() => { setMediaView('queue'); setMediaOpen(true) }}>
-            <b>Q</b> {queueCount}
-          </button>
-          {activeDownloads > 0 && (
-            <button className="active" aria-label="Open downloads" onClick={() => { setMediaView('downloads'); setMediaOpen(true) }}>
-              <b>DL</b> {activeDownloads}
+          <div className="dock-actions" role="group" aria-label="Player tools">
+            <LyricsDock ready={backendState === 'ready'} status={playbackStatus} />
+            {playbackStatus?.media_id && <ListeningDetails key={playbackStatus.media_id}
+              status={playbackStatus} defaultSnap={snapChapters} />}
+            <MediaStudio ready={backendState === 'ready'} status={playbackStatus} />
+            <button type="button" aria-expanded={stationOpen} aria-label="Station recommendations"
+              title={'Station · ' + String(stationStatus.state || 'stopped') + ' · ' + Number(stationStatus.ready_ahead || 0) + '/10 ready'}
+              onClick={() => setStationOpen(open => !open)}>
+              <DockIcon name="station" /><span>Station</span>
+              {Number(stationStatus.ready_ahead) > 0 && <small>{Number(stationStatus.ready_ahead)}/10</small>}
             </button>
-          )}
-          {chapterLabel && (
-            <span className="chapter-status" title={chapterLabel}>
-              {trimDisplayCells(chapterLabel, 64)}
-            </span>
-          )}
-          <button onClick={() => setReducedMotion((value) => !value)}>{reducedMotion ? 'motion off' : 'motion on'}</button>
-          <span className="status-grow" />
-          {update.state === 'downloaded' ? (
-            <button className="update-ready" disabled={!update.safeToInstall} onClick={() => void window.mariana.updates.install()}>
-              {update.safeToInstall ? `Install ${update.version}` : 'Update ready when idle'}
+            <button type="button" aria-label="Open queue tree" title={'Queue · ' + queueCount}
+              onClick={() => { setMediaView('queue'); setMediaOpen(true) }}>
+              <DockIcon name="queue" /><span>Queue</span><small>{queueCount.toLocaleString()}</small>
             </button>
-          ) : (
-            <button onClick={() => void window.mariana.updates.check()}>{update.state === 'downloading' ? `Updating ${Math.round(update.percent || 0)}%` : `Update: ${update.state}`}</button>
-          )}
+            {activeDownloads > 0 && <button type="button" aria-label="Open downloads" title="Downloads"
+              onClick={() => { setMediaView('downloads'); setMediaOpen(true) }}>
+              <DockIcon name="downloads" /><span>Downloads</span><small>{activeDownloads}</small>
+            </button>}
+            <button type="button" role="switch" aria-checked={!reducedMotion} aria-label="Motion"
+              title={reducedMotion ? 'Turn motion on' : 'Turn motion off'} onClick={() => setReducedMotion(value => !value)}>
+              <DockIcon name="motion" /><span>Motion</span><i className="dock-switch" aria-hidden="true" />
+            </button>
+            {update.state === 'downloaded' ? (
+              <button type="button" className="update-ready" disabled={!update.safeToInstall}
+                title={update.safeToInstall ? 'Install update' : 'Update ready when idle'}
+                aria-label="Install update" onClick={() => void window.mariana.updates.install()}>
+                <DockIcon name="downloads" /><span>{update.safeToInstall ? 'Install ' + update.version : 'Install when idle'}</span>
+              </button>
+            ) : (
+              <button type="button" title="Check for updates" aria-label="Check for updates"
+                disabled={['checking', 'downloading'].includes(String(update.state))}
+                onClick={() => void window.mariana.updates.check()}>
+                <DockIcon name="refresh" /><span>Updates</span>
+              </button>
+            )}
+          </div>
+          <div className="dock-readings" role="group" aria-label="Player status">
+            <span title="Terminal connection"><i data-state={backendState} aria-hidden="true" />PTY {backendState} · {window.mariana.platform}</span>
+            <span title="Program loudness normalization">RG {Number(loudnessStatus.replaygain_db || 0).toFixed(1)} dB{loudnessStatus.live_leveling ? ' · live' : ''}</span>
+            <span title={String(broadcastStatus.error || 'Icecast source status')}>Cast {String(broadcastStatus.state || 'idle')}{broadcastStatus.codec ? ' · ' + String(broadcastStatus.codec) : ''}{broadcastStatus.reconnects ? ' · ↻' + String(broadcastStatus.reconnects) : ''}</span>
+            <span>Station {String(stationStatus.state || 'stopped')}</span>
+            <span aria-live="polite">Update {update.state === 'downloading' ? Math.round(update.percent || 0) + '%' : update.state}</span>
+          </div>
+          {chapterLabel && <span className="chapter-status" title={chapterLabel}>{trimDisplayCells(chapterLabel, 64)}</span>}
+          {desktopNotice && <span role="status" className="dock-notice" title={desktopNotice}>{desktopNotice}</span>}
         </div>
       </footer>
 

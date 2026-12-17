@@ -18,6 +18,7 @@ export type PlaybackChapterMarker = {
   index: number
   count: number
   current: boolean
+  liked?: boolean
 }
 
 export type PlaybackState =
@@ -252,11 +253,22 @@ export type FindIntent = 'play' | 'like' | 'unlike' | 'block' | 'unblock'
 export type LibraryRow = { number: number; title: string; detail: string; key: string }
 export type LibraryPage = { rows: LibraryRow[]; total: number; offset: number }
 
+export type StreamPage = {
+  count: number
+  seconds: number
+  partial: boolean
+  plays: { started: number; seconds: number }[]
+}
+
 export type DesktopControlResult = {
+  streams?: StreamPage
+  capture?: boolean
   ok: boolean
   error?: string
   library?: LibraryPage
   players?: string[]
+  labels?: string[]
+  mediaStatus?: string
   pending?: boolean
 }
 
@@ -389,8 +401,12 @@ export type MarianaDesktopApi = {
     homepageImageData(cacheKey: string): Promise<ArtworkDataResult>
     focusRecoveryRetry(): Promise<DesktopControlResult>
     mediaStudio?(intent: import('./mediaStudioProtocol.js').StudioAction): Promise<import('./mediaStudioProtocol.js').StudioResult>
+    chapterLike(mediaId: string, start: number, liked: boolean): Promise<DesktopControlResult>
+    streamTimes(mediaId: string, offset: number): Promise<DesktopControlResult>
     lyricsStatus(): Promise<DesktopControlResult>
     lyricsRequest(mediaId: string, refresh: boolean): Promise<DesktopControlResult>
+    lyricsSearch(mediaId: string, title: string, artist: string): Promise<DesktopControlResult>
+    lyricsPick(mediaId: string, choice: number, ticket: number): Promise<DesktopControlResult>
     lyricsOffset(mediaId: string, offsetMs: number): Promise<DesktopControlResult>
     lyricsHide(): Promise<DesktopControlResult>
     artworkConfigure(enabled: boolean): Promise<DesktopControlResult>

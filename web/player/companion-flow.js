@@ -11,13 +11,21 @@
     return Math.max(0, Math.min(Number.isFinite(bound) ? bound : Infinity, state.position_seconds + elapsed));
   }
 
-  function mount({byId, send, clock}) {
+  function mount({byId, send, clock, streamRequest, coverRequest}) {
     const seek = byId('native-progress'), time = byId('native-clock'), name = byId('native-play-pause');
     const like = byId('native-like'), rate = byId('native-rating'), shuffle = byId('native-shuffle');
     const repeat = byId('native-repeat'), availability = byId('native-control-note');
     const volume = byId('native-volume'), mute = byId('native-mute'), speed = byId('native-speed');
     let latest = {}, received = 0, enabled = false, locked = false, working = false;
     let dragOccurrence, target, frame, keyTimer;
+    const tools = globalThis.MarianaListeningTools?.(seek, clock, streamRequest, {
+      like:(start,liked,occurrence) => action(liked ? 'chapter-like' : 'chapter-unlike',start,occurrence),
+      art:{load:coverRequest,
+        transport:kind => action(kind === 'toggle' ? (playingNow() ? 'pause' : 'play') : kind),
+        seek:sec => action('seek',tools?.snap(sec) ?? sec)},
+    });
+    function playingNow() { return ['playing','crossfading'].includes(latest.state); }
+    const restart = byId('paired-replay');
 
     function canSeek() {
       return enabled && latest.occurrence && latest.seekable && !latest.live &&
@@ -25,6 +33,7 @@
     }
     function controls() {
       seek.disabled = !canSeek() || locked || working;
+      if (restart) restart.disabled = !enabled || !latest.seekable || latest.live || locked || working || !latest.occurrence;
       const playing = ['playing','crossfading'].includes(latest.state);
       if (name.dataset) name.dataset.glyph = playing ? 'pause' : 'play';
       name.textContent = playing ? 'Pause' : 'Play';
@@ -69,6 +78,7 @@
     function update(state) {
       if (latest.occurrence !== state.occurrence) abortDrag();
       latest = state;
+      tools?.update({...state,key:state.cover_key,locked:!enabled || locked || working});
       received = performance.now();
       seek.max = String(Number.isFinite(state.duration_seconds) ? state.duration_seconds : 0);
       controls(); draw();
@@ -88,9 +98,9 @@
     async function commit() {
       clearTimeout(keyTimer);
       if (target === undefined || dragOccurrence !== latest.occurrence) { abortDrag(); draw(); return; }
-      const value = target, occurrence = dragOccurrence;
+      const value = tools?.snap(target) ?? target, occurrence = dragOccurrence;
       dragOccurrence = undefined;
-      await action('seek', value, occurrence);
+      if (await action('seek', value, occurrence)) setTimeout(() => tools?.refresh(), 420);
       target = undefined;
       draw();
     }
@@ -120,8 +130,9 @@
     speed.onchange = () => void action('speed', Number(speed.value));
     return {
       update,
-      setEnabled(value) {
+      setEnabled(value, shared = false) {
         enabled = value;
+        tools?.share(value && shared);
         byId('native-player').dataset.fullControls = String(value);
         cancelAnimationFrame(frame);
         if (value) frame = requestAnimationFrame(animate);
@@ -132,6 +143,7 @@
       transport(which) {
         if (!enabled) return false;
         if (which === 'p') void action(['playing','crossfading'].includes(latest.state) ? 'pause' : 'play');
+        else if (which === '..') void action('replay');
         else if (which === '.prev' || which === '.next') void action(which === '.prev' ? 'previous' : 'next');
         else if (canSeek()) {
           const delta = which === 'seek +10s' ? 10 : -10;

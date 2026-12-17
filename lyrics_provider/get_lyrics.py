@@ -106,7 +106,9 @@ def get_lyrics(max_wait_lim,
     elif identity.status == IdentityStatus.UNAVAILABLE:
         reason = identity.metadata.get("reason", "Audio identification is unavailable")
         head_text = "Lyrics identification unavailable"
-        text_to_be_displayed = f"{reason}. Run 'tools setup', then retry lyrics."
+        text_to_be_displayed = (f"{reason}. Use 'media identify key' for fingerprinting. "
+                                "Try 'lyrics current --refresh' for a title and artist lookup."
+                                if "ACOUSTID_API_KEY" in reason else f"{reason}. Try 'lyrics current --refresh'.")
 
     return (text_to_be_displayed, head_text)
 

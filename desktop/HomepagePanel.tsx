@@ -217,7 +217,10 @@ function FlowPicture({ preview, cover, reducedMotion }: {
     <div className="sleeve-print" aria-hidden="true">
       <span className="vinyl-disc" /><span className="vinyl-jacket" />
     </div>
-    {cover && !visible && <img className="flow-cover" src={cover} alt="Current track artwork" />}
+    {cover && !visible && <button type="button" className="art-opener" aria-label="Open artwork"
+      onClick={() => window.dispatchEvent(new Event('mariana:open-art'))}>
+      <img className="flow-cover" src={cover} alt="Current track artwork" />
+    </button>}
     {visible && <video key={visible.handle} aria-label="Current local video preview" muted playsInline preload="metadata"
       src={`mariana-video://current/${visible.handle}.mp4`}
       onLoadedMetadata={(event) => start(event.currentTarget, visible)}

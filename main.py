@@ -649,6 +649,10 @@ AUTOPLAY_ENABLED = bool(SETTINGS.get('playback', {}).get('autoplay', True))
 TOOLCHAIN = ToolchainManager(RUNTIME_PATHS)
 DATABASE = MarianaDatabase(RUNTIME_PATHS.database)
 DATABASE.migrate_legacy_play_counts(RUNTIME_PATHS.user_data)
+from mariana.stream_engagement import StreamEngagement, describe_streams
+STREAM_TIME = StreamEngagement(DATABASE, SAMPLE_RATE)
+from mariana.chapter_likes import ChapterLikes
+CHAPTER_LIKES = ChapterLikes(DATABASE)
 KARAOKE = KaraokeSession(DATABASE)
 PLAYBACK_EVENT_SETTINGS = _configured_playback_events(SETTINGS)
 PLAYBACK_EVENTS = LocalPlaybackEvents(
@@ -665,6 +669,8 @@ _SESSION_LAST_SETTINGS: dict | None = None
 
 def _capture_committed_playback_event(**event):
     """Multicast one committed event; optional capture never breaks playback."""
+    if event.get("action") == "play" and event.get("play_kind") == "start":
+        STREAM_TIME.submit(event["stable_id"], event["session_id"], 0)
     accepted = False
     for sink in (PLAYBACK_EVENTS.capture, getattr(globals().get('SESSIONS'), 'capture_playback_event', None)):
         if sink is not None:
@@ -837,6 +843,7 @@ vas.configure(
     play_region_provider=PLAY_REGIONS.get,
     playback_event_sink=_capture_committed_playback_event,
 )
+vas.controller.engagement_sink = STREAM_TIME.submit
 ADHOC_IDENTIFICATION = AdHocIdentificationService(
     lambda media, pcm: IDENTITY.identify_pcm_window(media, pcm),
     on_update=lambda status: _adhoc_identification_update(status),
@@ -1225,6 +1232,7 @@ def refresh_runtime_configuration(*, show_report=False):
         play_region_provider=PLAY_REGIONS.get,
         playback_event_sink=_capture_committed_playback_event,
     )
+    vas.controller.engagement_sink = STREAM_TIME.submit
     _connect_online_audio()
     PLAYBACK_EVENTS.configure(**_configured_playback_events(SETTINGS))
     if equalizer_service := globals().get('EQUALIZER'):
@@ -6578,6 +6586,14 @@ def _persist_playback_event_configuration(
     return PLAYBACK_EVENTS.status()
 
 
+def streams_command(arguments):
+    try:
+        for line in describe_streams(STREAM_TIME, arguments, vas.controller.snapshot().media, _library_media):
+            IPrint(line, visible=visible)
+    except SQLiteError:
+        IPrint('Listening history is unavailable right now.', visible=visible)
+
+
 def hotspots_command(arguments):
     """Control and inspect local personal interaction hotspot capture."""
     normalized = [value.casefold() for value in arguments]
@@ -7948,9 +7964,52 @@ def web_session_command(arguments):
         return browser_similarity(DATABASE, source, mode, limit, library_paths=lambda: tuple(_sound_files),
                                   key_for_path=key_for_path)
 
+    def current_cover(key):
+        from mariana.artwork import validate_artwork_image, ArtworkValidationError
+        media = vas.controller.snapshot().media
+        projection = ARTWORK.projection()
+        if not media or projection.media_id != media.stable_id or projection.cache_key != key:
+            return None
+        image = ARTWORK.current_image(key)
+        if image is None:
+            return None
+        try:
+            with image.path.open('rb') as source:
+                data = source.read(8 * 1024 * 1024 + 1)
+            checked = validate_artwork_image(data, image.mime_type)
+        except (OSError, ValueError, ArtworkValidationError):
+            return None
+        active = vas.controller.snapshot().media
+        if not active or active.stable_id != media.stable_id or ARTWORK.current_image(key) != image:
+            return None
+        return data, checked.mime_type
+
+    def stream_page(media_id, offset):
+        status = _playback_status_projection()
+        if not media_id or media_id != status.media_id:
+            raise ValueError("Current recording changed.")
+        duration = status.duration_seconds if status.finite and not status.live else None
+        width = max(1.0, (duration or 0.0) / 120)
+        try:
+            data = STREAM_TIME.page(media_id, offset)
+            data["capture"] = PLAYBACK_EVENTS.status()["enabled"]
+            data["bin_seconds"] = width
+            data["bins"] = [
+                row for row in PLAYBACK_EVENTS.aggregate(
+                    media_id, bin_seconds=width, scaling="log1p", seeks_only=True, flush_pending=False)
+                if row["start_seconds"] < duration
+            ] if duration else []
+            return data
+        except SQLiteError as error:
+            raise ValueError("Listening time unavailable.") from error
+
     def project():
         snapshot = vas.controller.snapshot()
-        return playback_fields(_playback_status_projection(snapshot), snapshot, QUEUE.state())
+        fields = playback_fields(_playback_status_projection(snapshot), snapshot, QUEUE.state())
+        art = ARTWORK.projection()
+        if art.available and art.media_id == fields.get('media_id'):
+            fields['cover_key'] = art.cache_key
+        return fields
 
     def control(intent):
         COMMAND_BUSY.set()
@@ -7972,7 +8031,7 @@ def web_session_command(arguments):
             homepage_image=HOMEPAGE.cached_image, homepage_media=_home_media, similarity=similarity,
             collections=WebCollections(queue=QUEUE, albums=ALBUMS,
                                        favorites=lambda: PREFERENCES.list(PreferenceState.FAVORITE), radio=RADIO),
-            history_page=_listening_page, library=_local_library_rows,
+            current_cover=current_cover, stream_page=stream_page, history_page=_listening_page, library=_local_library_rows,
             available=lambda: visible and not _SESSION_REPLAY_ACTIVE.is_set()
             and FOCUS_MODE.allows_command(['web', 'session']),
         )
@@ -8579,7 +8638,7 @@ def _playback_status_projection(snapshot=None) -> PlaybackStatusProjection:
         candidate = _library_song_index(snapshot.media.original_uri)
         library_index = candidate if isinstance(candidate, int) else None
     blocked = _is_media_blocked(snapshot.media)
-    return project_playback_status(
+    return CHAPTER_LIKES.decorate(project_playback_status(
         snapshot,
         library_index=library_index,
         queue_position=queue_position,
@@ -8590,7 +8649,7 @@ def _playback_status_projection(snapshot=None) -> PlaybackStatusProjection:
             playable=not blocked,
             unavailable_reason='Playback blocked for this media' if blocked else None,
         ),
-    )
+    ))
 
 
 def _catalogue_choices(identifier, cancelled):
@@ -8683,6 +8742,16 @@ def _apply_selected_media(media: MediaRef, intent: str, *, origin: str) -> None:
 
 def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[str, object]:
     """Apply one allowlisted desktop intent against authoritative backend state."""
+    if action == 'playback.streams':
+        media_id = payload.get('media_id')
+        if set(payload) != {'media_id', 'offset'} or not media_id or media_id != _playback_status_projection().media_id:
+            return {'ok': False, 'error': 'The recording changed.'}
+        try:
+            return {'ok': True, 'streams': STREAM_TIME.page(media_id, payload['offset']),
+                    'capture': PLAYBACK_EVENTS.status()['enabled']}
+        except (ValueError, SQLiteError):
+            return {'ok': False, 'error': 'Listening time is unavailable.'}
+
     if action == 'playback.hotspots':
         if payload.keys() != {'media_id'} or not isinstance(payload['media_id'], str):
             return {'ok': False, 'error': 'Invalid hotspot request.'}
@@ -8737,7 +8806,7 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
         DESKTOP_CONTROL.emit('focus-recovery', FOCUS_MODE.recovery_status())
         return {'ok': False, 'error': _focus_status_text(FOCUS_MODE.status())}
     if _SESSION_REPLAY_ACTIVE.is_set() and action not in {
-        'lyrics.status', 'lyrics.request', 'lyrics.offset', 'lyrics.hide',
+        'lyrics.status', 'lyrics.request', 'lyrics.offset', 'lyrics.hide', 'lyrics.search', 'lyrics.pick',
         'playback.hotspots', 'equalizer.status', 'download.status', 'video.status',
         'homepage.open', 'autocomplete.catalog',
     }:
@@ -8883,6 +8952,18 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
     """Apply one allowlisted desktop intent against authoritative backend state."""
     if action == 'homepage.media':
         return _home_media(payload.get('item_id'))
+    if action == 'chapter.like':
+        if set(payload) != {'media_id', 'start', 'liked'}:
+            return {'ok': False, 'error': 'Choose a current chapter.'}
+        try:
+            CHAPTER_LIKES.set(_playback_status_projection(), payload['media_id'], payload['start'], payload['liked'])
+        except ValueError as error:
+            return {'ok': False, 'error': str(error)}
+        except SQLiteError:
+            return {'ok': False, 'error': 'The chapter preference could not be saved.'}
+        if DESKTOP_CONTROL.enabled:
+            DESKTOP_CONTROL.emit('playback', _playback_status_projection().to_dict())
+        return {'ok': True}
     if action in {'find.page', 'find.action'}:
         try:
             return _desktop_find(payload, action == 'find.action')
@@ -8997,7 +9078,7 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
             return {'ok': True, **state}
         except (ValueError, OSError, StemError, PlaybackError, PlaybackBlockedError) as error:
             return {'ok': False, 'error': str(error)}
-    if action in {'lyrics.status', 'lyrics.request', 'lyrics.offset', 'lyrics.hide'}:
+    if action in {'lyrics.status', 'lyrics.request', 'lyrics.offset', 'lyrics.hide', 'lyrics.search', 'lyrics.pick'}:
         try:
             snapshot = vas.controller.snapshot()
             TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
@@ -9005,6 +9086,19 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
                 if payload:
                     raise ValueError('Invalid lyrics request')
                 state = TIMED_LYRICS.hide() if action == 'lyrics.hide' else TIMED_LYRICS.projection()
+            elif action in {'lyrics.search', 'lyrics.pick'}:
+                if not snapshot.media or payload.get('media_id') != snapshot.media.stable_id:
+                    raise ValueError('Current media changed. Request lyrics again.')
+                _ensure_media_playable(snapshot.media)
+                if action == 'lyrics.search' and set(payload) == {'media_id', 'title', 'artist'}:
+                    state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id,
+                                                 query=(payload['title'], payload['artist']))
+                elif (action == 'lyrics.pick' and set(payload) == {'media_id', 'choice', 'ticket'}
+                      and type(payload['choice']) is int and type(payload['ticket']) is int):
+                    state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id,
+                                                 choice=payload['choice'], ticket=payload['ticket'])
+                else:
+                    raise ValueError('Invalid lyrics selection.')
             else:
                 expected = {'media_id', 'refresh' if action == 'lyrics.request' else 'offset_ms'}
                 if set(payload) != expected or not snapshot.media \
@@ -9630,7 +9724,7 @@ def session_command(arguments):
 
 def chapters_command(parameters: list[str]) -> None:
     """Inspect chapters or navigate through the identity-bound playback boundary."""
-    usage = 'Usage: chapters [list|current|show [N]|find <text>|N|goto N|next|prev|first|last|restart|+N|-N|help]'
+    usage = 'Usage: chapters [list|liked|like [N]|unlike [N]|current|show [N]|find <text>|N|goto N|next|prev|first|last|restart|+N|-N|help]'
     values = [value.casefold() for value in parameters]
     action = values[0] if values else 'list'
     if action in {'help', '--help', '-h'}:
@@ -9644,7 +9738,9 @@ def chapters_command(parameters: list[str]) -> None:
         values = [action]
     number = r'[1-9][0-9]{0,5}'
     valid = (
-        (len(values) <= 1 and (action in {'list', 'current', 'show', 'next', 'prev', 'previous', 'first', 'last', 'restart', '+', '-'}
+        (action == 'liked' and len(values) == 1)
+        or (action in {'like', 'unlike'} and (len(values) == 1 or (len(values) == 2 and re.fullmatch(number, values[1]))))
+        or (len(values) <= 1 and (action in {'list', 'current', 'show', 'next', 'prev', 'previous', 'first', 'last', 'restart', '+', '-'}
                               or re.fullmatch(r'[+-]?' + number, action)))
         or (len(values) == 2 and action in {'goto', 'show'} and re.fullmatch(number, values[1]))
         or (len(values) >= 2 and action == 'find')
@@ -9661,6 +9757,20 @@ def chapters_command(parameters: list[str]) -> None:
         return
     markers = status.chapter_markers
     current = next((marker for marker in markers if marker.current), None)
+    if action == 'liked':
+        liked = [f'{m.index}  {m.title}' for m in markers if m.liked]
+        IPrint('\n'.join(liked) or 'No liked chapters on this recording.', visible=visible)
+        return
+    if action in {'like', 'unlike'}:
+        target = current if len(values) == 1 else next((m for m in markers if m.index == int(values[1])), None)
+        if target is None:
+            IPrint('Choose a chapter number from chapters list.', visible=visible)
+            return
+        reply = _desktop_control_request('chapter.like', {'media_id': status.media_id,
+            'start': target.start_time, 'liked': action == 'like'})
+        message = ('Liked' if action == 'like' else 'Unliked') + f' chapter {target.index} · {target.title}'
+        IPrint(message if reply.get('ok') else reply['error'], visible=visible)
+        return
     if action == 'find':
         query = ' '.join(parameters[1:]).casefold()
         markers = [marker for marker in markers if query in marker.title.casefold()]
@@ -10036,6 +10146,7 @@ def exitplayer(sys_exit=False):
         ('catalogue', CATALOGUE_READER.close),
         ('release selection', DISCOVERY.close),
         ('artwork', _close_artwork_controller),
+        ('stream time', STREAM_TIME.close),
         ('playback events', PLAYBACK_EVENTS.close),
         ('online loudness', ONLINE_LOUDNESS.close),
         ('online prefetch', ONLINE_PREFETCH.close),
@@ -10850,6 +10961,10 @@ def _presentation_options(mode: str | None) -> _PresentationOptions:
 def local_play_commands(commandslist, _command=False):
     global cached_volume, currentsong_length, lyrics_saved_for_song
     mode = None
+    if commandslist[1:2] == ['current'] and any(str(arg).startswith('--') and arg not in
+            ('--video', '--audio', '--auto') for arg in commandslist[2:]):
+        IPrint('Usage: play current [--audio|--video|--auto]', visible=visible)
+        return
     if any(flag in commandslist for flag in ('--video', '--audio', '--auto')) or (
         len(commandslist) == 2 and isinstance(commandslist[1], str)
         and not commandslist[1].isnumeric()
@@ -10864,6 +10979,7 @@ def local_play_commands(commandslist, _command=False):
                     raise VideoUnavailable('No current media')
                 VIDEO.expect(active, mode)
                 _request_current_picture(active, mode or 'auto')
+                IPrint(f"Requested {mode or 'automatic'} presentation for the current recording.", visible=visible)
                 return
             if not arguments[1].isnumeric():
                 path = Path(arguments[1]).expanduser()
@@ -11613,13 +11729,31 @@ def karaoke_command(arguments):
 def timed_lyrics_command(arguments):
     """Inspect synchronized lyrics without creating another playback clock."""
     operation = arguments[0].casefold() if arguments else 'status'
-    usage = 'Usage: lyrics current [--refresh] | status | offset <signed-ms> | hide'
+    usage = 'Usage: lyrics current [--refresh] | search TITLE [--artist ARTIST] | pick N | status | offset <signed-ms> | hide'
     snapshot = vas.controller.snapshot()
     TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
     if operation == 'status' and len(arguments) <= 1:
         state = TIMED_LYRICS.projection()
     elif operation == 'hide' and len(arguments) == 1:
         state = TIMED_LYRICS.hide()
+    elif operation in ('search', 'pick'):
+        if snapshot.media is None:
+            raise ValueError('No media is active')
+        _ensure_media_playable(snapshot.media)
+        if operation == 'search' and len(arguments) > 1:
+            split = arguments.index('--artist') if '--artist' in arguments else len(arguments)
+            title = ' '.join(arguments[1:split]).strip()
+            artist = ' '.join(arguments[split+1:]).strip()
+            if not title or (split < len(arguments) and not artist):
+                raise ValueError(usage)
+            state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id, query=(title, artist))
+        elif operation == 'pick' and len(arguments) == 2 and arguments[1] in '123456' and len(arguments[1]) == 1:
+            state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id, choice=int(arguments[1]),
+                                         ticket=TIMED_LYRICS.projection().get('ticket'))
+        else:
+            raise ValueError(usage)
+        if DESKTOP_CONTROL.enabled:
+            DESKTOP_CONTROL.emit('lyrics', TIMED_LYRICS.projection())
     elif operation == 'current' and arguments[1:] in ([], ['--refresh']):
         if snapshot.media is None:
             raise ValueError('No media is active')
@@ -11627,12 +11761,22 @@ def timed_lyrics_command(arguments):
         state = TIMED_LYRICS.request(
             media_id=snapshot.media.stable_id, refresh=arguments[1:] == ['--refresh'],
         )
+        if DESKTOP_CONTROL.enabled:
+            # A repeated request can reuse an unchanged, already loaded projection.
+            DESKTOP_CONTROL.emit('lyrics', TIMED_LYRICS.projection())
     elif operation == 'offset' and len(arguments) == 2 and re.fullmatch(r'[+-]?\d{1,6}', arguments[1]):
         if snapshot.media is None:
             raise ValueError('No media is active')
         state = TIMED_LYRICS.set_offset(snapshot.media.stable_id, int(arguments[1]))
     else:
         raise ValueError(usage)
+    if operation == 'current' and snapshot.media and snapshot.media.source.value == 'youtube':
+        part = getattr(snapshot, 'current_chapter', None)
+        if part and len(snapshot.media.chapters) > 1:
+            from mariana.chapter_lyrics import chapter_track
+            track = chapter_track(snapshot)
+            if track:
+                IPrint(f"Lyrics for {track.artist or 'Unknown artist'} — {track.title}", visible=visible)
     IPrint(f"Lyrics: {state['state']} | offset {state['offset_ms']:+d} ms", visible=visible)
     if state.get('active'):
         IPrint(state['active']['text'], visible=visible)
@@ -11640,6 +11784,16 @@ def timed_lyrics_command(arguments):
         IPrint(state['plain'], visible=visible)
     elif state.get('unavailable_reason'):
         IPrint(state['unavailable_reason'], visible=visible)
+    if state.get('matches'):
+        for number, match in enumerate(state['matches'], 1):
+            seconds = round(match.get('duration') or 0)
+            length = f"{seconds//60}:{seconds%60:02d}" if seconds else "—"
+            kind = 'synced' if match['timed'] else 'plain'
+            album = ' · ' + match['album'] if match['album'] else ''
+            IPrint(f"{number}. {match['artist']} — {match['title']}{album} · {length} · {kind}", visible=visible)
+        IPrint('Select a recording with lyrics pick N.', visible=visible)
+    elif operation in ('search', 'pick') and state.get('state') == 'loading':
+        IPrint('Use lyrics status to see results.', visible=visible)
     if state.get('attribution'):
         IPrint(state['attribution'], visible=visible)
     return state
@@ -12086,6 +12240,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             'speed': speed_command,
             'focus': focus_command,
             'chapters': chapters_command,
+            'streams': streams_command,
             'captions': captions_command,
             'avsync': avsync_command,
             'media': lambda values: media_command(values, native_terminal=native_terminal),
@@ -13400,12 +13555,18 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                         IPrint(f'{singer}  ·  {line}', visible=visible)
                 except (OSError, ValueError) as error:
                     IPrint(_command_rejection(raw_command, str(error)), visible=visible)
-            elif len(commandslist) == 1:
-                lyrics_ops(show_window = True)
-            elif commandslist[1] in {'current', 'status', 'offset', 'hide'}:
+            elif len(commandslist) == 1 or commandslist[1] in {'current', 'status', 'offset', 'hide', 'search', 'pick'}:
                 try:
-                    timed_lyrics_command(commandslist[1:])
-                except (ValueError, PlaybackBlockedError) as error:
+                    state = timed_lyrics_command(commandslist[1:] or ['current'])
+                    if len(commandslist) == 1:
+                        if DESKTOP_CONTROL.enabled:
+                            IPrint('Lyrics requested in the player. Use lyrics status to inspect or lyrics hide to close.', visible=visible)
+                        else:
+                            from mariana.terminal_io import current_session
+                            from mariana.lyrics_display import show_terminal_lyrics
+                            show_terminal_lyrics(TIMED_LYRICS, current_session(), state,
+                                                 lambda line: IPrint(line, visible=visible))
+                except (ValueError, RuntimeError, OSError, PlaybackBlockedError) as error:
                     IPrint(_command_rejection(raw_command, str(error)), visible=visible)
             elif commandslist[1] == 'edit':
                 try:

@@ -36,6 +36,7 @@ _UNSAFE_TEXT = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u20
 
 class LyricsResolver(Protocol):
     def lyrics(self, media: MediaRef, identity: TrackIdentity, refresh: bool = False) -> LyricsResult: ...
+    def search_lyrics(self, identity: TrackIdentity) -> LyricsResult: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +45,8 @@ class _Request:
     media: MediaRef
     identity: TrackIdentity
     refresh: bool
+    query: tuple[str,str] | None = None
+    selection: LyricsResult | None = None
 
 
 def _text(value: object, maximum: int) -> str | None:
@@ -117,6 +120,10 @@ class LyricsPresentationService:
         self._session_id: object = None
         self._media: MediaRef | None = None
         self._identity: TrackIdentity | None = None
+        self._track = None
+        self._choices = ()
+        self._query = None
+        self._duration = None
         self._position = 0.0
         self._timeline: LyricsTimeline | None = None
         self._plain: str | None = None
@@ -136,11 +143,11 @@ class LyricsPresentationService:
         session_id: object = None,
         identity: TrackIdentity | None = None,
     ) -> dict[str, object]:
-        """Consume an authoritative source snapshot without starting any lookup.
+        """Refresh the source and follow chapter changes while lyrics are open.
 
         Pass the source playback-session token to distinguish repeat plays of the
         same media. Supplying changed track identity also invalidates old lyrics.
-        Pauses and seeks only reselect the cursor; neither starts new work.
+        Pauses and seeks inside the current song only reselect the cursor.
         """
         with self._condition:
             if self._closed:
@@ -151,7 +158,16 @@ class LyricsPresentationService:
             media = snapshot.media if snapshot.state not in {PlaybackState.IDLE, PlaybackState.STOPPING} else None
             old_id = self._media.stable_id if self._media else None
             new_id = media.stable_id if media else None
+            from .chapter_lyrics import chapter_track
+            track = chapter_track(snapshot) if media else None
             changed = old_id != new_id or session_id != self._session_id
+            chapter_change = not changed and self._track != track
+            follow = chapter_change and self._visible and self._state != "idle"
+            self._track = track
+            if chapter_change:
+                # Keep the view/session open, retire every response for the previous cue sheet.
+                self._invalidate_locked()
+                self._offset = 0
             if not changed and identity is not None:
                 changed = _identity_key(identity) != _identity_key(self._identity)
             if changed:
@@ -162,8 +178,11 @@ class LyricsPresentationService:
             elif identity is not None:
                 self._identity = deepcopy(identity)
             self._media = media
+            self._duration = getattr(snapshot,"duration",None)
             self._session_id = session_id
-            self._position = _position(snapshot.position)
+            self._position = max(0.0, _position(snapshot.position) - (track.start if track else 0.0))
+            if follow and media and _MEDIA_ID.fullmatch(media.stable_id):
+                return self.request(media_id=media.stable_id)
             if media is None:
                 self._reason = "No media is active"
             self._condition.notify_all()
@@ -175,6 +194,9 @@ class LyricsPresentationService:
         media_id: str,
         refresh: bool = False,
         identity: TrackIdentity | None = None,
+        query: tuple[str,str] | None = None,
+        choice: int | None = None,
+        ticket: int | None = None,
     ) -> dict[str, object]:
         """Explicitly show/load lyrics through the existing resolver, asynchronously.
 
@@ -186,6 +208,21 @@ class LyricsPresentationService:
             self._require_current_locked(media_id)
             if not isinstance(refresh, bool):
                 raise ValueError("Lyrics refresh must be a boolean")
+            from .lyric_lookup import field
+            selection = None
+            if query is not None:
+                if (not isinstance(query,tuple) or len(query)!=2
+                        or any(not isinstance(v,str) or len(v)>200 for v in query)
+                        or not field(query[0]) or (query[1].strip() and not field(query[1]))):
+                    raise ValueError("Use a song title and optional artist without URLs or paths.")
+                query = (field(query[0]), field(query[1]))
+            if choice is not None:
+                if (type(choice) is not int or type(ticket) is not int or ticket != self._generation
+                        or not self._visible or choice<1 or choice>len(self._choices)):
+                    raise ValueError("Those matches have changed. Search for lyrics again.")
+                selection = self._choices[choice-1].lyrics
+            if choice is not None or query is not None:
+                refresh = True
             identity_changed = identity is not None and _identity_key(identity) != _identity_key(self._identity)
             if identity_changed:
                 self._invalidate_locked()
@@ -202,17 +239,30 @@ class LyricsPresentationService:
             # Copy only resolver input fields: large/private resolver_data is not
             # needed by IdentificationService.lyrics and must not be retained.
             request_media = replace(media, resolver_data={}, chapters=[], capabilities=replace(media.capabilities))
+            from .lyrics_display import lookup_title
             request_identity = deepcopy(self._identity) if self._identity else TrackIdentity(
                 IdentityStatus.IDENTIFIED if media.title and media.artist else IdentityStatus.NO_MATCH,
-                title=media.title,
+                title=lookup_title(media.title, media.artist),
                 artist=media.artist,
                 album=media.album,
                 duration=media.duration,
             )
-            self._pending = _Request(self._generation, request_media, request_identity, refresh)
+            track = self._track
+            if track is not None:
+                request_media = replace(request_media, title=track.title, artist=track.artist,
+                                        duration=track.duration, album=None)
+                request_identity = TrackIdentity(
+                    IdentityStatus.IDENTIFIED if track.artist else IdentityStatus.NO_MATCH,
+                    title=track.title, artist=track.artist, duration=track.duration,
+                )
+            if not request_identity.duration and self._duration:
+                request_identity = replace(request_identity,duration=self._duration)
+                request_media = replace(request_media,duration=self._duration)
+            self._pending = _Request(self._generation,request_media,request_identity,refresh,query,selection)
             self._clear_result_locked()
+            self._query = query or (field(request_identity.title), field(request_identity.artist))
             self._state = "loading"
-            self._reason = "Loading lyrics; local and cached results are preferred"
+            self._reason = "Searching LRCLIB…" if query else "Looking for lyrics…"
             projection = self._emit_locked()
             if self._worker is None:
                 self._worker = threading.Thread(target=self._run, name="mariana-lyrics", daemon=True)
@@ -264,6 +314,8 @@ class LyricsPresentationService:
 
     def _clear_result_locked(self) -> None:
         self._timeline = None
+        self._choices = ()
+        self._query = None
         self._plain = None
         self._provider = None
         self._attribution = None
@@ -296,8 +348,17 @@ class LyricsPresentationService:
                 self._sample_source(observation)
                 continue
             assert request is not None
+            choices = ()
             try:
-                result = self._identification.lyrics(request.media, request.identity, refresh=request.refresh)
+                if request.selection is not None:
+                    result = request.selection
+                elif request.query is not None:
+                    title,artist = request.query
+                    manual = TrackIdentity(IdentityStatus.NO_MATCH,title=title,artist=artist or None,
+                                           duration=request.identity.duration)
+                    result = self._identification.search_lyrics(manual)
+                else:
+                    result = self._identification.lyrics(request.media, request.identity, refresh=request.refresh)
                 if not isinstance(result, LyricsResult):
                     raise ValueError("Malformed lyrics result")
                 # Never send an over-sized or incorrectly typed provider payload
@@ -315,12 +376,16 @@ class LyricsPresentationService:
                     # integer-digit limit before the LRC parser can validate it.
                     timeline = None
                 plain = _text(result.plain, MAX_PLAIN_CHARACTERS) if result.status == IdentityStatus.IDENTIFIED else None
-                provider, attribution = _source(result)
+                provider, attribution = _source(result) if timeline or plain else (None,None)
+                choices = getattr(result,"choices",())
                 state = "timed" if timeline else "plain" if plain else "unavailable"
                 reason = None if timeline else (
-                    "Synchronized timing is unavailable; showing plain lyrics" if plain else
-                    "Lyrics provider is offline; no cached lyrics were available" if result.status == IdentityStatus.OFFLINE else
-                    "No usable lyrics are available for this media"
+                    "Plain lyrics without timestamps" if plain else
+                    getattr(result,"note","") or
+                    ("Lyrics provider is offline and no cached lyrics were available" if result.status == IdentityStatus.OFFLINE else
+                    "Missing artist or title metadata. Add the tags or a matching .lrc file."
+                    if not request.identity.title or not request.identity.artist else
+                    "No matching lyrics found. Try another title or artist.")
                 )
             except Exception:
                 timeline, plain, provider, attribution = None, None, None, None
@@ -328,6 +393,7 @@ class LyricsPresentationService:
             with self._condition:
                 self._working = False
                 if not self._closed and request.generation == self._generation:
+                    self._choices = choices
                     self._timeline, self._plain = timeline, plain
                     self._provider, self._attribution = provider, attribution
                     self._state, self._reason = state, reason
@@ -335,7 +401,9 @@ class LyricsPresentationService:
                 self._condition.notify_all()
 
     def _can_sample_locked(self) -> bool:
-        return self._snapshot is not None and self._visible and self._state == "timed" and not self._closed
+        return self._snapshot is not None and self._visible and not self._closed and (
+            self._state == "timed" or (self._track is not None and self._state in {"plain", "unavailable", "error"})
+        )
 
     def _sample_source(self, observation: tuple[int, int]) -> None:
         # Never call the source while holding the lyrics condition. A slow or
@@ -376,6 +444,10 @@ class LyricsPresentationService:
             "source_offset_ms": self._timeline.source_offset_ms if self._timeline else 0,
             "active_index": cursor.active_index if cursor else None,
             "line_count": len(self._timeline.lines) if self._timeline else 0,
+            "matches": [m.summary() for m in self._choices] if self._visible else [],
+            "ticket": self._generation,
+            "query": [s[:200] if isinstance(s,str) and not (_PRIVATE_REFERENCE.search(s) or _UNSAFE_TEXT.search(s)) else ""
+                      for s in self._query] if self._visible and self._query else [],
             "previous": _line(cursor.previous) if cursor else None,
             "active": _line(cursor.active) if cursor else None,
             "following": _line(cursor.following) if cursor else None,

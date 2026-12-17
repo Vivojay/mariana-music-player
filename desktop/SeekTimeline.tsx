@@ -6,6 +6,7 @@ import {
 } from './playbackSeek'
 import type { PlaybackStatus } from './shared'
 import './seekPanel.css'
+import { useChapters } from './chapterChoices'
 
 type Props = {
   status: PlaybackStatus
@@ -29,7 +30,8 @@ type Geometry = { left: number; top: number; bottom: number; width: number; prec
 
 /** Draft targets never alter authoritative playback position. The parent keys this
  * component by media, eligibility, chapters and preferred-region identity. */
-export function SeekTimeline({ status, enabled, pending, snapChapters, onSeek, children, overlayContainer, expandedHitTarget = false }: Props) {
+export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSnap, onSeek, children, overlayContainer, expandedHitTarget = false }: Props) {
+  const { snap: snapChapters } = useChapters(status, defaultSnap)
   const track = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLElement>(null)
   const precisionTrack = useRef<HTMLButtonElement>(null)
@@ -153,11 +155,15 @@ export function SeekTimeline({ status, enabled, pending, snapChapters, onSeek, c
       snapChapters, selection.precision ? selection.range : undefined)
     : null
   const chapter = target === null ? null : chapterAtTarget(status, target)
+  const hoverChapter = selection ? chapterAtTarget(status, selection.seconds) : null
   const caption = target === null ? '' : `${formatSeekTime(target)}${chapter ? ` · ${chapter}` : ''}`
+  const preview = selection && hoverChapter
+    ? formatSeekTime(selection.seconds).split('.')[0] + '  ·  ' + hoverChapter : ''
+  const reserve = geometry && geometry.viewportHeight >= 340 ? (preview ? 61 : 26) : 0
   const zoom = selection?.range
   const placement = selection && geometry
     ? previewPlacement(geometry.left + selection.anchor / duration * geometry.width - geometry.boundsLeft,
-      geometry.top - geometry.boundsTop, geometry.bottom - geometry.boundsTop,
+      geometry.top - geometry.boundsTop - reserve, geometry.bottom - geometry.boundsTop,
       geometry.viewportWidth, geometry.viewportHeight)
     : null
 
@@ -261,6 +267,11 @@ export function SeekTimeline({ status, enabled, pending, snapChapters, onSeek, c
       }}
     >
       {children}
+      {target !== null && geometry && selection && preview && reserve > 0 &&
+        <span className="chapter-peek" role="tooltip" style={{
+          width: Math.min(278, geometry.width),
+          left: Math.max(0, Math.min(geometry.width - 278, selection.seconds / duration * geometry.width - 139)),
+        }}>{preview}</span>}
       {target !== null && <span className="seek-hover-needle" aria-hidden="true" style={{ left: `${target / duration * 100}%` }} />}
     </button>
     <span id={hintId} className="sr-only">
@@ -279,7 +290,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters, onSeek, c
         data-target-seconds={target} data-range-start={zoom.start} data-range-end={zoom.end}
         data-active-surface={selection?.keyboard ? 'keyboard' : selection?.precision ? 'precision' : 'main'}>
         <div className="seek-panel-heading">
-          <strong>Precision seeking</strong>
+          <strong>{hoverChapter && hoverChapter !== chapter ? 'Seek destination' : 'Precision seeking'}</strong>
           <button type="button" aria-label="Close precision seeking" onClick={() => {
             suppressOpen.current = true
             suppressUntilLeave.current = true

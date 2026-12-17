@@ -611,14 +611,16 @@ class _OutgoingFade:
             yield fade.session
             fade = fade.previous
 
-    def render(self, incoming, retire):
+    def render(self, incoming, retire, count_frames=None):
         count = min(len(incoming), self.total - self.elapsed)
         data = self.session.read(count)
+        if count_frames and data:
+            count_frames(self.session, self.session_id, len(data) // BYTES_PER_FRAME)
         outgoing = np.zeros((count, CHANNELS), dtype=np.float32)
         decoded = np.frombuffer(data, dtype=np.float32).reshape(-1, CHANNELS)
         outgoing[:len(decoded)] = decoded * getattr(self.session, "program_gain", 1.0)
         if self.previous is not None:
-            self.previous = self.previous.render(outgoing, retire)
+            self.previous = self.previous.render(outgoing, retire, count_frames)
         down, up = _ramp(count, self.elapsed, self.total)
         incoming[:count] = outgoing * down + incoming[:count] * up
         self.elapsed += count
@@ -683,6 +685,8 @@ class PlaybackController:
         )
         self.play_region_provider = play_region_provider
         self._playback_event_sink = playback_event_sink
+        self.engagement_sink = None
+        self._queued_stream = None
         self._lock = threading.RLock()
         self._output_switch_lock = threading.Lock()
         self._active_media_publish_lock = threading.RLock()
@@ -1728,6 +1732,7 @@ class PlaybackController:
             if ticket == self._prefetch_generation and active is self._active and generation == self._request_generation:
                 retired = self._next
                 self._next = session
+                self._queued_stream = (id(session), uuid.uuid4().hex)
                 self._auto_fade = None
                 self._next_region = region
             else:
@@ -1939,6 +1944,11 @@ class PlaybackController:
             volume = fade.gain if fade.absolute else volume * fade.gain
         return volume * self._automation_gain
 
+    def _count_frames(self, decoder, session_id, frames):
+        if self.engagement_sink and session_id and frames:
+            with suppress(Exception):
+                self.engagement_sink(decoder.media.stable_id, session_id, frames)
+
     def _render_recipe_mix(self, outdata, frames: int) -> bool:
         with self._lock:
             mix = self._recipe_mix
@@ -1948,7 +1958,15 @@ class PlaybackController:
             if self._state == PlaybackState.PAUSED or self._output_interrupted:
                 samples = np.zeros((frames, CHANNELS), dtype=np.float32)
             else:
+                outgoing_id, incoming_id = mix.session_id, mix.incoming_session_id
+                outgoing_start = getattr(outgoing, "frames_emitted", 0)
+                incoming_start = getattr(incoming, "frames_emitted", 0)
                 samples = mix.render(frames, SAMPLE_RATE, CHANNELS)
+                if not mix.failed and not mix.buffering:
+                    for source, key, start in ((outgoing, outgoing_id, outgoing_start), (incoming, incoming_id, incoming_start)):
+                        if source and key:
+                            delta = max(0, getattr(source, "frames_emitted", 0) - start)
+                            self._count_frames(source, key, min(frames, delta))
                 if mix.failed:
                     self._state = PlaybackState.FAILED
                     self._error = "A recipe source ended before its verified boundary"
@@ -1988,6 +2006,7 @@ class PlaybackController:
             active = self._active
             fade = self._fade
             next_session = self._next
+            queued_stream = self._queued_stream
             auto_phase = self._auto_fade
             state = self._state
             active_region = self._active_region
@@ -2080,7 +2099,7 @@ class PlaybackController:
         first_samples = np.frombuffer(first, dtype=np.float32).reshape(-1, CHANNELS)
         program[:decoded_frames] = first_samples * getattr(active, "program_gain", 1.0)
         if fade is not None:
-            remaining = fade.render(program, self._stop_stem_sessions_async)
+            remaining = fade.render(program, self._stop_stem_sessions_async, self._count_frames)
             np.clip(program, -1.0, 1.0, out=program)
             with self._lock:
                 if self._fade is fade:
@@ -2132,6 +2151,10 @@ class PlaybackController:
             with self._lock:
                 if self._active is active and self._state == PlaybackState.CROSSFADING:
                     self._state = PlaybackState.PLAYING
+        # Output frames, independent of source rate, playhead movement or underrun padding.
+        self._count_frames(active, playback_session_id, decoded_frames)
+        if second and queued_stream and queued_stream[0] == id(next_session):
+            self._count_frames(next_session, queued_stream[1], len(second) // BYTES_PER_FRAME)
         if decoded_frames and playback_session_id and rate == 1.0:
             self._publish_identification_pcm(
                 program,
@@ -2263,7 +2286,9 @@ class PlaybackController:
                 self._active_region = self._next_region
                 self._next_region = None
                 self._state = PlaybackState.PLAYING
-                promoted_session_id = uuid.uuid4().hex
+                queued = self._queued_stream
+                promoted_session_id = queued[1] if queued and queued[0] == id(promoted) else uuid.uuid4().hex
+                self._queued_stream = None
                 self._playback_session_id = promoted_session_id
                 self._completed_media = None
                 self._completed_position = 0.0

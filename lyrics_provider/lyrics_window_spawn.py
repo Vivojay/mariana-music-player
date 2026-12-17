@@ -16,13 +16,17 @@ def spawn_lyrics_window(text_to_be_displayed, head_text, foot_text):
 
     # Icon for lyrics window
     icon_path = runtime_paths().resource('res', 'lyrics_icon.png')
-    p1 = tk.PhotoImage(file=str(icon_path))
-    root.iconphoto(False, p1)
+    try:
+        root.lyrics_icon = tk.PhotoImage(master=root, file=str(icon_path))
+        root.iconphoto(False, root.lyrics_icon)
+    except (tk.TclError, OSError):
+        # An optional icon cannot prevent the lyrics from opening.
+        pass
 
     # Apply the grid layout
     root.grid_columnconfigure(0, weight=1)
     root.grid_rowconfigure(0, weight=1)
-    root.resizable=((0, 0)) # Disable window resizing
+    root.grid_rowconfigure(1, weight=1)
 
     head = tk.Label(root, text=head_text, font=("Segoe UI Bold", 14), fg="orange", bg="#1a1a1a")
     foot = tk.Label(root, text=foot_text, font=("Arial Italic", 10), fg='brown', bg="#1a1a1a")

@@ -3,6 +3,7 @@ import type { PlaybackStatus } from './shared'
 import { clipFormats, segmentAt, type ClipFormat, type Stage, type StudioAction, type StudioResult } from './mediaStudioProtocol'
 import { useModalFocusTrap } from './modalFocus'
 import './mediaStudio.css'
+import { DockIcon } from './DockIcon'
 
 type Mode = 'karaoke' | 'clip'
 type Props = { status: PlaybackStatus | null; ready: boolean }
@@ -176,8 +177,10 @@ export function MediaStudio({ status, ready }: Props) {
   const { dialogRef, containTabFocus } = useModalFocusTrap(mode !== null, { onOutsidePointer: close })
   const guardedStatus = ready && status?.media_id ? { ...status, media_id: status.media_id } : null
   return <>
-    {(['karaoke', 'clip'] as const).map(v => <button key={v} type="button" aria-haspopup="dialog"
-      onClick={e => { opener.current = e.currentTarget; setMode(v) }}>{v === 'karaoke' ? 'Karaoke' : 'Share clip'}</button>)}
+    {(['karaoke', 'clip'] as const).map(v => <button key={v} type="button" aria-haspopup="dialog" aria-expanded={mode === v}
+      aria-label={v === 'karaoke' ? 'Karaoke' : 'Share clip'} title={v === 'karaoke' ? 'Karaoke' : 'Share clip'}
+      onClick={e => { opener.current = e.currentTarget; setMode(v) }}>
+      <DockIcon name={v} /><span>{v === 'karaoke' ? 'Karaoke' : 'Share clip'}</span></button>)}
     {mode && <div className="studio-backdrop"><section ref={dialogRef} className="studio-dialog" role="dialog" aria-modal="true"
       aria-labelledby="studio-heading" tabIndex={-1} onKeyDown={e => {
         e.stopPropagation(); containTabFocus(e); if (e.key === 'Escape') { e.preventDefault(); close() }

@@ -44,6 +44,7 @@ class PlaybackChapterMarkerProjection:
     index: int
     count: int
     current: bool
+    liked: bool = False
 
 
 @dataclass(frozen=True, slots=True)

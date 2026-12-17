@@ -782,3 +782,273 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
   .desktop-player-row .playback-replay { grid-area: 1 / 3; justify-self: start; }
   .desktop-player-row .playback-timing { padding-inline-start: 32px; }
 }
+
+/* Paired transport rings. Keep the main control aligned to the seek bar. */
+.statusbar { position: relative; }
+.statusbar .desktop-player-row {
+  --ring: 44px;
+  grid-template-columns: minmax(0, 1fr) minmax(232px, 1.8fr) minmax(0, 1fr);
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2),
+.statusbar .desktop-player-row button.playback-replay {
+  box-sizing: border-box;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  width: var(--ring); height: var(--ring);
+  inline-size: var(--ring); block-size: var(--ring);
+  border: 3px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+  transition: transform .15s ease;
+}
+.statusbar .desktop-player-row button.playback-replay {
+  grid-area: 1 / 2; justify-self: end; align-self: center;
+  margin-inline-end: max(0px, calc(50% - 140px));
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2) svg,
+.statusbar .desktop-player-row button.playback-replay svg {
+  display: block; width: 24px; height: 24px; inline-size: 24px; block-size: 24px;
+}
+.statusbar .desktop-player-row .desktop-transport button:nth-child(2) svg path,
+.statusbar .desktop-player-row button.playback-replay svg path {
+  fill: none; stroke: #fff; stroke-width: 2.15; stroke-linecap: round; stroke-linejoin: round;
+}
+.statusbar .desktop-player-row button.playback-replay svg path { stroke-width: 2.5; }
+.statusbar .desktop-player-row button.playback-replay:disabled { opacity: .43; }
+.statusbar .desktop-player-row :is(.desktop-transport button:nth-child(2),button.playback-replay):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 4px;
+}
+.statusbar .desktop-player-row .playback-timing { padding-inline-start: 0; max-width: 100%; overflow-wrap: anywhere; }
+.statusbar .desktop-player-row .playback-activity { white-space: normal; }
+@media (max-width: 640px) {
+  .statusbar .desktop-player-row { grid-template-columns: 1fr 1fr; }
+  .statusbar .desktop-player-row .desktop-transport { grid-area: 2 / 1 / 3 / -1; }
+  .statusbar .desktop-player-row button.playback-replay { grid-area: 2 / 1 / 3 / -1; }
+  .statusbar .desktop-player-row .playback-timing { grid-area: 1 / 2; }
+  .statusbar .desktop-player-row .playback-progress-slot { grid-area: 3 / 1 / 4 / -1; }
+  .statusbar .desktop-player-row .playback-state { grid-area: 4 / 1; }
+  .statusbar .desktop-player-row .playback-queue { grid-area: 4 / 2; }
+  .statusbar .desktop-player-row .playback-error { grid-area: 5 / 1 / 6 / -1; }
+  .statusbar .desktop-player-row .playback-policy { grid-area: 6 / 1 / 7 / -1; }
+}
+.statusbar .dock-lyrics {
+  position: absolute; z-index: 12; inset: auto 12px calc(100% + 10px) auto;
+  width: min(32rem, calc(100vw - 24px)); max-height: min(55vh, 32rem);
+  overflow: auto; overflow-wrap: anywhere; padding: 1.15rem 1.35rem;
+  border-radius: 18px; border: 1px solid #ffffff35; background: #111625;
+  background-image: radial-gradient(ellipse at 0 0, color-mix(in srgb, var(--accent) 19%, transparent), transparent 85%);
+  box-shadow: 0 16px 60px #0009; color: #fff; user-select: text;
+  font: 500 15px/1.5 system-ui, sans-serif; white-space: normal;
+}
+.statusbar .dock-lyrics header { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+.statusbar .dock-lyrics header strong { flex: 1; font-size: 14px; }
+.statusbar .dock-lyrics header button {
+  height: auto; padding: 5px 9px; border: 1px solid #ffffff42; border-radius: 14px; color: white;
+  font-size: 12px; background: transparent;
+}
+.statusbar .dock-lyrics header button:disabled { opacity: .55; }
+.statusbar .dock-lyrics .lyric-text { max-height: 32vh; overflow-y: auto; white-space: pre-wrap; }
+.statusbar .dock-lyrics .lyric-lines p { color: #bcc2d0; font: 600 18px/1.3 system-ui, sans-serif; margin: .65rem 0; }
+.statusbar .dock-lyrics .lyric-lines p[aria-current] { color: #fff; font-size: clamp(21px, 2.2vw, 32px); font-weight: 750; }
+.statusbar .dock-lyrics small { display: block; color: #bcc2d0; margin-top: 1rem; }
+@media (prefers-reduced-motion: no-preference) {
+  .statusbar .desktop-player-row button.playback-replay:hover:not(:disabled),
+  .statusbar .desktop-player-row .desktop-transport button:nth-child(2):hover:not(:disabled) { transform: scale(1.05); }
+  .statusbar .dock-lyrics .lyric-lines { animation: lyrics-rise .26s ease-out; }
+}
+@keyframes lyrics-rise { from { transform: translateY(6px); opacity: .7; } }
+
+/* Replay keeps the old transport fill. Rotate the glyph without moving the hit target. */
+.statusbar .desktop-player-row button.playback-replay {
+  border: 0; color: var(--app-bg); background: var(--accent);
+}
+.statusbar .desktop-player-row button.playback-replay svg path { stroke: var(--app-bg); }
+.statusbar .desktop-player-row button.playback-replay:hover:not(:disabled) { transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .playback-replay[data-still=false] svg { transition: transform 300ms cubic-bezier(.42,0,.58,1); transform-origin: 50% 50%; }
+  .playback-replay[data-still=false]:focus-visible:enabled svg { transform: rotate(-15deg); }
+  .playback-replay[data-still=false]:hover:enabled svg, .playback-replay[data-still=false]:active:enabled svg { transform: rotate(-15deg); }
+}
+/* Reserve the chart's full height so hovering never shifts the hit area or transport. */
+.statusbar .desktop-player-row .playback-progress-slot { box-sizing: border-box; padding-top: 19px; }
+.statusbar .desktop-player-row button.playback-seek-target { overflow: visible; }
+.statusbar .desktop-player-row .playback-progress-track .playback-hotspots {
+  height: 30px; max-height: 30px; bottom: calc(50% + 4px); opacity: .83;
+}
+.statusbar .desktop-player-row .playback-progress-track:is(:hover,:focus-visible) .playback-hotspots { opacity: 1; }
+.playback-progress-track .chapter-peek {
+  display: block; position: absolute; z-index: 6; pointer-events: none; bottom: calc(50% + 39px);
+  border: 1px solid #ffffff35; border-radius: 9px; box-shadow: 0 4px 14px #0006;
+  background: #101521f5; color: white; text-align: center; box-sizing: border-box;
+  padding: 6px 10px; font: 600 12px/16px system-ui,sans-serif; font-variant-numeric: tabular-nums;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.statusbar .listen-actions { display: inline-flex; align-items: center; gap: .5rem; }
+.statusbar .listen-actions button[aria-expanded=true], .statusbar .listen-actions small { color: var(--accent); }
+.statusbar .listen-actions small { margin-inline-start: 4px; font: inherit; font-size: .92em; }
+.statusbar .listen-card {
+  box-sizing: border-box; position: absolute; z-index: 16; inset: auto auto calc(100% + 8px) 12px;
+  width: min(420px, calc(100vw - 24px)); max-height: min(54vh, 500px); overflow: auto;
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+  box-shadow: 0 12px 50px #0009; border-radius: 16px; padding: 16px; text-align: left;
+  font: 500 13px/1.45 system-ui,sans-serif; font-variant-numeric: tabular-nums; white-space: normal;
+  user-select: text; display: flex; flex-direction: column; gap: 12px;
+}
+.statusbar .listen-card :is(header, .listen-pages, .listen-modes, .listen-metrics) {
+  display: flex; align-items: center; gap: 8px; justify-content: space-between; flex-shrink: 0;
+}
+.statusbar .listen-card header div { min-width: 0; }
+.statusbar .listen-card header strong { display: block; font-size: 18px; letter-spacing: -.025em; }
+.statusbar .listen-card :is(p, small) { display: block; font: inherit; font-size: 12px; color: var(--muted); margin: 0; }
+.statusbar .listen-card header small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.statusbar .listen-card button {
+  font: 600 12px/1.4 system-ui,sans-serif; padding: 6px 10px; color: var(--text);
+  height: auto; border: 1px solid var(--border); background: transparent; border-radius: 9px;
+}
+.statusbar .listen-card header button { font-size: 20px; border: none; padding: 1px 8px; }
+.statusbar .listen-card .listen-modes button, .statusbar .listen-metrics div { flex: 1; }
+.statusbar .listen-card button[aria-pressed=true] { background: var(--accent); border-color: transparent; color: var(--app-bg); }
+.statusbar .listen-card .listen-metrics strong { font-size: 23px; color: var(--accent); }
+.statusbar .listen-card .listen-scroll { overflow-y: auto; min-height: 48px; overscroll-behavior: contain; }
+.statusbar .listen-card .listen-row {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; column-gap: 12px;
+  border-top: 1px solid var(--border); padding: 9px 4px; overflow-wrap: anywhere;
+}
+.statusbar .listen-card label { cursor: pointer; }
+.statusbar .listen-card .listen-row input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.statusbar .listen-card .listen-row[aria-current=true] { color: var(--accent); }
+.statusbar .listen-card .listen-row time { font-size: 12px; }
+.statusbar .listen-card .listen-pages small { flex: 1; }
+
+.playback-identity button.art-opener, .desktop-player-row button.art-opener {
+  display:inline-grid; flex:none; place-items:center; width:34px; height:34px; min-width:0; padding:0; margin:0;
+  border:0; color:inherit; background:transparent; cursor:zoom-in; border-radius:6px; overflow:hidden;
+}
+.art-opener .now-playing-cover { width:100%; height:100%; }
+.flow-picture.sleeve-art button.art-opener {
+  display:grid; place-items:center; width:100%; height:100%; position:absolute; inset:0;
+  padding:0; border:0; background:transparent; cursor:zoom-in; pointer-events:auto;
+}
+.flow-picture button.art-opener:focus-visible{outline:3px solid white;outline-offset:-4px}
+
+/* The playback strip separates controls from live readings. No clipping ancestors for the popovers. */
+.statusbar .statusbar-operations {
+  min-width: 0; padding: 4px 0; gap: 0; flex-wrap: wrap;
+  justify-content: space-between; overflow: visible; line-height: 1.25;
+}
+.statusbar .dock-actions, .statusbar .dock-actions .listen-actions,
+.statusbar .dock-readings {
+  display: flex; flex-wrap: wrap; align-items: center; min-width: 0; max-width: 100%; gap: 0;
+}
+.statusbar .dock-actions > button, .statusbar .dock-actions > .listen-actions > button,
+.statusbar .dock-lyrics button {
+  display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; gap: 0;
+  min-height: 32px; height: auto; padding: 6px 10px; white-space: nowrap;
+  border: 1px solid rgba(219,238,255,.24);
+  border-radius: 8px; background: rgba(220,237,255,.075);
+  color: var(--text); box-shadow: inset 0 1px 0 #ffffff08, 0 1px 2px #0002;
+  font: 600 12px/1.2 'Segoe UI', Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif; cursor: pointer;
+}
+.statusbar .dock-actions > button, .statusbar .dock-actions > .listen-actions > button { margin: 3px; }
+.statusbar .dock-actions .dock-symbol + span, .statusbar .dock-actions button > .dock-switch,
+.statusbar .dock-actions > button > span + small, .statusbar .dock-actions > .listen-actions > button > span + small {
+  margin-inline-start: 6px;
+}
+.statusbar .dock-lyrics button .dock-symbol { margin-inline-end: 6px; }
+.statusbar .dock-lyrics button[aria-label="Close lyrics"] .dock-symbol { margin: 0; }
+.statusbar .dock-lyrics header { gap: 0; }
+.statusbar .dock-lyrics header button { margin-inline-start: 7px; }
+.statusbar .dock-lyrics { font-family: 'Segoe UI', Arial, 'Liberation Sans', sans-serif; }
+.statusbar .dock-symbol { flex: 0 0 16px; width: 16px; height: 16px; color: inherit; }
+.statusbar .dock-actions > button > small, .statusbar .dock-actions > .listen-actions > button > small {
+  font: 600 11px/1.15 'Segoe UI', Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif; font-variant-numeric: tabular-nums;
+  color: var(--accent);
+}
+.statusbar .dock-actions > button:hover:not(:disabled),
+.statusbar .dock-actions > .listen-actions > button:hover:not(:disabled),
+.statusbar .dock-lyrics button:hover:not(:disabled) {
+  background: #ffffff18; background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-color: var(--accent); color: var(--accent);
+}
+.statusbar .dock-actions > button[aria-expanded=true],
+.statusbar .dock-actions > .listen-actions > button[aria-expanded=true],
+.statusbar .dock-actions > button.update-ready, .statusbar .dock-lyrics button[type=submit] {
+  background: var(--accent); color: var(--app-bg, #09111e); border-color: transparent;
+}
+.statusbar .dock-actions > .listen-actions > button[aria-expanded=true] > small { color: inherit; }
+.statusbar .dock-actions button:focus-visible, .statusbar .dock-lyrics input:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.statusbar .dock-actions > button:disabled, .statusbar .dock-lyrics button:disabled {
+  cursor: not-allowed; box-shadow: none; opacity: .55;
+}
+.statusbar .dock-actions .dock-switch {
+  display: inline-flex; align-items: center; width: 23px; height: 14px; padding: 2px;
+  background: var(--muted); border-radius: 20px;
+}
+.statusbar .dock-switch::before {
+  content: ""; display: block; width: 10px; height: 10px; border-radius: 50%; background: var(--app-bg, #101421);
+}
+.statusbar button[aria-checked=true] .dock-switch { justify-content: flex-end; background: var(--accent); }
+.statusbar .dock-readings {
+  gap: 6px 0; padding: 3px 4px; color: var(--muted); cursor: default; font: 500 11.5px/1.4 'Segoe UI', Arial, 'Liberation Sans', 'DejaVu Sans', sans-serif;
+  font-variant-numeric: tabular-nums; user-select: text;
+}
+.statusbar .dock-readings > span { display: inline-flex; align-items: center; max-width: 100%; overflow-wrap: anywhere; }
+.statusbar .dock-readings > span + span { padding-inline-start: 10px; margin-inline-start: 10px; border-inline-start: 1px solid var(--border); }
+.statusbar .dock-readings i { width: 7px; height: 7px; margin-inline-end: 6px; background: currentColor; border-radius: 50%; }
+.statusbar .dock-readings i[data-state=ready] { background: #4ac994; }
+.statusbar .dock-readings i[data-state=error] { background: #ff7196; }
+.statusbar .dock-notice, .statusbar .chapter-status { max-width: 100%; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.statusbar .dock-lyrics {
+  box-sizing: border-box; right: 12px; bottom: calc(100% + 8px); width: min(34rem, calc(100vw - 24px));
+  max-height: min(56vh, calc(100vh - 285px)); padding: 18px; border-radius: 16px;
+  background: var(--panel); background-image: linear-gradient(148deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 65%);
+  color: var(--text); border-color: var(--border); overscroll-behavior: contain;
+}
+.statusbar .dock-lyrics header strong { min-width: 0; font-size: 17px; }
+.statusbar .dock-lyrics p[role=status] { margin: 6px 0 12px; font-size: 14px; line-height: 1.5; }
+.statusbar .dock-lyrics small, .statusbar .dock-lyrics .lyric-lines p { color: var(--muted); }
+.statusbar .dock-lyrics .lyric-lines p[aria-current] { color: var(--text); }
+.statusbar .lyric-picker { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.statusbar .lyric-picker form { display: grid; grid-template-columns: 1.35fr 1fr auto; gap: 9px; align-items: end; }
+.statusbar .lyric-picker label { min-width: 0; color: var(--muted); font-size: 12px; }
+.statusbar .lyric-picker form input {
+  display: block; width: 100%; margin-top: 4px; min-width: 0; height: 35px; padding: 0 9px;
+  background: var(--app-bg); color: var(--text); border: 1px solid var(--border); border-radius: 7px; font-size: 13px;
+}
+.statusbar .lyric-picker button[type=submit] { min-height: 35px; }
+.statusbar .lyric-results { display: grid; gap: 6px; margin-top: 14px; }
+.statusbar .lyric-results button {
+  width: 100%; justify-content: flex-start; text-align: left; gap: 0; padding: 10px;
+  font-size: 14px; line-height: 1.35; white-space: normal;
+}
+.statusbar .lyric-results button span { flex: 1; min-width: 0; }
+.statusbar .lyric-results button small { margin: 2px 0 0; font-weight: 400; font-size: 12px; }
+.statusbar .lyric-results time { margin: 0 10px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.statusbar .lyric-results b { min-width: 44px; font-size: 12px; text-align: right; }
+.statusbar .dock-lyrics .lyric-hint { margin-top: 12px; font-size: 12px; }
+@media (max-width: 880px) {
+  .statusbar .dock-actions > button, .statusbar .dock-actions > .listen-actions > button { padding: 7px 8px; }
+  .statusbar .dock-actions > button > span, .statusbar .dock-actions > .listen-actions > button > span { display: none; }
+  .statusbar .dock-readings > span + span { padding-inline-start: 6px; margin-inline-start: 6px; }
+}
+@media (max-width: 500px) {
+  .statusbar .lyric-picker form { grid-template-columns: minmax(0, 1fr) auto; }
+  .statusbar .lyric-picker label:first-child { grid-column: 1 / -1; }
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  .statusbar .dock-actions > button:not(:hover):not([aria-expanded=true]):not(.update-ready),
+  .statusbar .dock-actions > .listen-actions > button:not(:hover):not([aria-expanded=true]),
+  .statusbar .dock-lyrics button:not(:hover):not([type=submit]) {
+    border-color: color-mix(in srgb, var(--text) 23%, transparent);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+@media (forced-colors: active) {
+  .statusbar .dock-actions button { border: 1px solid ButtonText; }
+  .statusbar .dock-actions button[aria-expanded=true] { outline: 2px solid Highlight; }
+}

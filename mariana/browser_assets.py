@@ -16,6 +16,7 @@ DESKTOP_LAYOUT_ASSETS = {
 
 BROWSER_SURFACE_ASSETS = {
     "editorial-flow.js": _JAVASCRIPT,
+    "art-stage.js": _JAVASCRIPT,
     "library-view.js": _JAVASCRIPT,
     "library-view.css": _STYLE,
     "publisher-viewer.js": _JAVASCRIPT,

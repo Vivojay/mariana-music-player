@@ -107,6 +107,16 @@ def prepare(data, playback):
         return BrowserControl(action, "m", value=value, direct=True)
     if not isinstance(target, str) or target != playback.get("occurrence") or not playback.get("media_id"):
         raise ValueError("Current recording changed. Try again on the current item.")
+    if action in {"chapter-like", "chapter-unlike"}:
+        if type(value) not in (int, float) or not 0 <= value <= 1e9:
+            raise ValueError("Select a current chapter.")
+        for marker in playback.get("chapter_markers") or []:
+            if marker["start_time"] == value:
+                operation = "like" if action == "chapter-like" else "unlike"
+                return BrowserControl(action, f"chapters {operation} {marker['index']}", target, value)
+        raise ValueError("The chapter list changed.")
+    if action == "replay" and value is None and playback.get("seekable") and not playback.get("live"):
+        return BrowserControl(action, "..", target, direct=True)
     if action == "seek":
         duration = playback.get("duration_seconds")
         if (not playback.get("seekable") or playback.get("live") or not duration
@@ -145,6 +155,10 @@ def apply(intent, *, snap, dispatch, control):
     if action == "speed":
         dispatch(intent.label)
         return {"ok": True}
+    if action == "replay":
+        return control("playback.replay", target)
+    if action in {"chapter-like", "chapter-unlike"}:
+        return control("chapter.like", {**target, "start": intent.value, "liked": action == "chapter-like"})
     if action == "favorite":
         return control("favorite.toggle", target)
     if action == "rating":

@@ -164,6 +164,7 @@ function chapterMarkers(value: unknown, duration: number | null, finite: boolean
       index,
       count,
       current,
+      ...(candidate.liked === undefined ? {} : { liked: boolean(candidate.liked) }),
     }
   })
 }

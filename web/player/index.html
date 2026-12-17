@@ -12,7 +12,7 @@
 <script defer src="terminal-xterm.js"></script><script defer src="terminal-transcript.js"></script>
 <script defer src="publisher-viewer.js"></script><script defer src="editorial-flow.js"></script><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="accounts.css"><link rel="stylesheet" href="karaoke.css">
 <link rel="stylesheet" href="tone-keys.css"><link rel="stylesheet" href="command-input.css">
-<link rel="stylesheet" href="library-view.css"><script defer src="library-view.js"></script>
+<link rel="stylesheet" href="library-view.css"><script defer src="art-stage.js"></script><script defer src="library-view.js"></script>
 <link rel="stylesheet" href="video-filters.css">
 <script defer src="video-presets.js"></script><script defer src="video-filters.js"></script>
 <script defer src="platform.js"></script><script defer src="listener-profiles.js"></script><script defer src="command-grammar.js"></script><script defer src="command-match.js"></script><script defer src="completion-values.js"></script><script defer src="command-input.js"></script>
@@ -69,7 +69,7 @@
 <p id="local-picture-notice" role="status"></p>
 </div>
 <div class="player-dock"><div id="dock-title" class="dock-title" aria-hidden="true"></div><div class="timeline"><span id="elapsed">0:00</span><input type="range" min="0" max="100" value="0" step="0.1" id="seek" aria-label="Playback position" disabled><span id="duration">0:00</span></div>
-<div class="transport"><button type="button" id="previous" data-glyph="previous">Previous</button><button id="rew" title="Back 15 seconds">−15 s</button><button id="play" data-glyph="play" class="primary" disabled>Play</button><button id="fwd" title="Forward 30 seconds">+30 s</button><button id="next" data-glyph="next">Next</button><button id="clip-open" type="button" aria-controls="clip-panel" aria-expanded="false" disabled>Clip &amp; share</button></div></div>
+<div class="transport"><button type="button" id="previous" data-glyph="previous">Previous</button><button id="rew" title="Back 15 seconds">−15 s</button><button id="play" data-glyph="play" class="primary" disabled>Play</button><button id="fwd" title="Forward 30 seconds">+30 s</button><button id="next" data-glyph="next">Next</button><button type="button" id="browser-replay" title="Replay from the start (..)" aria-label="Replay current track" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a9 9 0 1 1 2.3 8M3 4v6h6"/></svg></button><button id="clip-open" type="button" aria-controls="clip-panel" aria-expanded="false" disabled>Clip &amp; share</button></div></div>
 </section>
 <section data-flow-area="studio" id="clip-panel" aria-labelledby="clip-title" hidden>
 <div class="clip-heading"><div><h2 id="clip-title" tabindex="-1">Clip studio</h2><p id="clip-source"></p></div><button id="clip-close" type="button">Close editor</button></div>

@@ -34,7 +34,7 @@ BROWSER_VIEWS = frozenset(("console", "flow"))
 BROWSER_FOCUS = frozenset(("command", "search", "library", "now"))
 PUBLIC_STATE = ("title", "artist", "display_state", "position_seconds", "duration_seconds",
                 "queue_position", "queue_count")
-PLAYBACK_CONTROLS = ("occurrence", "playback_rate", "state", "media_id", "seekable", "live",
+PLAYBACK_CONTROLS = ("cover_key", "chapter_markers", "occurrence", "playback_rate", "state", "media_id", "seekable", "live",
                      "source", "source_label", "advisories", "safe_error", "library_index", "favorite", "queue_order", "queue_repeat",
                      "buffered_seconds", "region", "volume", "muted")
 FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
@@ -137,6 +137,8 @@ class NativeSession:
         self.terminal_revision = 0
         self.terminal_error = None
         self.wake = threading.Event()
+        self.current_cover = None
+        self.stream_page = None
         self.history_page = None
         self.share_library = False
         self.library: Callable[[], Iterable[tuple[str, str, object, object]]] | None = None
@@ -285,8 +287,8 @@ class NativeSession:
     def request(self, route, bearer, data, catalog):
         if route == "similarity":
             return self.similarity_page(bearer, data)
-        if route == "homepage-image":
-            return self.homepage_image_request(bearer, data)
+        if route in {"homepage-image", "current-image"}:
+            return self.homepage_image_request(bearer, data, current=route == "current-image")
         with self.lock:
             if self.expired():
                 return 410, {"error": "The connection ended. Run web session in Mariana again."}
@@ -334,6 +336,15 @@ class NativeSession:
                     return 200, self.collections.read(data, self.token)
                 except ValueError as error:
                     return 400, {"error": str(error)}
+            if route == "stream-times":
+                if not self.share_library or self.stream_page is None:
+                    return 403, {"error": "Enable library sharing to view stream history."}
+                if not data.get("media_id") or data.get("media_id") != self.playback.get("media_id"):
+                    return 409, {"error": "Current recording changed."}
+                try:
+                    return 200, self.stream_page(data["media_id"], data.get("offset", 0))
+                except (ValueError, OSError):
+                    return 400, {"error": "Listening time is unavailable."}
             if route == "history":
                 if not self.share_library or self.history_page is None:
                     return 403, {"error": "Enable library sharing to view listening history."}
@@ -394,7 +405,7 @@ class NativeSession:
             self.wake.set()
             return 202, {"id": self.job["id"]}
 
-    def homepage_image_request(self, bearer, data):
+    def homepage_image_request(self, bearer, data, *, current=False):
         with self.lock:
             if self.expired():
                 return 410, {"error": "The connection ended. Run web session in Mariana again."}
@@ -405,8 +416,16 @@ class NativeSession:
                 return 400, {"error": "Invalid homepage artwork request."}
             self.last_contact = self.clock()
         # Reading and validating image bytes must not block playback controls.
-        thumbnail = self.homepage_image(key) if self.homepage_image else None
+        if current:
+            with self.lock:
+                if not self.share_library or not self.current_cover or key != self.playback.get("cover_key"):
+                    return 403, {"error": "Enable library sharing to view the current artwork."}
+            thumbnail = self.current_cover(key)
+        else:
+            thumbnail = self.homepage_image(key) if self.homepage_image else None
         with self.lock:
+            if current and (not self.share_library or key != self.playback.get("cover_key") or bearer != self.token):
+                return 409, {"error": "The recording changed."}
             if self.expired():
                 return 410, {"error": "The connection ended. Run web session in Mariana again."}
         if thumbnail is None:
@@ -511,9 +530,9 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
                 self.reply(403, {})
                 return
-            if self.path not in {"/api/pair", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
+            if self.path not in {"/api/pair", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
                                  "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
-                                 "/api/similarity", "/api/homepage-image", "/api/homepage-media"}:
+                                 "/api/similarity", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
                 self.reply(404, {})
                 return
             try:
@@ -527,7 +546,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
                 self.reply(410, {"error": "Native session closed."})
                 return
             reply = session.request(self.path[5:], authorization[7:], data, catalog)
-            if self.path in {"/api/similarity", "/api/homepage-image"} and not available():
+            if self.path in {"/api/similarity", "/api/homepage-image", "/api/current-image"} and not available():
                 self.reply(410, {"error": "Native session closed."})
                 return
             self.reply(*reply)
@@ -657,7 +676,7 @@ def terminal_control(session, line, write):
     return True
 
 
-def serve_session(*, assets, catalog, project, dispatch, available, open_browser, palette=dict, read=None, write=print,
+def serve_session(*, assets, catalog, project, dispatch, current_cover=None, stream_page=None, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
                   value_provider=None, dispatch_local=None, history_page=None):
@@ -670,6 +689,8 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
         return (host is None or not host.cancelled.is_set()) and available()
 
     session = NativeSession(trusted=trusted, share_output=share_output)
+    session.current_cover = current_cover
+    session.stream_page = stream_page
     session.history_page = history_page
     session.library, session.library_path = library, library_path
     session.homepage, session.homepage_image, session.collections = homepage, homepage_image, collections
@@ -740,6 +761,8 @@ def serve_session(*, assets, catalog, project, dispatch, available, open_browser
                     else {name: getattr(projection, name, None) for name in PUBLIC_STATE})
         playback["palette"] = palette()
         with session.lock:
+            if not session.share_library:
+                playback.pop("cover_key", None)
             session.playback = playback
         next_update = now + .45
 

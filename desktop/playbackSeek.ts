@@ -60,7 +60,7 @@ export function seekTargetFromPointer(
   clientX: unknown,
   trackLeft: unknown,
   trackWidth: unknown,
-  snapChapters = false,
+  snapChapters: boolean | ReadonlySet<number> = false,
 ): number | null {
   const pointer = finiteNumber(clientX)
   const left = finiteNumber(trackLeft)
@@ -91,7 +91,7 @@ export function timelineChapters(status: PlaybackStatus): PlaybackChapterMarker[
 }
 
 export function effectiveSeekTarget(
-  status: PlaybackStatus, seconds: number, trackWidth: number, snapChapters = false,
+  status: PlaybackStatus, seconds: number, trackWidth: number, snapChapters: boolean | ReadonlySet<number> = false,
   range?: { start: number; end: number },
 ): number | null {
   const validation = validateSeekIntent(status, status.media_id, seconds, true)
@@ -108,7 +108,9 @@ export function effectiveSeekTarget(
   }
   let target = Math.min(bounds[1], Math.max(bounds[0], validation.targetSeconds))
   if (snapChapters && Number.isFinite(trackWidth) && trackWidth > 0) {
-    const boundaries = [...new Set(timelineChapters(status).flatMap((marker) => [marker.start_time, marker.end_time]))]
+    const boundaries = [...new Set(timelineChapters(status).flatMap(marker =>
+      snapChapters === true ? [marker.start_time, marker.end_time]
+        : snapChapters.has(marker.start_time) ? [marker.start_time] : []))]
       .filter((time) => time >= bounds[0] && time <= bounds[1])
       .sort((left, right) => Math.abs(left - seconds) - Math.abs(right - seconds) || left - right)
     const nearest = boundaries[0]

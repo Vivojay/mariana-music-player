@@ -23,6 +23,7 @@ from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
 from .artist_catalogues import catalogue_error
+from . import lyric_lookup
 from .database import MarianaDatabase
 from .models import IdentityStatus, LyricsResult, MediaRef, MediaSource, TrackIdentity
 from .playback import CHANNELS, CREATE_NO_WINDOW, SAMPLE_RATE, SAMPLE_WIDTH, PlaybackError, find_executable
@@ -377,7 +378,9 @@ def local_lyrics(media: MediaRef) -> LyricsResult | None:
             with sidecar.open("rb") as source:
                 payload = source.read(MAX_LYRICS_FILE_BYTES + 1)
             if len(payload) <= MAX_LYRICS_FILE_BYTES:
-                synced = payload.decode("utf-8-sig")
+                synced = lyric_lookup.clean_text(payload.decode("utf-8-sig"))
+                if not synced:
+                    raise ValueError("Empty or promotional sidecar")
                 return LyricsResult(
                     IdentityStatus.IDENTIFIED,
                     plain=_plain_from_lrc(synced),
@@ -386,7 +389,7 @@ def local_lyrics(media: MediaRef) -> LyricsResult | None:
                     attribution=str(sidecar),
                     retrieved_at=time.time(),
                 )
-    except (OSError, UnicodeError):
+    except (OSError, ValueError):
         pass
     try:
         audio = MutagenFile(path)
@@ -403,13 +406,13 @@ def local_lyrics(media: MediaRef) -> LyricsResult | None:
                         synced_candidates.append(synced)
                     if plain:
                         plain_candidates.append(plain)
-                elif "syncedlyrics" in key_text or "synced_lyrics" in key_text:
+                elif ("syncedlyrics" in key_text or "synced_lyrics" in key_text) and "unsynced" not in key_text:
                     synced_candidates.extend(_tag_text_values(value))
                 elif "lyrics" in key_text or key_text.startswith("uslt"):
                     plain_candidates.extend(_tag_text_values(value))
-            if synced_candidates or plain_candidates:
-                synced = synced_candidates[0] if synced_candidates else None
-                plain = plain_candidates[0] if plain_candidates else None
+            synced = next(filter(None,map(lyric_lookup.clean_text,synced_candidates)),None)
+            plain = next(filter(None,map(lyric_lookup.clean_text,plain_candidates)),None)
+            if synced or plain:
                 return LyricsResult(
                     IdentityStatus.IDENTIFIED,
                     plain=plain or (_plain_from_lrc(synced) if synced else None),
@@ -424,11 +427,14 @@ def local_lyrics(media: MediaRef) -> LyricsResult | None:
 
 
 class LRCLIBClient:
-    def __init__(self, *, session=None, timeout: float = 15):
+    def __init__(self, *, session=None, timeout: float = 7):
         self.session = session or requests.Session()
         self.timeout = timeout
+        self._retry_at = 0.0
 
     def _get(self, endpoint: str, params: dict[str, Any]) -> Any:
+        if time.monotonic() < self._retry_at:
+            raise requests.HTTPError("Lyrics provider is cooling down")
         response = self.session.get(
             f"{LRCLIB_URL}/{endpoint}", params=params, headers={"User-Agent": USER_AGENT},
             timeout=self.timeout, stream=True,
@@ -436,6 +442,16 @@ class LRCLIBClient:
         try:
             if response.status_code == 404:
                 return None
+            if response.status_code == 429:
+                from email.utils import parsedate_to_datetime
+                import random
+                raw = str(getattr(response, "headers", {}).get("Retry-After","60"))
+                try:
+                    delay = int(raw) if raw.isdigit() else parsedate_to_datetime(raw).timestamp()-time.time()
+                except (TypeError,ValueError,OverflowError):
+                    delay = 60
+                self._retry_at = time.monotonic() + min(86400, max(1, delay)) + random.uniform(.1, 1)
+                raise requests.HTTPError("Lyrics provider rate limit")
             response.raise_for_status()
             headers = getattr(response, "headers", {})
             declared = headers.get("Content-Length") if hasattr(headers, "get") else None
@@ -488,26 +504,16 @@ class LRCLIBClient:
             identity_confidence=confidence,
         )
 
-    def find(self, identity: TrackIdentity) -> LyricsResult:
-        if not identity.title or not identity.artist:
-            return LyricsResult(IdentityStatus.NO_LYRICS, provider="LRCLIB")
-        exact = {
-            "track_name": identity.title,
-            "artist_name": identity.artist,
-            "album_name": identity.album or "",
-            "duration": round(identity.duration) if identity.duration is not None else 0,
-        }
+    def find(self, identity: TrackIdentity, *, manual: bool = False) -> LyricsResult:
         try:
-            payload = self._get("get", exact)
-            if payload and (payload.get("plainLyrics") or payload.get("syncedLyrics")):
-                return self._result(payload, identity.confidence)
-            results = self._get("search", {"track_name": identity.title, "artist_name": identity.artist}) or []
-            for candidate in results:
-                if candidate.get("plainLyrics") or candidate.get("syncedLyrics"):
-                    return self._result(candidate, identity.confidence)
-        except (requests.RequestException, ValueError, AttributeError):
-            return LyricsResult(IdentityStatus.OFFLINE, provider="LRCLIB")
-        return LyricsResult(IdentityStatus.NO_LYRICS, provider="LRCLIB")
+            return lyric_lookup.lookup(self,identity,manual=manual)
+        except (requests.RequestException,ValueError,AttributeError,TypeError):
+            if self._retry_at > time.monotonic():
+                return lyric_lookup.unavailable("Lyrics service is busy. Retry in about "
+                                                f"{math.ceil(self._retry_at-time.monotonic())} seconds.",
+                                                IdentityStatus.OFFLINE)
+            return lyric_lookup.unavailable("Could not reach the lyrics service. Try again or use a local .lrc file.",
+                                            IdentityStatus.OFFLINE)
 
 
 class IdentificationService:
@@ -659,17 +665,21 @@ class IdentificationService:
                 )
         return identity
 
+    def search_lyrics(self, identity: TrackIdentity) -> LyricsResult:
+        return self.lrclib.find(identity, manual=True)
+
     def lyrics(self, media: MediaRef, identity: TrackIdentity, refresh: bool = False) -> LyricsResult:
-        local = local_lyrics(media)
+        local = lyric_lookup.cleaned(local_lyrics(media))
         if local:
             return local
+        identity = lyric_lookup.local_identity(self,media,identity)
         cache_key = identity.recording_mbid or hashlib.sha256(
             f"{identity.artist}\0{identity.title}\0{identity.album}\0{identity.duration}".encode()
         ).hexdigest()
         if not refresh:
             row = self.database.fetchone("SELECT * FROM lyrics_cache WHERE cache_key=?", (cache_key,))
-            if row:
-                return LyricsResult(
+            if row and row["status"] == IdentityStatus.IDENTIFIED.value:
+                cached = lyric_lookup.cleaned(LyricsResult(
                     status=IdentityStatus(row["status"]),
                     plain=row["plain_lyrics"],
                     synced=row["synced_lyrics"],
@@ -678,8 +688,12 @@ class IdentificationService:
                     retrieved_at=row["retrieved_at"],
                     attribution=f"Lyrics provided by {row['provider']}",
                     identity_confidence=row["identity_confidence"],
-                )
+                ))
+                if cached:
+                    return cached
         result = self.lrclib.find(identity)
+        if result.status != IdentityStatus.IDENTIFIED:
+            return result
         with self.database.transaction() as connection:
             connection.execute(
                 "INSERT INTO lyrics_cache(cache_key, status, provider, plain_lyrics, synced_lyrics, provider_id, "

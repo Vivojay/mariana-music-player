@@ -62,7 +62,7 @@ function visibleHotspotSteps(hotspots: PlaybackHotspots, duration: number) {
     const start = Math.max(0, bin.start_seconds / duration * 1000)
     const end = Math.min(1000, bin.end_seconds / duration * 1000)
     const height = Math.min(28, Math.max(0, bin.intensity * 28))
-    return end > start && height > 0 ? [{ start, end, y: 30 - height }] : []
+    return end > start && height > 0 && bin.seek_destinations > 0 ? [{ start, end, y: 30 - height }] : []
   })
 }
 
@@ -71,7 +71,9 @@ export function hotspotAreaPoints(hotspots: PlaybackHotspots, duration: number):
   if (steps.length === 0) return ''
   const points = ['0,30']
   for (const { start, end, y } of steps) {
-    points.push(`${start},30`, `${start},${y}`, `${end},${y}`, `${end},30`)
+    const x = (end + start) / 2
+    const w = Math.min(1.65, (end - start) * .2)
+    points.push(`${x - w},30`, `${x - w},${y}`, `${x + w},${y}`, `${x + w},30`)
   }
   points.push('1000,30')
   return points.join(' ')
@@ -81,23 +83,30 @@ export function hotspotEnvelopePath(hotspots: PlaybackHotspots, duration: number
   const steps = visibleHotspotSteps(hotspots, duration)
   if (steps.length === 0) return ''
 
-  const edges: { x: number; y: number }[] = []
-  for (const [index, step] of steps.entries()) {
-    if (step.y !== steps[index - 1]?.y || steps[index - 1]?.end !== step.start) {
-      edges.push({ x: step.start, y: step.y })
-    }
-    if (steps[index + 1]?.start !== step.end) edges.push({ x: step.end, y: 30 })
-  }
-
-  // Keep plateaus and empty stretches. Round only a narrow band around each change.
-  const radius = hotspots.bin_seconds / duration * 1000 * .18
+  // Join neighbouring centres with horizontal tangents. Empty stretches return
+  // to zero within a little over one bin, preserving isolated peaks and gaps.
+  const radius = Math.min(42, hotspots.bin_seconds / duration * 1350)
+  const nodes = steps.map(s => ({ x: (s.start + s.end) / 2, y: s.y }))
   let path = 'M0,30'
-  let y = 30
-  for (const [index, edge] of edges.entries()) {
-    const left = edge.x - Math.min(radius, (edge.x - (edges[index - 1]?.x ?? 0)) / 2)
-    const right = edge.x + Math.min(radius, ((edges[index + 1]?.x ?? 1000) - edge.x) / 2)
-    path += ` L${left},${y} C${edge.x},${y} ${edge.x},${edge.y} ${right},${edge.y}`
-    y = edge.y
+  let x = 0, y = 30
+  for (let i = 0; i < nodes.length; i++) {
+    const point = nodes[i]
+    const next = nodes[i + 1]
+    if (y === 30) {
+      x = Math.max(x, point.x - radius)
+      path += ` L${x},30`
+    }
+    const mid = (x + point.x) / 2
+    path += ` C${mid},${y} ${mid},${point.y} ${point.x},${point.y}`
+    x = point.x
+    y = point.y
+    if (!next || next.x - x > 1.25 * radius) {
+      const end = Math.min(1000, x + radius, next ? (x + next.x) / 2 : 1000)
+      const bend = (x + end) / 2
+      path += ` C${bend},${y} ${bend},30 ${end},30`
+      x = end
+      y = 30
+    }
   }
   return `${path} L1000,30 Z`
 }

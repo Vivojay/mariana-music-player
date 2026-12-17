@@ -19,13 +19,13 @@ from typing import Literal, TypedDict
 from .database import MarianaDatabase
 
 PlaybackAction = Literal["play", "pause", "seek"]
-PlaybackOrigin = Literal["cli", "desktop", "mini-player", "automatic", "recovery", "system"]
+PlaybackOrigin = Literal["cli", "desktop", "web", "mini-player", "automatic", "recovery", "system"]
 PlayKind = Literal["start", "resume"]
 Scaling = Literal["linear", "log1p"]
 
-USER_INTEREST_ORIGINS = frozenset({"cli", "desktop", "mini-player"})
+USER_INTEREST_ORIGINS = frozenset({"cli", "desktop", "web", "mini-player"})
 VALID_ACTIONS = frozenset({"play", "pause", "seek"})
-VALID_ORIGINS = frozenset({"cli", "desktop", "mini-player", "automatic", "recovery", "system"})
+VALID_ORIGINS = frozenset({"cli", "desktop", "web", "mini-player", "automatic", "recovery", "system"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -304,7 +304,7 @@ class LocalPlaybackEvents:
         parameters: list[object] = [stable_id]
         origin_filter = ""
         if not include_automatic:
-            origin_filter = " AND origin IN (?, ?, ?)"
+            origin_filter = " AND origin IN (" + ",".join("?" for _ in USER_INTEREST_ORIGINS) + ")"
             parameters.extend(sorted(USER_INTEREST_ORIGINS))
         action_filter = " AND action='seek'" if seeks_only else ""
         rows = self.database.fetchall(

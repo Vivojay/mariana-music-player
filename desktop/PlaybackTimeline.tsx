@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react'
+import { useId, useLayoutEffect, useRef } from 'react'
 import { timelineChapters, validateSeekIntent } from './playbackSeek'
 import { SeekTimeline } from './SeekTimeline'
 import { hotspotAreaPoints, hotspotEnvelopePath } from './playbackHotspots'
@@ -61,6 +61,7 @@ export function PlaybackTimeline({
   const bufferedEndPercent = progress !== null && duration !== null && duration > 0 && bufferedSeconds !== null
     ? Math.min(100, Math.max(progress, ((status.position_seconds + Math.max(0, bufferedSeconds)) / duration) * 100))
     : null
+  const areaId = useId().replace(/:/g, '') + '-seek-area'
   const activeHotspots = hotspots?.media_id === status.media_id ? hotspots : null
   const hotspotPoints = duration !== null && activeHotspots ? hotspotAreaPoints(activeHotspots, duration) : ''
   const hotspotEnvelope = duration !== null && activeHotspots ? hotspotEnvelopePath(activeHotspots, duration) : ''
@@ -131,9 +132,15 @@ export function PlaybackTimeline({
         <svg className="playback-hotspots" viewBox="0 0 1000 30" preserveAspectRatio="none"
           role="img" aria-label="Personal interaction hotspots">
           <title>Personal interaction hotspots based on your deliberate seek destinations</title>
-          <path d={hotspotEnvelope} fillOpacity=".22" stroke="var(--accent)" strokeOpacity=".42"
-            strokeWidth=".75" vectorEffect="non-scaling-stroke" />
-          <polygon points={hotspotPoints} fillOpacity=".78" />
+          <defs>
+            <linearGradient id={areaId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="var(--accent)" stopOpacity=".93" />
+              <stop offset="100%" stopColor="var(--accent)" stopOpacity=".19" />
+            </linearGradient>
+          </defs>
+          <path d={hotspotEnvelope} fill={`url(#${areaId})`} stroke="var(--accent)" strokeOpacity=".96"
+            strokeWidth="1.25" vectorEffect="non-scaling-stroke" />
+          <polygon points={hotspotPoints} fill="white" fillOpacity=".78" />
         </svg>
       )}
       <progress
@@ -180,6 +187,10 @@ export function PlaybackTimeline({
               }}
             />
           )}
+          {chapterMarkers.filter(marker => marker.liked).map(marker => (
+            <span key={'liked-' + marker.index} className="liked-segment"
+              style={{ left: marker.start_percent + '%', width: (marker.end_percent - marker.start_percent) + '%' }} />
+          ))}
           {chapterMarkers.filter((marker) => marker.start_percent > 0).map((marker) => (
             <span
               key={`${marker.index}-${marker.start_percent}`}

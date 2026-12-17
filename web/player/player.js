@@ -178,6 +178,7 @@ const strudelStudio = globalThis.MarianaStrudel.mount(el, async file => {
 function updateTime() {
   clipStudio.sync();
   const d = audio.duration;
+  if (el('seek').dataset.preview === String(generation)) { karaoke.tick(); return; }
   el('elapsed').textContent = time(audio.currentTime); el('duration').textContent = time(d);
   el('seek').disabled = !Number.isFinite(d) || d <= 0;
   el('seek').value = d > 0 ? 100 * audio.currentTime / d : 0;
@@ -196,8 +197,10 @@ function rememberPosition() {
   if (current && audio.readyState >= 1) { current.pos = audio.ended ? 0 : audio.currentTime; persist(); }
 }
 async function select(item, autoplay, pictureMode='auto') {
+  engagement.reset();
   const seq = ++generation; rememberPosition(); current = null; audio.pause();
   audio.removeAttribute('src'); audio.load();
+  engagement.update();
   if (objectURL) URL.revokeObjectURL(objectURL);
   objectURL = ''; lastSavedSecond = -1; current = item; showTranscript(item);
   void recordingCanvas?.select(item);
@@ -275,6 +278,111 @@ function browserPlays() {
 }
 let recordedGeneration = -1;
 let sessionPlays = [];
+/* The browser-only player owns its own profile. Retain the existing history policy. */
+const engagement = (() => {
+  let row, position, mark, rate, savedAt, active = false;
+  const scratch = new Map();
+  const peakKey = () => prefsKey + '.seek-peaks.' + current.id;
+  function peaks() {
+    if (!current) return {};
+    if (scratch.has(current.id)) return scratch.get(current.id);
+    if (!current.tabOnly) {
+      try { return JSON.parse(localStorage.getItem(peakKey())) || {}; } catch { /* No saved bins. */ }
+    }
+    return {};
+  }
+  function sample(flush = false) {
+    const now = performance.now();
+    if (row && active && current?.id === row.item.id && !audio.seeking) {
+      const delta = Math.min((now-mark)/1000, (audio.currentTime-position)/rate);
+      if (Number.isFinite(delta) && delta > 0) row.seconds += delta;
+    }
+    mark = now; position = audio.currentTime; rate = audio.playbackRate || 1;
+    if (!row || (!flush && now-savedAt < 4000)) return;
+    savedAt = now;
+    if (sessionPlays.includes(row)) return;
+    const history = browserPlays();
+    const stored = history.find(item => item.key === row.key);
+    if (!stored) return;
+    stored.seconds = row.seconds;
+    try { localStorage.setItem(historyKey,JSON.stringify(history)); }
+    catch { if (current) status('Browser storage is full. Listening time may be incomplete.'); }
+  }
+  function page({media_id,offset}) {
+    sample(true);
+    const entries = allBrowserPlays().filter(r=>r.item.id===media_id && Number.isFinite(r.seconds));
+    const bin_seconds = Math.max(1, (audio.duration || 0)/120);
+    const values = Object.entries(peaks()).filter(([i,n])=>Number.isInteger(+i)&&+i>=0&&+i<120&&Number.isFinite(n)&&n>0);
+    const max = Math.log1p(Math.max(1,...values.map(([,n])=>n)));
+    return {count:entries.length,seconds:entries.reduce((sum,r)=>sum+r.seconds,0),capture:Boolean(saved.trackPeaks),
+      plays:entries.slice(offset,offset+20).map(r=>({started:r.at/1000,seconds:r.seconds})),
+      bin_seconds,bins:values.map(([i,n])=>({start_seconds:+i*bin_seconds,end_seconds:(+i+1)*bin_seconds,
+        seek_destinations:n,intensity:Math.log1p(n)/max}))};
+  }
+  const tools = globalThis.MarianaListeningTools?.(el('seek'),time,page,{portable:true,prefix:prefsKey,
+    art:{
+      load:async key => globalThis.MarianaArt.localCover(memoryFiles.get(key) || await storedFile('get',key)),
+      transport:kind => el(kind === 'toggle' ? 'play' : kind).click(),
+      seek:sec => deliberate(sec,true),
+    },
+  });
+  tools?.share(true);
+  function update() {
+    const duration = audio.duration, seekable = Number.isFinite(duration) && duration > 0;
+    el('browser-replay').disabled = !current || !seekable;
+    let chapters = Array.isArray(current?.chapters) ? current.chapters : [];
+    for (const track of Array.from(audio.textTracks || [])) {
+      if (track.kind !== 'chapters') continue;
+      if (track.mode === 'disabled') track.mode = 'hidden';
+      if (track.cues?.length) { chapters = Array.from(track.cues); break; }
+    }
+    const chapter_markers = chapters.map((m,i)=>({start_time:m.start_time ?? m.startTime ?? m.start,
+      end_time:m.end_time ?? m.endTime ?? m.end ?? chapters[i+1]?.start_time ?? chapters[i+1]?.start ?? duration,
+      title:m.title || m.text || 'Chapter '+(i+1)}));
+    tools?.update({media_id:current?.id,occurrence:generation,chapter_markers,
+      key:current && !current.url ? current.id : null,temporary:current?.tabOnly,title:current?.title,artist:current?.by,
+      state:audio.paused ? 'paused':'playing',position_seconds:audio.currentTime,
+      queue_position:queue.indexOf(current)+1,queue_count:queue.length,
+      seekable,duration_seconds:seekable ? duration : null});
+  }
+  function stop() { sample(true); active = false; }
+  function resume() { active = false; sample(); active = !!row && !audio.paused && !audio.seeking; }
+  for (const event of ['pause','waiting','ended','error','seeking','emptied']) mediaEvent(event,stop);
+  mediaEvent('playing',resume);
+  mediaEvent('seeked',()=>{ if (audio.readyState >= 3) resume(); });
+  mediaEvent('timeupdate',()=>sample());
+  mediaEvent('ratechange',()=>sample());
+  for (const event of ['timeupdate','pause','play']) mediaEvent(event,update);
+  mediaEvent('durationchange',update);
+  mediaEvent('loadedmetadata',update);
+  window.addEventListener('pagehide',stop);
+  window.addEventListener('pageshow',()=>{ if (!audio.paused) resume(); });
+  function deliberate(value, snap=false) {
+    if (!current || !Number.isFinite(audio.duration) || !(audio.duration>0)) return seek(value);
+    const t = Math.max(0, Math.min(audio.duration,snap ? tools?.snap(value) ?? value : value));
+    stop();
+    seek(t);
+    if (!saved.trackPeaks) return;
+    const data = peaks();
+    const index = Math.max(0,Math.ceil(audio.duration / Math.max(1,audio.duration/120))-1);
+    const i = Math.min(index,Math.floor(t / Math.max(1,audio.duration/120)));
+    data[i] = (Number(data[i])||0)+1;
+    if (current.tabOnly) scratch.set(current.id,data);
+    else { try { localStorage.setItem(peakKey(),JSON.stringify(data)); } catch { scratch.set(current.id,data); } }
+    void tools?.refresh();
+  }
+  return {
+    update, deliberate,
+    reset(){ stop(); row = null; },
+    start(entry){ row=entry; savedAt=performance.now(); resume(); update(); void tools?.refresh(); },
+    report(){ sample(true); return allBrowserPlays().filter(r=>r.item.id===current?.id&&Number.isFinite(r.seconds)); },
+    hotspots(arg){
+      if (arg==='enable'||arg==='disable') { saved.trackPeaks=arg==='enable'; persist(); void tools?.refresh(); }
+      return saved.trackPeaks ? 'Seek tracking enabled.' : 'Seek tracking off. Run hotspots enable to record peaks.';
+    },
+  };
+})();
+
 function allBrowserPlays() { return [...sessionPlays, ...browserPlays()].sort((a,b) => b.at-a.at); }
 async function replayBrowserEntry(key) {
   const row = allBrowserPlays().find(entry => entry.key === key);
@@ -292,24 +400,25 @@ async function replayBrowserEntry(key) {
 const historyView = globalThis.MarianaListeningHistory?.mount(el('browser-listening-history'),(_, offset) => {
   const rows = allBrowserPlays();
   return {more:rows.length > offset+40, rows:rows.slice(offset,offset+40).map(row => ({
-    key:row.key,title:row.item.title,detail:[row.item.by,new Date(row.at).toLocaleString()].filter(Boolean).join(' · '),playable:true,
+    key:row.key,title:row.item.title,detail:[row.item.by,new Date(row.at).toLocaleString(),Number.isFinite(row.seconds) ? time(row.seconds)+" listened" : null].filter(Boolean).join(' · '),playable:true,
   }))};
 }, replayBrowserEntry);
 mediaEvent('playing', () => {
   if (!current || recordedGeneration === generation) return;
   recordedGeneration = generation;
   const {id:mediaId,title,by,url,video,spoken,tabOnly} = current;
-  const row = {key:id(), at:Date.now(), item:{id:mediaId,title,by,url,video,spoken,tabOnly}};
+  const row = {key:id(), at:Date.now(), seconds:0, item:{id:mediaId,title,by,url,video,spoken,tabOnly}};
   if (tabOnly) sessionPlays.unshift(row);
   else {
     try {localStorage.setItem(historyKey,JSON.stringify([row,...browserPlays()].slice(0,2000)));}
     catch {sessionPlays.unshift(row);}
   }
+  engagement.start(row);
   historyView?.refresh();
 });
 mediaEvent('play', () => { djStudio?.pause(); clipStudio.stopPreview(); strudelStudio.stopPreview(); el('play').textContent = 'Pause'; el('play').dataset.glyph = 'pause'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing'; });
 mediaEvent('pause', () => { el('play').textContent = 'Play'; el('play').dataset.glyph = 'play'; if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused'; rememberPosition(); });
-mediaEvent('ended', () => { rememberPosition(); move(1); });
+mediaEvent('ended', () => { recordedGeneration = -1; rememberPosition(); move(1); });
 mediaEvent('error', () => {
   if (!audio.getAttribute('src')) return;
   if (audio === localPicture) {
@@ -494,9 +603,22 @@ el('add-url').onsubmit = async event => { event.preventDefault();
   try { status(await addLink(el('url').value.trim(), el('source-kind').value === 'feed')); el('url').value = ''; }
   catch (err) { status(err.message); }
 };
-el('seek').oninput = () => seek(audio.duration * Number(el('seek').value) / 100);
-el('rew').onclick = () => seek(audio.currentTime - 15);
-el('fwd').onclick = () => seek(audio.currentTime + 30);
+el('seek').oninput = () => {
+  if (Number.isFinite(audio.duration)) {
+    el('seek').dataset.preview = String(generation);
+    el('elapsed').textContent = time(audio.duration * Number(el('seek').value) / 100);
+  }
+};
+el('seek').onchange = () => {
+  const slider = el('seek'), token = slider.dataset.preview;
+  delete slider.dataset.preview;
+  if (token === String(generation) && Number.isFinite(audio.duration))
+    engagement.deliberate(audio.duration * Number(slider.value) / 100,true);
+};
+el('seek').addEventListener('pointercancel', () => { delete el('seek').dataset.preview; updateTime(); });
+el('browser-replay').onclick = () => { if (current && Number.isFinite(audio.duration)) { seek(0); void play(); } };
+el('rew').onclick = () => engagement.deliberate(audio.currentTime - 15);
+el('fwd').onclick = () => engagement.deliberate(audio.currentTime + 30);
 el('play').onclick = () => audio.paused ? play() : audio.pause();
 el('previous').onclick = () => move(-1);
 el('next').onclick = () => move(1);
@@ -581,6 +703,13 @@ async function command(text) {
     case 'strudel': return strudelStudio.command(args);
     case 'karaoke': return karaoke.command(arg);
     case 'lyrics': if (args[0]?.toLowerCase() === 'voices') return karaoke.voices(); return 'Use lyrics voices for singer-labelled lyrics.';
+    case 'streams': {
+      const entries = engagement.report();
+      return entries.length ? time(entries.reduce((sum,r)=>sum+r.seconds,0)) + ' total · ' + entries.length + ' timed streams\n' +
+        entries.map(r => new Date(r.at).toLocaleString() + ' · ' + time(r.seconds)).join('\n') : 'No timed streams for this recording.';
+    }
+    case 'hotspots': return engagement.hotspots(args[0]);
+    case '..': if (!current || !Number.isFinite(audio.duration)) return 'Load a finite recording first.'; seek(0); await play(); break;
     case 'history': case 'recent': case 'recents': {
       const rows = allBrowserPlays();
       if (args[0] === 'play') {
@@ -699,10 +828,10 @@ async function command(text) {
       break;
     }
     case 'pause': audio.pause(); break;
-    case 'stop': audio.pause(); if (Number.isFinite(audio.duration)) seek(0); rememberPosition(); break;
+    case 'stop': audio.pause(); engagement.reset(); recordedGeneration = -1; if (Number.isFinite(audio.duration)) seek(0); rememberPosition(); break;
     case 'next': await move(1); break;
     case 'previous': await move(-1); break;
-    case 'seek': if (!arg || !Number.isFinite(Number(arg))) return 'Use seek SECONDS.'; seek(Number(arg)); break;
+    case 'seek': if (!arg || !Number.isFinite(Number(arg))) return 'Use seek SECONDS.'; engagement.deliberate(Number(arg)); break;
     case 'speed': if (![...el('rate').options].some(o => o.value===arg)) return 'Choose an available playback speed.'; el('rate').value=arg; el('rate').onchange(); break;
     case 'bookmark': el('bookmark').click(); break;
     case 'theme': if (!arg || !applyTheme(arg.toLowerCase())) return Object.keys(window.MARIANA_THEMES).join(', '); break;

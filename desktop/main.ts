@@ -461,13 +461,14 @@ function handleBackendEvent(event: BackendEvent) {
     if (!accepted) return
     const previousMediaId = playbackStatus?.media_id
     const previousState = playbackStatus?.state
+    const deltaSeconds = accepted.status.position_seconds - (playbackStatus?.position_seconds ?? 0)
     playbackEventTimestamp = accepted.timestamp
     playbackState = accepted.status.state
     playbackStatus = accepted.status
     if (accepted.status.media_id !== previousMediaId) {
       playbackHotspots = null
       scheduleHotspotRefresh(accepted.status.media_id)
-    } else if (accepted.status.media_id && accepted.status.state !== previousState) {
+    } else if (accepted.status.media_id && (accepted.status.state !== previousState || deltaSeconds < -.1 || deltaSeconds > 3)) {
       scheduleHotspotRefresh(accepted.status.media_id)
     }
     forwardedEvent = { ...event, payload: accepted.status }
@@ -1308,13 +1309,18 @@ function registerIpc() {
     return requestBackendControl('playback.start-queue', {}, playbackControlMessages)
   })
   ipcMain.handle('backend:homepage-media', (event, id: unknown) => {
-    if (!validateSender(event) || typeof id !== 'string' || !/^((follow:)?editorial:[a-f0-9]{20}|destination:[a-z0-9-]{1,64})$/.test(id)
+    if (!validateSender(event) || typeof id !== 'string' || !/^((related:)?(follow:)?editorial:[a-f0-9]{20}|destination:[a-z0-9-]{1,64})$/.test(id)
         || !homepageProjection?.online_enabled) return { ok: false }
     return requestBackendControl('homepage.media', { item_id: id }, homepageControlMessages, payload => {
       if (payload.pending === true) return { ok: true, pending: true }
       if (!Array.isArray(payload.players) || payload.players.length > 12 ||
           payload.players.some(value => typeof value !== 'string' || value.length > 600)) return { ok: false }
-      return { ok: true, players: payload.players }
+      const labels = Array.isArray(payload.labels) ? payload.labels.slice(0, payload.players.length).map(
+        value => typeof value === 'string' && value.length <= 192 && !/[<>\u0000-\u001f]/.test(value) ? value : ''
+      ) : []
+      const mediaStatus = typeof payload.mediaStatus === 'string' && /^[a-z]{2,14}$/.test(payload.mediaStatus)
+        ? payload.mediaStatus : undefined
+      return { ok: true, players: payload.players, mediaStatus, labels }
     })
   })
   const libraryMessages = {
@@ -1480,6 +1486,33 @@ function registerIpc() {
       default: return rejected
     }
   })
+  ipcMain.handle('backend:chapter-like', (event, mediaId: unknown, start: unknown, liked: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+      || typeof start !== 'number' || !Number.isFinite(start) || typeof liked !== 'boolean'
+      || !playbackStatus?.chapter_markers?.some(ch => ch.start_time === start)) {
+      return { ok: false, error: 'Select a current chapter.' }
+    }
+    return requestBackendControl('chapter.like', { media_id: mediaId, start, liked }, playbackControlMessages)
+  })
+  ipcMain.handle('backend:stream-times', (event, mediaId: unknown, offset: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+      || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > 1e8) {
+      return { ok: false, error: 'Invalid listening history request' }
+    }
+    return requestBackendControl('playback.streams', { media_id: mediaId, offset }, playbackControlMessages, payload => {
+      const data = payload.streams as Partial<import('./shared.js').StreamPage> | undefined
+      const valid = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+      if (!data || !valid(data.count) || !Number.isSafeInteger(data.count) || !valid(data.seconds)
+        || !Array.isArray(data.plays) || data.plays.length > 20 || mediaId !== playbackStatus?.media_id
+        || data.plays.some(r => !r || !valid(r.started) || r.started > 8.64e12 || !valid(r.seconds))) {
+        return { ok: false, error: 'Invalid stream data' }
+      }
+      return { ok: true, capture: payload.capture === true, streams: {
+        count: data.count, seconds: data.seconds, partial: data.partial === true,
+        plays: data.plays.map(({ started, seconds }) => ({ started, seconds })),
+      } }
+    })
+  })
   ipcMain.handle('backend:lyrics-status', (event) => {
     if (!validateSender(event)) return { ok: false, error: 'Invalid lyrics request' }
     return requestBackendControl('lyrics.status', {}, homepageControlMessages)
@@ -1492,6 +1525,18 @@ function registerIpc() {
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
       || typeof refresh !== 'boolean') return { ok: false, error: 'Current media changed; request lyrics again' }
     return requestBackendControl('lyrics.request', { media_id: mediaId, refresh }, homepageControlMessages)
+  })
+  ipcMain.handle('backend:lyrics-search', (event, mediaId: unknown, title: unknown, artist: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+      || typeof title !== 'string' || !title.trim() || title.length > 200
+      || typeof artist !== 'string' || artist.length > 200) return { ok: false, error: 'Check the current song and title.' }
+    return requestBackendControl('lyrics.search', { media_id: mediaId, title, artist }, homepageControlMessages)
+  })
+  ipcMain.handle('backend:lyrics-pick', (event, mediaId: unknown, choice: unknown, ticket: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+      || typeof choice !== 'number' || !Number.isInteger(choice) || choice < 1 || choice > 6
+      || typeof ticket !== 'number' || !Number.isSafeInteger(ticket)) return { ok: false, error: 'Search for lyrics again.' }
+    return requestBackendControl('lyrics.pick', { media_id: mediaId, choice, ticket }, homepageControlMessages)
   })
   ipcMain.handle('backend:lyrics-offset', (event, mediaId: unknown, offsetMs: unknown) => {
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id

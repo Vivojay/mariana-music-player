@@ -67,9 +67,9 @@ export function NowPlayingArtwork({ artwork, load }: { artwork: ArtworkStatus | 
     return () => { active = false }
   }, [key, load])
   const url = loaded && key === loaded.key ? loaded.url : null
-  return <span className="now-playing-cover" aria-hidden="true"
-    title={url ? 'Current track artwork' : artwork?.state === 'loading' ? 'Loading artwork' : 'Artwork unavailable'}>
-    {url ? <img src={url} alt="" /> : (
+  const description = url ? 'Current track artwork' : artwork?.state === 'loading' ? 'Loading cover art' : 'No cover art available'
+  return <span className="now-playing-cover" role="img" aria-label={description} title={description}>
+    {url ? <img src={url} alt="" onError={() => setLoaded(null)} /> : (
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5">
         <path d="M10 18V6l9-2v12M10 9l9-2" strokeLinecap="round" strokeLinejoin="round" />
         <ellipse cx="7" cy="18" rx="3" ry="2" /><ellipse cx="16" cy="16" rx="3" ry="2" />

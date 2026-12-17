@@ -156,7 +156,9 @@ export function PlaybackStatusBar({
   )
   const hasMedia = Boolean(status.media_id || status.title || status.artist)
   const title = status.title || (status.live ? 'Live stream' : hasMedia ? 'Media' : 'Nothing playing')
-  const displayTitle = status.artist ? `${status.artist} — ${title}` : title
+  const artistPrefix = title.normalize('NFC').split(/\s+[-–—]\s+/, 2)
+  const credited = artistPrefix.length === 2 && artistPrefix[0].trim().toLowerCase() === status.artist?.normalize('NFC').trim().toLowerCase()
+  const displayTitle = status.artist && !credited ? status.artist + ' — ' + title : title
   const canReplay = Boolean(status.media_id && status.finite && status.seekable && !status.live
     && !status.policy?.blocked && !['resolving', 'seeking', 'buffering', 'stopping', 'failed'].includes(status.state))
   const animateTitle = !reducedMotion && Boolean(status.media_id)
@@ -210,6 +212,10 @@ export function PlaybackStatusBar({
               }}
             />
           )}
+          {chapterMarkers.filter(marker => marker.liked).map(marker => (
+            <span key={'liked-' + marker.index} className="liked-segment"
+              style={{ left: marker.start_percent + '%', width: (marker.end_percent - marker.start_percent) + '%' }} />
+          ))}
           {chapterMarkers.filter((marker) => marker.start_percent > 0).map((marker) => (
             <span
               key={`${marker.index}-${marker.start_percent}`}
@@ -234,8 +240,13 @@ export function PlaybackStatusBar({
   return (
     <section className={`playback-status playback-status-${status.state || 'unknown'}`} aria-label="Playback status">
       <span className="playback-identity" title={displayTitle}>
-        {loadArtwork && status.media_id && <NowPlayingArtwork key={status.media_id} artwork={artwork ?? null} load={loadArtwork} />}
-        <NowPlayingTitle key={status.media_id ?? ''} title={displayTitle} animate={animateTitle} />
+        {loadArtwork && status.media_id && (
+          <button type="button" className="art-opener" aria-label="Open artwork" title="Open artwork"
+            onClick={() => window.dispatchEvent(new Event('mariana:open-art'))}>
+            <NowPlayingArtwork key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork} />
+          </button>
+        )}
+        <NowPlayingTitle key={'title:' + (status.media_id ?? '')} title={displayTitle} animate={animateTitle} />
         {source && <small className="playback-source">{source}</small>}
       </span>
 
@@ -251,7 +262,7 @@ export function PlaybackStatusBar({
         >
           <FavoriteHeart liked={favorite?.is_favorite === true} />
         </button>
-        {onReplay && <button type="button" className="playback-replay" aria-label="Replay current track"
+        {onReplay && <button type="button" className="playback-replay" data-still={reducedMotion} aria-label="Replay current track"
           title="Replay from the start (..)" disabled={replayDisabled || !canReplay} onClick={onReplay}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

@@ -114,6 +114,14 @@
     if (/^clip:https:\/\/(?:(?:www|cdn)\.brooklynvegan\.com|(?:media\.)?pitchfork\.com|daily\.bandcamp\.com)\/[a-z0-9/_.-]+\.(mp4|webm|mp3|ogg|m4a)$/i.test(key)) {
       return [/\.(mp4|webm)$/i.test(key) ? 'Video' : 'Audio', key.slice(5)];
     }
+    if (/^ytlist:(?:PL|UU|OLAK5uy_)[A-Za-z0-9_-]{10,64}$/.test(key))
+      return ['YouTube playlist', 'https://www.youtube-nocookie.com/embed/videoseries?playsinline=1&list=' + key.slice(7)];
+    if (/^scpath:[a-z0-9_-]{1,80}\/(?:sets\/)?[a-z0-9_-]{1,180}$/i.test(key))
+      return ['SoundCloud', 'https://w.soundcloud.com/player/?url=' + encodeURIComponent('https://soundcloud.com/' + key.slice(7))];
+    if (/^apple:[a-z]{2}:(?:(?:album|song):[1-9]\d{0,13}|playlist:pl\.[a-zA-Z0-9-]{6,80})$/.test(key)) {
+      const [, region, kind, ref] = key.split(':');
+      return ['Apple Music', 'https://embed.music.apple.com/' + region + '/' + kind + '/-/' + ref];
+    }
     const [, type, id] = key.split(':');
     if (/^youtube:[\w-]{11}$/.test(key))
       return ['YouTube', 'https://www.youtube-nocookie.com/embed/' + type + '?playsinline=1'];
@@ -121,7 +129,7 @@
       return ['Vimeo', 'https://player.vimeo.com/video/' + type + '?dnt=1'];
     if (/^bandcamp:(album|track):\d{1,14}$/.test(key))
       return ['Bandcamp', 'https://bandcamp.com/EmbeddedPlayer/' + type + '=' + id + '/size=large/artwork=small/transparent=true/'];
-    if (/^spotify:(album|track|playlist|episode):[a-zA-Z0-9]{22}$/.test(key))
+    if (/^spotify:(album|track|playlist|episode|show):[a-zA-Z0-9]{22}$/.test(key))
       return ['Spotify', 'https://open.spotify.com/embed/' + type + '/' + id];
     if (/^soundcloud:(tracks|playlists):\d{1,14}$/.test(key))
       return ['SoundCloud', 'https://w.soundcloud.com/player/?url=' + encodeURIComponent('https://api.soundcloud.com/' + type + '/' + id)];
@@ -136,7 +144,29 @@
 
   let current;
   function close() { current?.close(); }
-  async function show(title, link, load, external) {
+  const messages = new Map(Object.entries({
+    empty: 'This page has no supported public player in its markup or linked releases.',
+    blocked: 'The publisher restricted access to this page. Open the original to check availability.',
+    timeout: 'The publisher took too long to respond.',
+    redirect: 'The page redirects outside the supported sites.',
+    network: 'Mariana could not reach the publisher or the page is unavailable.',
+    size: 'This page exceeded the scan size limit.',
+    format: 'The publisher returned an unsupported page format.',
+    partial: 'Some linked releases could not be checked.',
+    parse: 'Mariana could not read this page.',
+    busy: 'Other media lookups are still running.',
+    stale: 'Refresh Home or check that online discovery is on.',
+    limit: 'The catalog search limit was reached. Try again in a minute.',
+    ambiguous: 'This headline does not identify a single artist clearly enough.',
+    nomatch: 'No matching artist or recording was found in the Apple Music India catalog.',
+    unsupported: 'The player format is unsupported in this version of Mariana.',
+    direct: 'From the publisher',
+    mixed: 'From the publisher and linked releases',
+    linked: 'From linked releases or performances',
+    related: 'Related music · Apple Music India · Matched by headline',
+    archive: 'Archive pick · The current page did not return a player'
+  }));
+  async function show(title, link, load, external, alternate) {
     close();
     const panel = current = element('dialog');
     panel.className = 'listening-room';
@@ -149,14 +179,29 @@
     state.setAttribute('role', 'status');
     const choices = element('nav'), stage = element('div');
     choices.setAttribute('aria-label', 'Media in this feature');
-    panel.append(header, state, choices, stage);
+    const origin = element('p'), actions = element('footer');
+    origin.className = 'listening-origin';
+    origin.hidden = true;
+    actions.className = 'listening-actions';
+    function action(text, run) {
+      const button = element('button', text);
+      button.type = 'button';
+      button.onclick = run;
+      actions.append(button);
+      return button;
+    }
+    panel.append(header, origin, state, choices, stage, actions);
+    if (alternate) {
+      const button = action(alternate.text, alternate.run);
+      button.title = alternate.hint;
+    }
     if (globalThis.MarianaPublisherViewer.publicUrl(link)) {
       const source = element('a', 'Open original ↗');
       source.href = link;
       source.rel = 'noopener noreferrer';
       source.target = '_blank';
       if (external) source.onclick = event => { event.preventDefault(); external(link); };
-      panel.append(source);
+      actions.append(source);
     }
     panel.addEventListener('close', () => {
       stage.querySelector('video,audio')?.pause();
@@ -167,15 +212,23 @@
     document.body.append(panel);
     panel.showModal();
     try {
-      const media = await load(() => panel.open && current === panel);
+      const result = await load(() => panel.open && current === panel, text => { state.textContent = text; });
+      const media = result.media || result;
       if (!panel.open || current !== panel) return;
       if (!media.length) {
-        state.textContent = 'No public player found. Check the original for listening options.';
+        state.textContent = messages.get(result.reason) || messages.get('empty');
+        if (['network', 'timeout', 'busy', 'parse', 'partial'].includes(result.reason)) {
+          const retry = action('Try again', () => show(title, link, load, external, alternate));
+          retry.disabled = true;
+          setTimeout(() => { retry.disabled = false; }, result.reason === 'busy' ? 1200 : 4200);
+        }
         return;
       }
       state.hidden = true;
       function play(index) {
-        const [name, url] = media[index];
+        const [name, url, label] = media[index];
+        origin.textContent = [messages.get(result.reason), label].filter(Boolean).join('  ·  ');
+        origin.hidden = !origin.textContent;
         state.hidden = true;
         const previous = stage.querySelector('video,audio');
         if (previous) previous.pause();
@@ -225,15 +278,19 @@
           stage.append(label);
         }
       }
-      if (media.length > 1) media.forEach(([name], i) => {
-        const button = element('button', name + ' · ' + (i + 1));
+      if (media.length > 1) media.forEach(([name, , label], i) => {
+        const button = element('button', label ? name + ' · ' + label : name + ' · ' + (i + 1));
+        if (label) button.title = label;
         button.type = 'button';
         button.onclick = () => play(i);
         choices.append(button);
       });
       play(0);
     } catch {
-      if (panel.open) state.textContent = 'The player is unavailable. Try opening the original.';
+      if (panel.open && current === panel) {
+        state.textContent = 'The player could not connect. Check the session and try again.';
+        action('Try again', () => show(title, link, load, external, alternate));
+      }
     }
   }
   function chart(index, external) {
@@ -241,16 +298,32 @@
     return show(title, 'https://music.apple.com/' + path,
       () => [['Apple Music', 'https://embed.music.apple.com/' + path]], external);
   }
-  function article(item, request, external) {
-    return show(item.title, item.link, async active => {
-      for (let attempt = 0; attempt < 24 && active(); attempt++) {
-        const response = await request(item.id);
-        if (!response?.ok) throw Error('Unavailable');
-        if (!response.pending) return (response.players || []).map(player).filter(Boolean);
+  function article(item, request, external, related = false) {
+    const alternate = /^(?:follow:)?editorial:/.test(item.id) ? {
+      text: related ? 'Back to publisher' : 'Related music · Apple Music',
+      hint: related ? 'Show the original player' : 'Search Apple Music India using the public headline',
+      run: () => article(item, request, external, !related)
+    } : null;
+    return show(item.title, item.link, async (active, update) => {
+      const start = performance.now();
+      while (active() && performance.now() - start < 16500) {
+        update(related ? 'Searching Apple Music India…' : performance.now() - start > 2000
+          ? 'Checking the page and linked players…' : 'Checking the publisher…');
+        const response = await request((related ? 'related:' : '') + item.id);
+        if (!response?.ok) return {media: [], reason: 'stale'};
+        if (!response.pending) {
+          const keys = Array.isArray(response.players) ? response.players.slice(0, 12) : [];
+          const media = keys.map((key, i) => {
+            const target = player(key);
+            const label = response.labels?.[i];
+            return target && [...target, typeof label === 'string' ? label.slice(0, 96) : ''];
+          }).filter(Boolean);
+          return {media, reason: keys.length && !media.length ? 'unsupported' : response.mediaStatus};
+        }
         await new Promise(resolve => setTimeout(resolve, 400));
       }
-      throw Error('Timed out');
-    }, external);
+      return {media: [], reason: 'timeout'};
+    }, external, alternate);
   }
   globalThis.MarianaListening = Object.freeze({titles:sets.map(row => row[0]), chart, article, close});
 })();

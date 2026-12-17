@@ -34,7 +34,8 @@
   const browserNotice = byId('native-browser-notice'), revoke = byId('native-revoke');
   const commands = [...document.querySelectorAll('#native-transport button, #paired-accounts button'), ...byId('native-command').querySelectorAll('input,button')];
   const consoleView = globalThis.MarianaPairedConsole?.mount(byId('native-console'));
-  const flow = globalThis.MarianaPairedFlow?.mount({byId, send:sendControl, clock});
+  const flow = globalThis.MarianaPairedFlow?.mount({byId, send:sendControl, clock,
+    coverRequest:key => api('current-image',token,{key}), streamRequest:data => api('stream-times',token,data)});
   const home = globalThis.MarianaPairedHome?.mount({
     root:byId('native-home-content'), request:() => api('homepage',token), submit:text => send(text,true),
     requestMedia:id => api('homepage-media',token,{id}),
@@ -127,7 +128,7 @@
       method:'POST', credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'same-origin', keepalive:path === 'close',
       headers:{'Content-Type':'application/json', Authorization:'Bearer ' + auth}, body:JSON.stringify(data), signal,
     });
-    if (path === 'homepage-image' && response.ok) return response.blob();
+    if (['homepage-image','current-image'].includes(path) && response.ok) return response.blob();
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Mariana could not complete this request.');
     return result;
@@ -481,7 +482,7 @@
       suggest();
       byId('pairing').hidden = true; byId('native-controls').hidden = false; note.textContent = '';
       capabilities = result;
-      flow?.setEnabled(result.controls === true);
+      flow?.setEnabled(result.controls === true, result.library === true);
       showPanel(panelAvailable('home') ? 'home' : 'commands',true);
       drawSession(result.session);
       consoleView?.focus();

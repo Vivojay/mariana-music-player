@@ -239,7 +239,7 @@ def official_news_link(value, source=None):
             return None
         host = url.hostname or ""
         if host.removeprefix("www.") == "pitchfork.com":
-            good = (source in {None, "Pitchfork"} and re.fullmatch(r"/news/[^/]+/?", url.path))
+            good = (source in {None, "Pitchfork"} and re.fullmatch(r"/(?:news|story)/[^/]+/?", url.path))
         elif host.removeprefix("www.") == "brooklynvegan.com":
             good = (source in {None, "BrooklynVegan"} and re.fullmatch(r"/[a-z0-9][a-z0-9%_-]{3,}/?", url.path, re.I)
                     and url.path.rstrip("/") not in {"/feed", "/category", "/about", "/contact"})

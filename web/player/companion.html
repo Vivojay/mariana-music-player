@@ -12,7 +12,7 @@
   <link rel="stylesheet" href="/companion-collections.css">
   <link rel="stylesheet" href="/companion.css">
   <link rel="stylesheet" href="/companion-console.css">
-  <link rel="stylesheet" href="/library-view.css"><script src="/library-view.js" defer></script>
+  <link rel="stylesheet" href="/library-view.css"><script src="/art-stage.js" defer></script><script src="/library-view.js" defer></script>
   <link rel="stylesheet" href="/editorial-home.css"><link rel="stylesheet" href="/publisher-viewer.css">
   <link rel="stylesheet" href="/terminal-xterm.css"><link rel="stylesheet" href="/terminal-chrome.css">
   <script src="/terminal-xterm.js" defer></script><script src="/terminal-transcript.js" defer></script>
@@ -56,6 +56,9 @@
         <button type="button" id="native-play-pause" data-command="p" data-glyph="play" class="primary">Play / pause</button>
         <button type="button" data-command="seek +10s" aria-label="Forward 10 seconds">+10 s</button>
         <button type="button" data-command=".next" data-glyph="next" aria-label="Next" title="Next track">Next</button>
+        <button type="button" id="paired-replay" data-command=".." aria-label="Replay current track" title="Replay from the start (..)" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a9 9 0 1 1 2.3 8M3 4v6h6"/></svg>
+        </button>
       </div>
       <nav id="native-flow-nav" aria-label="Flow sections">
         <span class="rail-title" aria-hidden="true">Browse</span>

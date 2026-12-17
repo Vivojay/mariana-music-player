@@ -46,3 +46,19 @@
 .listening-room label { display: flex; align-items: center; gap: .5rem; }
 .listening-room label input { width: auto; min-height: 0; accent-color: var(--accent); }
 .listening-room > a { display: inline-block; margin-top: .65rem; }
+
+.listening-room .listening-origin {
+  margin: 0 0 .75rem; color: var(--muted, inherit); font-size: .9rem; overflow-wrap: anywhere;
+}
+.listening-room .listening-actions {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .6rem 1rem; margin-top: .85rem;
+}
+.listening-room .listening-actions a { margin-inline-start: auto; font-size: .9rem; }
+.listening-room nav:not(:empty) {
+  flex-wrap: wrap; max-height: 8.6rem; overflow-y: auto; padding: .15rem;
+}
+.listening-room :is(nav, .listening-actions) button {
+  max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.listening-room nav button[aria-pressed=true] { border-color: currentColor; }
+.listening-room .listening-actions button:disabled { opacity: .55; cursor: wait; }
