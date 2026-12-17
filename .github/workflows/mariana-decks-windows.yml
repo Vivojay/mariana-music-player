@@ -32,12 +32,8 @@ jobs:
       - name: Prepare source archive
         shell: pwsh
         run: |
-          git -C decks-source apply --check "$PWD/packaging/decks/native-live-load.patch"
-          if ($LASTEXITCODE -ne 0) { throw "The native loader patch did not match the pinned source." }
-          git -C decks-source apply "$PWD/packaging/decks/native-live-load.patch"
-          if ($LASTEXITCODE -ne 0) { throw "Could not apply the native loader." }
           python packaging/decks/prepare_source.py decks-source
-          if ($LASTEXITCODE -ne 0) { throw "Could not prepare companion branding." }
+          if ($LASTEXITCODE -ne 0) { throw "Could not prepare the pinned Mixxx source." }
           Copy-Item packaging/decks/windows-build.cmd decks-source/windows-build.cmd
           New-Item -ItemType Directory -Path candidate | Out-Null
           git -C decks-source add -A
@@ -62,6 +58,13 @@ jobs:
           $exe = Join-Path $stage mixxx.exe
           $product = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductName
           if ($product -ne 'Mariana Decks') { throw "Unexpected companion executable branding: $product" }
+          foreach ($skin in 'MarianaStudio', 'MarianaDreamscape') {
+            foreach ($file in 'skin.xml', 'style.qss', 'ATTRIBUTION.txt') {
+              if (-not (Test-Path -LiteralPath "$stage/skins/$skin/$file" -PathType Leaf)) {
+                throw "Missing packaged Decks skin file: $skin/$file"
+              }
+            }
+          }
           Copy-Item decks-source/LICENSE $stage
           Copy-Item decks-source/README-Mariana-Decks.md $stage
           Add-Type -AssemblyName System.IO.Compression.FileSystem
