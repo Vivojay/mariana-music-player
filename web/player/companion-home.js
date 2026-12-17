@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  function mount({root, request, submit, requestArtwork, requestMedia}) {
+  function mount({root, request, submit, requestArtwork, requestMedia, openCollection, canOpenCollection}) {
     if (!root) return null;
     let visible = false, busy = false, hostBusy = false, timer, model, modelKey, generation = 0;
 
@@ -81,7 +81,27 @@
     const front = globalThis.MarianaEditorialFlow.mount(root, {controls, selection:feedback});
 
     const validChoiceId = value => typeof value === 'string' && value.length <= 128 &&
-      /^(release|catalogue):[A-Za-z0-9_.:-]+$/.test(value);
+      /^(?:(?:release|catalogue):[A-Za-z0-9_.:-]+|local:[a-f0-9]{20}|local-summary:favorites)$/.test(value);
+
+    const collections = new Map([
+      ['local-summary:library', 'library'], ['local-summary:queue', 'queue'], ['local-summary:playlists', 'playlists'],
+    ]);
+
+    function selectCard(item) {
+      const target = collections.get(item.id);
+      if (target && openCollection && canOpenCollection?.(target)) {
+        const button = make('button', `Open ${target}`);
+        button.type = 'button';
+        button.onclick = () => openCollection(target);
+        return button;
+      }
+      if (!item.selectable || !validChoiceId(item.id)) return null;
+      const label = item.kind === 'station' ? 'Listen live' :
+        item.id.startsWith('catalogue:') ? 'Browse episodes' :
+        item.id === 'local-summary:favorites' ? 'Open rated media' :
+        item.id.startsWith('local:') ? 'Play or queue' : 'Find playable versions';
+      return action(label, `home pick ${item.id}`);
+    }
 
     function drawDiscovery() {
       discovery.replaceChildren();
@@ -93,9 +113,9 @@
       const known = model.sections.some(section => section.items.some(item => item.id === itemId && item.selectable));
       if (!known) return;
       discovery.append(make('h3', title), make('p', message), action('Close selection', 'home cancel'));
-      if (page > 0) discovery.append(action('Previous episodes', `home pick ${itemId} ${page}`));
+      if (page > 0) discovery.append(action('Previous page', `home pick ${itemId} ${page}`));
       if (hasMore && Number.isSafeInteger(page) && page >= 0 && page < 7) {
-        discovery.append(action('More episodes', `home pick ${itemId} ${page + 2}`));
+        discovery.append(action('Next page', `home pick ${itemId} ${page + 2}`));
       }
       const list = make('ol', '', 'paired-home-choice-list');
       for (const row of selection.rows || []) {
@@ -139,9 +159,7 @@
         requestMedia,
         beforeDraw: startArtwork,
         artwork: (node,key,isLogo) => void addArtwork(node,key,isLogo),
-        select: item => item.selectable && validChoiceId(item.id)
-          ? action(item.kind === 'station' ? 'Live station' : item.id.startsWith('catalogue:') ? 'Browse episodes' : 'Find playable versions',
-            `home pick ${item.id}`) : null,
+        select: selectCard,
       });
     }
 

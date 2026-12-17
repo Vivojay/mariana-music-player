@@ -735,6 +735,8 @@ def _saved_home_action(command, selection_id):
     if len(words) < 2 or words[0].casefold() != "home":
         return False
     route = words[1].casefold()
+    if route == "picks":
+        return True  # The native list now includes saved recordings even when offline.
     if route == "pick" and len(words) >= 3:
         item_id = words[2]
     elif route in {"choices", "versions", "play", "queue", "cancel"}:

@@ -1349,6 +1349,7 @@ class HomepageService:
     now: Callable[[], float] = time.time
     cache_ttl_seconds: float = DEFAULT_CACHE_TTL_SECONDS
     cache_max_age_seconds: float = DEFAULT_CACHE_MAX_AGE_SECONDS
+    local_target: Callable[[str], tuple[str, str] | None] = field(default=lambda _item_id: None)
 
     def __post_init__(self) -> None:
         self._lock = threading.RLock()
@@ -1391,8 +1392,16 @@ class HomepageService:
             raw.get("schema_version") != HOMEPAGE_SCHEMA_VERSION
             or (
                 raw.get("sources") != self._provider_sources()
-                and not (raw.get("sources") == [BandcampDailyProvider.source_name, ListenBrainzFreshReleasesProvider.source_name]
-                         and all(source in self._provider_sources() for source in NEWS_FEEDS))
+                and not (
+                    raw.get("sources") in (
+                        [BandcampDailyProvider.source_name, ListenBrainzFreshReleasesProvider.source_name],
+                        [BandcampDailyProvider.source_name, ListenBrainzFreshReleasesProvider.source_name, "Pitchfork"],
+                    )
+                    and self._provider_sources() == [
+                        BandcampDailyProvider.source_name, ListenBrainzFreshReleasesProvider.source_name,
+                        "Pitchfork", "BrooklynVegan",
+                    ]
+                )
             )
             or isinstance(fetched_at, bool)
             or not isinstance(fetched_at, (int, float))
@@ -1570,6 +1579,11 @@ class HomepageService:
 
     def release_target(self, item_id: str) -> tuple[str, str] | None:
         """Bind an eligible current card without trusting a renderer-supplied URL."""
+        if item_id.startswith("local:") or item_id == "local-summary:favorites":
+            with self._lock:
+                if self._closed:
+                    return None
+            return self.local_target(item_id)
         with self._lock:
             if self._closed or not self.configuration.online_enabled:
                 return None

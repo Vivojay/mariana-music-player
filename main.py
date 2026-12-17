@@ -1495,15 +1495,16 @@ def _homepage_local_content():
     }
 
 
-def _home_selection_source(item_id):
+def _home_local_target(item_id):
     if item_id == 'local-summary:favorites':
         return (item_id, item_id) if PREFERENCES.list_rated(limit=1) else None
     if item_id.startswith('local:'):
         return (item_id, item_id) if item_id in _home_recordings() else None
-    return HOMEPAGE.release_target(item_id)
+    return None
 
 
 HOMEPAGE = HomepageService(
+    local_target=_home_local_target,
     configuration=_configured_homepage(SETTINGS),
     local_loader=_homepage_local_content,
     cache_load=lambda: DATABASE.get_state(HOMEPAGE_CACHE_STATE_KEY),
@@ -1531,7 +1532,7 @@ def _home_media(item_id):
 CATALOGUE_READER = CatalogueReader()
 DISCOVERY = DiscoverySelection(
     catalog=ALBUMS,
-    source=_home_selection_source,
+    source=HOMEPAGE.release_target,
     apply=lambda media, intent: _apply_discovery_selection(media, intent),
     unavailable=lambda media: _discovery_unavailable(media),
     on_update=lambda payload: _emit_discovery_event('discovery', payload),
@@ -8730,7 +8731,7 @@ def _catalogue_choices(identifier, cancelled):
         raise ValueError('Catalogue selection is unavailable')
     if entry.kind == 'programme':
         choices = CATALOGUE_READER.episodes(entry, cancelled)
-    elif entry.kind == 'station' and entry.station_id:
+    elif entry.kind == 'station' and (entry.endpoint or entry.station_id):
         if entry.endpoint:
             endpoints = [entry.endpoint]
         else:

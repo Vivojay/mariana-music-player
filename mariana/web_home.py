@@ -78,8 +78,11 @@ def browser_homepage(home, share_library=False, picker=None):
             title = _plain_text(card.get("title"), maximum=240)
             if not title or not isinstance(card_id, str) or not CARD_ID.fullmatch(card_id):
                 continue
-            selectable = bool(enabled and card_id.startswith(("release:", "catalogue:"))
-                              and home.release_target(card_id) is not None)
+            local = card_id.startswith("local:") or card_id == "local-summary:favorites"
+            allowed = (share_library and section["key"] == "local") if local else (
+                enabled and card_id.startswith(("release:", "catalogue:"))
+            )
+            selectable = bool(allowed and home.release_target(card_id) is not None)
             if selectable:
                 published.add(card_id)
             image = card.get("image_key")

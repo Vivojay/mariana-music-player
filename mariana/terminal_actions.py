@@ -51,15 +51,11 @@ def run_release_picker(
     operation = arguments[0].casefold()
     if operation == "picks":
         snapshot = home.snapshot()
-        if not snapshot["online_enabled"]:
-            write("Online discovery is off. Use home online enable to inspect playable cards.")
-            return []
         terms = [term.casefold() for term in arguments[1:]]
         cards = [
             item for section in snapshot["sections"]
             for item in section["items"]
-            if item["id"].startswith(("release:", "catalogue:"))
-            and all(term in f"{item['title']} {item['source']} {section['title']}".casefold() for term in terms)
+            if all(term in f"{item['title']} {item['source']} {section['title']}".casefold() for term in terms)
             and home.release_target(item["id"]) is not None
         ]
         for item in cards:

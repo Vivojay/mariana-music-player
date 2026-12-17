@@ -15,5 +15,33 @@ class HomeScopeTests(unittest.TestCase):
             self.assertFalse(_saved_home_action('home ' + action, lambda: 'catalogue:public'))
 
     def test_unrelated_and_public_actions(self):
-        for command in ('status', 'home', 'home picks', 'home pick release:abc', 'home status'):
+        self.assertTrue(_saved_home_action('home picks', lambda: None))
+        for command in ('status', 'home', 'home pick release:abc', 'home status'):
             self.assertFalse(_saved_home_action(command, lambda: 'local:track'))
+
+    def test_sharing_enables_local_selection_without_enabling_online_discovery(self):
+        from mariana.homepage import HomepageService
+        from mariana.web_home import browser_homepage
+
+        key = 'local:' + 'a' * 20
+        resolved = []
+
+        def target(item):
+            resolved.append(item)
+            return (key, key) if item == key else None
+
+        home = HomepageService(
+            local_loader=lambda: {'items': [{'title': 'Sample', 'kind': 'current', 'card_id': key}]},
+            local_target=target,
+        )
+        self.addCleanup(home.close)
+        private = browser_homepage(home, False)
+        self.assertFalse(any(s['key'] == 'local' for s in private['sections']))
+        self.assertFalse(resolved)
+        shared = browser_homepage(home, True)
+        self.assertFalse(shared['onlineEnabled'])
+        selectable = [item['id'] for s in shared['sections'] for item in s['items'] if item['selectable']]
+        self.assertEqual(selectable, [key])
+        self.assertIsNone(home.release_target('local:' + 'b' * 20))
+        home.close()
+        self.assertIsNone(home.release_target(key))
