@@ -705,6 +705,8 @@ class PlaybackController:
         self._state = PlaybackState.IDLE
         self._volume = 1.0
         self.monitor_effect = None
+        from .pulse import Pulse
+        self.pulse = Pulse(SAMPLE_RATE)
         self.equalizer = EqualizerProcessor(SAMPLE_RATE)
         self._automation_gain = 1.0
         self._pause_fade: _PauseFade | None = None
@@ -1956,6 +1958,7 @@ class PlaybackController:
             if mix is None:
                 return False
             outgoing, incoming = mix.outgoing, mix.incoming
+            pulse_position = getattr(outgoing, "position", 0.0)
             if self._state == PlaybackState.PAUSED or self._output_interrupted:
                 samples = np.zeros((frames, CHANNELS), dtype=np.float32)
             else:
@@ -1984,6 +1987,8 @@ class PlaybackController:
         effect = self.monitor_effect
         if effect is not None and outgoing is not None and self._state != PlaybackState.PAUSED:
             samples = effect.render(samples, (id(outgoing), self.equalizer.reset_serial))
+        if outgoing is not None and self._state != PlaybackState.PAUSED and not self._output_interrupted:
+            samples = self.pulse.render(samples, (id(outgoing), self.equalizer.reset_serial), pulse_position)
         processed = self.equalizer.process(samples)
         processed = np.clip(processed * local_gain, -1, 1)
         if isinstance(outdata, np.ndarray):
@@ -2184,6 +2189,7 @@ class PlaybackController:
         effect = self.monitor_effect
         if effect is not None:
             local_samples = effect.render(local_samples, (id(active), self.equalizer.reset_serial))
+        local_samples = self.pulse.render(local_samples, (id(active), self.equalizer.reset_serial), capture_start_position)
         if numpy_output:
             if local_samples is not outdata:
                 outdata[:] = local_samples
@@ -2975,6 +2981,7 @@ class PlaybackController:
 
     @operation("close")
     def close(self) -> None:
+        self.pulse.close()
         self.stop()
         self._recipe_mix_worker_stop.set()
         if self._recipe_mix_worker is not None:

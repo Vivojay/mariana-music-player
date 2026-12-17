@@ -842,6 +842,7 @@ class IdentificationService:
         if not saved:
             return None
         count("hits")
+        saved = lyric_lookup.restore_versions(saved, details.get("versions"))
         return lyric_lookup.with_info(saved, {
             **{name: lyric_lookup.field(details.get(name)) for name in ("artist", "album", "title")},
             "source": "Saved selection" if key.startswith("picked:") else "Saved lyrics match",
@@ -851,6 +852,8 @@ class IdentificationService:
         details = {name: lyric_lookup.field(info.get(name)) for name in ("artist", "album", "title")}
         if result.timing:
             details["timing"] = result.timing
+        if versions := lyric_lookup.versions_for_cache(result):
+            details["versions"] = versions
         now = time.time()
         with self.database.transaction() as db:
             db.execute(
@@ -867,6 +870,9 @@ class IdentificationService:
             return result
         alternative = self.other_lyrics.find(recording, info, need_line=not result.synced)
         if alternative and (lyric_timing.word_sync(alternative) or not result.synced):
+            if getattr(result, "choices", ()):
+                # Keep the original list for a one-click return to LRCLIB.
+                return lyric_lookup.version(alternative, result.choices, 0, result.recommended)
             return alternative
         return result
 

@@ -128,6 +128,8 @@ class EffectTests(unittest.TestCase):
 
     def test_all_presets_change_input_and_stay_bounded(self):
         signal = tone(451, 24000)
+        # A dual-mono sine has zero side energy, so width presets would be inaudible.
+        signal[:, 1] = tone(577, 24000)[:, 0]
         for key, rack in PRESETS.items():
             with self.subTest(key=key):
                 if key == "dry":
@@ -169,7 +171,7 @@ class EffectTests(unittest.TestCase):
             for cmd in (["set", "pitch", "NaN"], ["set", "room", "101"], ["save", "../out"]):
                 with self.assertRaises(ValueError):
                     studio.command(cmd)
-            self.assertEqual(engine.monitor_effect.rack, PRESETS["choir"])
+            self.assertEqual([(i, p.rack) for i, p in engine.monitor_effect.processors], [(1, PRESETS["choir"])])
 
     def test_mic_stream_real_callback_and_cleanup(self):
         stream = SimpleNamespace()

@@ -1,0 +1,141 @@
+.dock-actions .pulse-launch[data-active="true"] {
+  background: #9af5cf; border-color: #bfffe2; color: #081e1e;
+}
+.dock-actions .pulse-launch[data-active="true"] small { color: inherit }
+dialog.pulse-fx {
+  --p-ink: #edf4fc;
+  --p-label: #a8b9ca;
+  --p-line: #314252;
+  --p-pick: #68ddff;
+  --p-tint: #153b50;
+  color-scheme: dark;
+  position: fixed; top: 0; bottom: 0; left: 0; right: 0; margin: auto; padding: 0;
+  width: min(1020px,96vw); max-width: 96vw; max-height: 94vh;
+  border-radius: 18px; border: 1px solid #425565;
+  background: #101923; color: var(--p-ink);
+  box-shadow: 0 32px 100px #0009, inset 0 1px #ffffff12;
+  font: 13px/1.35 "Segoe UI",system-ui,"DejaVu Sans",sans-serif; font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag; overflow: auto; overscroll-behavior: contain;
+}
+.pulse-fx::backdrop { background: #040913ac; backdrop-filter: blur(5px) }
+dialog.pulse-fx[data-lane="volume"] { --p-pick:#ffbd83; --p-tint:#4d3224 }
+.pulse-fx * { box-sizing: border-box }
+.pulse-fx button,.pulse-fx select,.pulse-fx input:not([type="range"]):not([type="checkbox"]),.pulse-fx .pf-import {
+  height: 30px; padding: 0 10px; min-width: 0; background: #1b2835; color: var(--p-ink);
+  border: 1px solid var(--p-line); border-radius: 7px; cursor: pointer; font: inherit;
+  font-weight: 500; letter-spacing: normal; box-shadow: none; line-height: 1; white-space: nowrap;
+}
+.pulse-fx select { padding-inline: 6px }
+.pulse-fx input:not([type="range"]):not([type="checkbox"]) { background: #0c141d; cursor: text }
+.pulse-fx input { accent-color: var(--p-pick); margin: 0 }
+.pulse-fx button:enabled:hover,.pulse-fx select:hover,.pulse-fx .pf-import:hover { background: #253847; border-color: #69859b }
+.pulse-fx button:enabled:active { background: #355063 }
+.pulse-fx button:disabled { opacity: .42; cursor: default }
+.pulse-fx button[aria-pressed="true"],.pulse-fx button[aria-pressed="true"]:hover {
+  border-color: var(--p-pick); background: var(--p-tint); color: var(--p-pick);
+}
+.pulse-fx :focus-visible,.pulse-fx .pf-import:focus-within { outline: 2px solid #fbf6dc; outline-offset: 2px }
+.pulse-fx header, .pulse-fx footer, .pulse-fx .pf-tempo, .pulse-fx .pf-tools, .pulse-fx .pf-edit, .pulse-fx .pf-tip, .pulse-fx .pf-options, .pulse-fx .pf-slot-info, .pulse-fx .pf-tabs, .pulse-fx .pf-brand, .pulse-fx .pf-range span {
+  display: flex; align-items: center; gap: 8px;
+}
+.pulse-fx header,.pulse-fx footer,.pf-tempo,.pf-options { padding: 12px 20px; flex-wrap: wrap }
+.pulse-fx header { background: linear-gradient(112deg,#1c3447,#14222e 60%,#172733); gap: 12px }
+.pf-brand { min-width: 130px; flex: 1; overflow: hidden }
+.pf-brand strong { font-size: 22px; font-weight: 650; white-space: nowrap; letter-spacing: -.7px }
+.pf-brand i { font-style: normal; color: #75deff; font-weight: 400 }
+.pf-brand small,.pf-options small,.pulse-fx footer span { color: var(--p-label); font-size: 12px }
+.pf-brand small,.pulse-fx footer span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.pf-brand small { margin-left: 6px }
+.pf-meter,.pf-state { font-size: 11px; font-weight: 600; color: var(--p-label); text-align: right }
+.pf-meter meter { width: 88px; height: 10px; vertical-align: middle; margin-left: 6px }
+.pf-meter meter::-webkit-meter-bar { background: #080e17; border: none }
+.pf-meter meter::-webkit-meter-optimum-value { background: #86f6ce }
+.pf-state { min-width: 65px; text-transform: uppercase; letter-spacing: .55px }
+.pf-state[data-live="true"] { color: #9af5cf }
+.pulse-fx .pf-power { height: 34px; min-width: 88px; font-weight: 700; background: #8adefb; color: #071d2b }
+.pulse-fx .pf-power[aria-pressed="false"]:hover { background: #bceeff }
+.pulse-fx .pf-x { font-size: 22px; padding: 0; width: 32px; height: 32px; border-radius: 50% }
+.pulse-fx [role="alert"] { padding: 8px 20px; background: #4b2a23; color: #ffe9ca }
+.pf-tempo,.pf-work,.pf-mix,.pf-options,.pulse-fx footer { border-top: 1px solid var(--p-line) }
+.pf-tempo { justify-content: space-between }
+.pf-tempo label,.pf-options label { color: var(--p-label); display: flex; align-items: center; gap: 7px }
+.pf-tempo input { width: 83px }
+.pf-hold,.pf-scratch { touch-action: none; user-select: none }
+.pf-work { display: grid; grid-template-columns: 274px minmax(0,1fr) }
+.pf-work aside { padding: 14px 16px 14px 20px; border-right: 1px solid var(--p-line); background: #101b27 }
+.pf-tabs button { text-transform: capitalize; flex: 1 }
+.pf-tabs b { margin-left: 6px; font-size: 11px }
+.pf-slots { display: grid; grid-template-columns: repeat(6,1fr); gap: 5px; margin: 10px 0 }
+.pulse-fx .pf-slots button {
+  position: relative; display: block; height: 39px; padding: 0; background: #192634;
+  border-radius: 5px; color: #abbccc; overflow: hidden;
+}
+.pf-slots button b { position: absolute; top: 2px; left: 4px; font-size: 10px; font-weight: 550 }
+.pf-slots button[data-playing="true"]::after {
+  content: ""; position: absolute; right: 4px; top: 5px; width: 5px; height: 5px;
+  border-radius: 100%; background: #8bffcf; box-shadow: 0 0 7px #8bffcf99;
+}
+.pf-slots svg { position: absolute; left: 9%; top: 44%; width: 82%; height: 47%; overflow: visible; pointer-events: none }
+.pf-slot-info b { color: var(--p-pick) }
+.pf-slot-info input { flex: 1 }
+.pulse-fx .pf-work main { display: flex; flex-direction: column; min-width: 0; padding: 14px 20px; background: #0d151f }
+.pf-editor { display: flex; flex: 1; flex-direction: column }
+.pf-tools,.pf-tip,.pf-edit,.pf-options { color: var(--p-label); flex-wrap: wrap; font-size: 12px }
+.pf-tools output,.pf-edit output { margin-left: auto; color: var(--p-pick) }
+.pf-graph {
+  position: relative; flex: 1; margin: 20px 6px 13px; min-height: 170px; cursor: crosshair; color: var(--p-pick);
+  background: linear-gradient(90deg,#31455980 1px,transparent 1px),linear-gradient(#31455980 1px,transparent 1px),#081019;
+  box-shadow: 0 0 0 1px #375167; touch-action: none; user-select: none;
+}
+.pf-graph i { position: absolute; top: 0; bottom: 0; padding: 4px 7px; border-left: 1px solid #4c6782; color: #89a3bc; font-style: normal; font-size: 11px }
+.pf-graph svg { position: absolute; top: 0; bottom: 0; left: 0; right: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none }
+.pulse-fx .pf-graph button[data-point] {
+  position: absolute; padding: 0; border: 2px solid var(--p-pick); width: 11px; height: 11px;
+  transform: translate(-50%,50%); border-radius: 50%; background: #0a1620; cursor: grab;
+}
+.pulse-fx .pf-graph button[data-point][aria-pressed="true"], .pulse-fx .pf-graph button[data-point]:hover { background: #fff; box-shadow: 0 0 0 3px var(--p-tint) }
+.pf-head { position: absolute; top: 0; bottom: 0; width: 2px; background: #edf7ff; box-shadow: 0 0 9px #9af5cf; pointer-events: none }
+.pf-head::before { content: ""; position: absolute; top: -5px; left: -4px; border: 5px solid transparent; border-top-color: white }
+.pf-tip { justify-content: space-between; font-size: 11px }
+.pf-tip span:first-child { color: var(--p-pick) }
+.pf-edit { margin-top: 16px; gap: 5px }
+.pf-mix { display: grid; grid-template-columns: repeat(5,minmax(0,1fr)) 108px; align-items: center; padding: 14px 20px; gap: 20px }
+.pulse-fx .pf-range { display: block; min-width: 0; font-size: 12px; color: var(--p-label) }
+.pf-range span { justify-content: space-between }
+.pf-range output { color: var(--p-ink) }
+.pf-range input { width: 100%; margin-top: 6px; cursor: pointer }
+.pulse-fx .pf-scratch { height: 40px; cursor: grab; background: repeating-linear-gradient(110deg,#213749,#213749 3px,#1c3040 3px,#1c3040 6px) }
+.pulse-fx footer { background: #13202b }
+.pulse-fx footer span { max-width: 25% }
+.pulse-fx footer b { padding-inline: 5px; font-weight: 550 }
+.pulse-fx footer span:first-child b { color: #68ddff }
+.pulse-fx footer span+span b { color: #ffbd83 }
+.pulse-fx footer button:first-of-type { margin-left: auto }
+.pulse-fx .pf-import { position: relative; display: flex; align-items: center; overflow: hidden }
+.pulse-fx .pf-import input { position: absolute; top: 0; bottom: 0; left: 0; right: 0; opacity: 0; max-width: 100% }
+.pf-options { gap: 16px }
+.pf-options .pf-range { width: 155px }
+.pf-options small { flex-basis: 100% }
+@media (max-width: 960px) {
+  .pf-work { grid-template-columns: 245px minmax(0,1fr) }
+  .pf-mix { grid-template-columns: repeat(3,minmax(0,1fr)) }
+  .pf-edit output { display: none }
+}
+@media (max-width: 740px) {
+  .pf-work { display: flex; flex-direction: column }
+  .pf-slots { grid-template-columns: repeat(9,1fr) }
+  .pf-meter,.pf-tip span+span,.pf-brand small { display:none }
+  .pf-mix { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .pulse-fx footer span { max-width: 45% }
+}
+@media (max-height: 760px) {
+  .pulse-fx .pf-slots button { height: 31px }
+  .pf-tempo,.pf-mix,.pulse-fx header,.pulse-fx footer { padding-block: 8px }
+}
+/* Older embedded Chromium versions support grid gaps only. */
+@supports not (inset: 0) {
+  .pulse-fx header > * + *, .pulse-fx footer > * + *, .pf-tabs > * + *,
+  .pf-edit > * + *, .pf-tools > * + *, .pf-slot-info > * + *,
+  .pf-tempo label > *, .pf-options > * + * { margin-left: 7px }
+  .pf-options label input[type="checkbox"] { margin-right: 5px }
+}

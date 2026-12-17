@@ -8844,6 +8844,9 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
             return {'ok': False, 'error': str(error)}
         finally:
             DESKTOP_CONTROL.emit('focus-recovery', FOCUS_MODE.recovery_status())
+    if action == 'playback.pulse' and payload in ({"op": "off"}, {"op": "status"}, {"midi": -1}):
+        # The monitor can always be silenced and a MIDI input released.
+        return _apply_desktop_control_request(action, payload)
     if FOCUS_MODE.recovery_required and action not in {
         'autocomplete.catalog', 'equalizer.status', 'download.status', 'video.status',
         'lyrics.status', 'playback.hotspots',
@@ -8856,6 +8859,8 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
         'homepage.open', 'autocomplete.catalog',
     }:
         return {'ok': False, 'error': 'Session replay owns playback; use session stop before other controls'}
+    if action == 'playback.pulse':
+        return _apply_desktop_control_request(action, payload)
     try:
         return _apply_desktop_control_request(action, payload)
     finally:
@@ -8995,6 +9000,11 @@ def _desktop_find(payload, mutate=False):
 
 def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> dict[str, object]:
     """Apply one allowlisted desktop intent against authoritative backend state."""
+    if action == 'playback.pulse':
+        try:
+            return {'ok': True, 'pulse': vas.controller.pulse.control(payload)}
+        except (ValueError, TypeError, OverflowError, KeyError):
+            return {'ok': False, 'error': 'Invalid Pulse controls.'}
     if action == 'lyrics.language':
         from mariana.lyric_languages import LANGUAGES
         snap = vas.controller.snapshot()

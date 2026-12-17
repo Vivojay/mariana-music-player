@@ -612,6 +612,7 @@ function handleBackendEvent(event: BackendEvent) {
       void getUpdater().then((autoUpdater) => autoUpdater.quitAndInstall(false, true))
     }, 1200)
   }
+  if (event.event === 'control-result' && event.payload.pulse) return
   if (event.event !== 'control-result') sendBackendEvent(forwardedEvent)
   sendMiniPlayerSnapshot(event.event)
   if (updateState.state === 'downloaded') setUpdateState(updateState)
@@ -1512,6 +1513,24 @@ function registerIpc() {
       if (playbackStatus?.media_id !== id || typeof payload.languageText !== 'string'
           || payload.languageText.length > 128000) return {ok:false,error:'Lyrics changed.'}
       return {ok:true,languageText:payload.languageText,pending:payload.pending===true}
+    })
+  })
+  ipcMain.handle('backend:pulse', (event, request: unknown) => {
+    const bad = {ok:false, error:'Invalid Pulse FX control.'}
+    if (!validateSender(event) || !request || typeof request !== 'object' || Array.isArray(request)) return bad
+    try {
+      const keys = Object.keys(request)
+      if (keys.length !== 1 || !['op','set','midi'].includes(keys[0]) || JSON.stringify(request).length > 20000) return bad
+    } catch { return bad }
+    return requestBackendControl('playback.pulse', request as Record<string,unknown>, playbackControlMessages, data => {
+      const p = data.pulse as import('./shared.js').PulseMeter | undefined
+      if (!p || typeof p.enabled !== 'boolean' || typeof p.fault !== 'boolean' || typeof p.pending !== 'boolean') return bad
+      const {enabled,pending,fault,hold,phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot,notes,ports,midiError} = p
+      if ([phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot].some(n => n !== undefined && !Number.isFinite(n))) return bad
+      if (ports !== undefined && (!Array.isArray(ports) || ports.length > 32 || ports.some(s => typeof s !== 'string' || s.length > 192))) return bad
+      if (notes !== undefined && (!Array.isArray(notes) || notes.length > 64 ||
+          notes.some(n => !Number.isInteger(n) || n < 24 || n > 95))) return bad
+      return {ok:true, pulse:{enabled,pending,fault,hold,phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot,notes,ports,midiError}}
     })
   })
   const playerStage = (authorized: boolean, mediaId: unknown, intent: unknown) => {

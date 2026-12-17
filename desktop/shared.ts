@@ -268,7 +268,13 @@ export type StageData = {
   download: boolean
   peaks: number[]
 }
+export type PulseMeter = {
+  enabled: boolean; pending: boolean; fault: boolean; phase?: number; input?: number; output?: number
+  alignment?: number; history?: number; delay?: number; level?: number; timeSlot?: number; volumeSlot?: number
+  hold?: boolean; notes?: number[]; ports?: string[]; midiError?: boolean
+}
 export type DesktopControlResult = {
+  pulse?: PulseMeter
   stage?: StageData
   languageText?: string
   streams?: StreamPage
@@ -413,6 +419,7 @@ export type MarianaDesktopApi = {
     mediaStudio?(intent: import('./mediaStudioProtocol.js').StudioAction): Promise<import('./mediaStudioProtocol.js').StudioResult>
     chapterLike(mediaId: string, start: number, liked: boolean): Promise<DesktopControlResult>
     languageText?(mediaId:string,ticket:number,target:string,start:boolean): Promise<DesktopControlResult>
+    pulse?(request: Record<string, unknown>): Promise<DesktopControlResult>
     playerStage?(mediaId: string, action: 'status' | 'loop' | 'wave' | 'prepare'): Promise<DesktopControlResult>
     streamTimes(mediaId: string, offset: number): Promise<DesktopControlResult>
     lyricsStatus(): Promise<DesktopControlResult>

@@ -55,6 +55,7 @@ const api: MarianaDesktopApi = {
     mediaStudio: (intent) => ipcRenderer.invoke('backend:media-studio', intent),
     chapterLike: (mediaId, start, liked) => ipcRenderer.invoke('backend:chapter-like', mediaId, start, liked),
     languageText: (id,ticket,target,start) => ipcRenderer.invoke('backend:lyric-language',id,ticket,target,start),
+    pulse: (request) => ipcRenderer.invoke('backend:pulse', request),
     playerStage: (mediaId, intent) => ipcRenderer.invoke('backend:player-stage', mediaId, intent),
     streamTimes: (mediaId, offset) => ipcRenderer.invoke('backend:stream-times', mediaId, offset),
     lyricsStatus: () => ipcRenderer.invoke('backend:lyrics-status'),

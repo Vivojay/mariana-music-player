@@ -1128,3 +1128,20 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
   .lyric-lane [data-token] { color: CanvasText; background: none; }
   .lyric-lane .is-current { text-decoration-color: Highlight; }
 }
+
+.statusbar .dock-lyrics .version-summary {
+  display:flex; width:100%; align-items:center; gap:10px; font-size:12px;
+  color:var(--text); padding:8px 10px; border-radius:10px; text-align:left;
+}
+.statusbar .dock-lyrics .version-summary span {
+  min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.statusbar .version-summary strong,.statusbar .version-summary b,.statusbar .lyric-results em {
+  color:var(--accent); flex:none; font-weight:650; font-style:normal;
+}
+.statusbar .dock-lyrics .lyric-results button[aria-pressed=true] {
+  border-color:var(--accent); background:color-mix(in srgb,var(--accent) 12%,transparent);
+  box-shadow:inset 3px 0 var(--accent);
+}
+.statusbar .lyric-results em { display:block; font-size:11px; margin-block:3px }
+.statusbar .lyric-results + form { margin-top:12px }

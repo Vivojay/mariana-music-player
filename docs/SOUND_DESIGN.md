@@ -121,3 +121,18 @@ The Python tests send stereo samples through the native player's real output cal
 A Linux acceptance run drove the complete native application through first-run tool selection and the regular CLI prompt. It saved and loaded a choir rack, played the Twinkle arrangement through FFmpeg, changed its speed to 1.25×, paused, sought, inspected FX and profile status, and exited cleanly. The timed stereo PCM sink captured more than 72,000 non-silent frames. A separate terminal session opened the full TUI, searched its palette, inspected the rack and played the arrangement. The Linux system's audio device was simulated for these checks.
 
 Physical microphone and device-loopback latency, commercial plug-in interoperability, wearable effects, live VST hosting, MIDI instruments, selectable vocoder sidechains/carriers, real-device latency for the formant and tuning controls, persistent whole-song automation, multi-band mastering and spectral resonance suppression are pending. The factory racks are original algorithms and presets. Third-party product libraries and presets require their own installations and licenses.
+
+## Pulse FX on the desktop
+
+Play a track or stream and open **Pulse FX** in the bottom toolbar. Start at low volume. Set the tempo manually or tap it several times. Choose **Enable** and click **Set downbeat** on beat one. Time pad 02 plays half speed over a four-beat cycle. Choose Time 01 for normal speed, Volume 03 for an eighth-note gate, or Volume 01 for full volume. **Bypass** restores the original playback. Closing the editor keeps the current sound active. A new backend starts bypassed.
+
+The blue Time curve reads up to eight beats back from a rolling stereo buffer. A horizontal line keeps the speed constant. A rising line reaches further into the past. The amber Volume curve shapes the gain from zero to full level. Both use the same cycle and tempo. A four-beat cycle gives the labelled speeds on the factory pads. Changing the cycle changes the slope and speed. Playback stays live until the requested history is available. A track change or decoder reset clears the history.
+
+- Pick pads independently or use **Link slots**. Switch immediately, on the next beat, or at the next four-beat bar. The outlined pad is selected and a green dot marks the one currently heard.
+- Click the grid to add a point, drag to move it, or focus it and use arrow keys. Alt bypasses the grid. The curve setting changes the segment after the selected point. Delete or right-click removes an internal point. Overlay shows both envelopes.
+- Mix each lane independently. Attack and release smooth volume changes. Tension reshapes the gain. The options include click reduction, DC filtering, higher-quality interpolation and time compensation for the volume attack.
+- Hold **Hold bar** to repeat the previous four beats after they have buffered. Drag **Scratch** left or down to reach earlier audio. Release either control to return to the current stream position.
+- Keys 1–9 trigger the active bank while the editor is open. **Options & MIDI** can connect an input through python-rtmidi when installed. MIDI notes 24–59 trigger volume and 60–95 trigger time. Closing the editor disconnects MIDI.
+- Banks and controls save locally. Export a JSON bank before importing a replacement. Undo and Redo cover slot edits. Reset slot restores its factory curve.
+
+The effect runs in the local monitor after the effect rack and before EQ. Downloads, recording and identification taps, and the shared program sent to other devices keep their original audio. The track clock and lyrics continue on the original timeline during repeats and reverse playback.

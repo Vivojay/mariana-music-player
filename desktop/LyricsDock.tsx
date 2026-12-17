@@ -3,7 +3,7 @@ import { LyricSweep, lanesFor, voiceSlots, type Highlight, type Token } from './
 import { DockIcon } from './DockIcon'
 import type { PlaybackStatus } from './shared'
 
-type Match = { title: string; artist: string; album: string; duration: number | null; timed: boolean; wordTimed?: boolean }
+type Match = { recommended?: boolean; current?: boolean; title: string; artist: string; album: string; duration: number | null; timed: boolean; wordTimed?: boolean }
 function isMatch(row: unknown): row is Match {
   const item = row as Partial<Match> | null
   return typeof item?.title === 'string' && typeof item.artist === 'string'
@@ -21,8 +21,25 @@ function VersionPicker({ item, title, disabled, search, pick }: {
   const [song, setSong] = useState(item.title || title)
   const [artist, setArtist] = useState(item.artist)
   const [editing, setEditing] = useState(!['timed', 'plain'].includes(item.state))
+  const chosen = item.matches.find(row => row.current === true)
+  const live = ['timed', 'plain'].includes(item.state)
   return <div className="lyric-picker">
-    {!editing ? <button type="button" onClick={() => setEditing(true)}><DockIcon name="search" />Find another version</button> : <>
+    {live && <button type="button" className="version-summary" aria-expanded={editing} onClick={() => setEditing(!editing)}>
+      {chosen ? <><strong>{chosen.recommended ? 'Best match' : 'Selected'}</strong>
+        <span>{chosen.album || chosen.title} · {lengthLabel(chosen.duration) || chosen.artist}</span></> : <span>{item.matches.length ? 'Other recordings' : 'Find another version'}</span>}
+      <b>{editing ? 'Close' : item.matches.length ? 'Versions (' + item.matches.length + ')' : 'Search'} {editing ? '▴' : '▾'}</b>
+    </button>}
+    {editing && <>
+      {item.matches.length > 0 && <div className="lyric-results" role="group" aria-label="Choose lyrics">
+        {item.matches.map((row, index) => <button type="button" key={index} disabled={disabled}
+          aria-pressed={row.current === true} data-recommended={row.recommended === true}
+          onClick={() => pick(index + 1)}>
+          <span><strong>{row.title}</strong>
+          {(row.current || row.recommended) && <em>{row.current ? row.recommended ? 'Playing · Best match' : 'Playing' : 'Best match'}</em>}
+          <small>{[row.artist, row.album].filter(Boolean).join(' · ')}</small></span>
+          <time>{lengthLabel(row.duration)}</time><b>{row.wordTimed === true ? 'Word' : row.timed ? 'Line' : 'Plain'}</b>
+        </button>)}
+      </div>}
       <form className={item.artist.length > 21 ? "lyric-many-artists" : ""} aria-label="Search for recording and lyrics" onSubmit={event => {
         event.preventDefault()
         if (!disabled && song.trim()) search(song.trim(), artist.trim())
@@ -35,13 +52,6 @@ function VersionPicker({ item, title, disabled, search, pick }: {
           <DockIcon name="search" />Search
         </button>
       </form>
-      {item.matches.length > 0 && <div className="lyric-results" role="group" aria-label="Choose lyrics">
-        {item.matches.map((row, index) => <button type="button" key={index} disabled={disabled}
-          onClick={() => pick(index + 1)}>
-          <span><strong>{row.title}</strong><small>{[row.artist, row.album].filter(Boolean).join(' · ')}</small></span>
-          <time>{lengthLabel(row.duration)}</time><b>{row.wordTimed === true ? 'Word' : row.timed ? 'Line' : 'Plain'}</b>
-        </button>)}
-      </div>}
       <small className="lyric-hint">Choose a version to remember it on this device. Your file tags stay unchanged.</small>
     </>}
   </div>
@@ -250,6 +260,10 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         : <p role="status">{waiting && current?.state === 'loading'
           ? 'Still checking for lyrics. You can keep listening while the search finishes.'
           : !id ? 'Waiting for the next track…' : current?.text || 'Looking for lyrics…'}</p>}
+      {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={'picker:' + current.id + ':' + current.ticket}
+        item={current} title={(status?.title || '').slice(0, 200)} disabled={!enabled || pending}
+        search={(song, artist) => void load(true, { song, artist })}
+        pick={choice => void load(true, { choice, ticket: current.ticket })} />}
       {current && ['plain','timed','unavailable','error'].includes(current.state) &&
         <LyricTools item={current} key={'tools:' + current.id + ':' + current.ticket} />}
       {current?.state === 'timed' && current.wordTimed && (
@@ -277,10 +291,6 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         <span>Try Better Lyrics while open
           <small>Shares title, artist, album and duration when more timing is needed.</small></span>
       </label>}
-      {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={'picker:' + current.id + ':' + current.ticket}
-        item={current} title={(status?.title || '').slice(0, 200)} disabled={!enabled || pending}
-        search={(song, artist) => void load(true, { song, artist })}
-        pick={choice => void load(true, { choice, ticket: current.ticket })} />}
     </section>}
   </>
 }

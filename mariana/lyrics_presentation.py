@@ -127,6 +127,7 @@ class LyricsPresentationService:
         self._identity: TrackIdentity | None = None
         self._track = None
         self._choices = ()
+        self._selected = self._recommended = 0
         self._query = None
         self._lookup_info = {}
         self._duration = None
@@ -229,9 +230,9 @@ class LyricsPresentationService:
                 if (type(choice) is not int or type(ticket) is not int or ticket != self._generation
                         or not self._visible or choice<1 or choice>len(self._choices)):
                     raise ValueError("Those matches have changed. Search for lyrics again.")
-                from .lyric_lookup import with_info
+                from .lyric_lookup import version, with_info
                 match = self._choices[choice-1]
-                selection = with_info(match.lyrics, {"artist": match.artist, "album": match.album,
+                selection = with_info(version(match.lyrics, self._choices, choice, self._recommended), {"artist": match.artist, "album": match.album,
                                                       "source": "Selected recording", "title": match.title})
             if choice is not None or query is not None:
                 refresh = True
@@ -362,6 +363,7 @@ class LyricsPresentationService:
     def _clear_result_locked(self) -> None:
         self._timeline = None
         self._choices = ()
+        self._selected = self._recommended = 0
         self._query = None
         self._lookup_info = {}
         self._plain = None
@@ -425,6 +427,13 @@ class LyricsPresentationService:
                         manual = TrackIdentity(IdentityStatus.NO_MATCH, title=title, artist=artist or None,
                                                album=album, duration=request.identity.duration)
                         result = self._identification.search_lyrics(manual)
+                        # A confident manual search previews immediately. Only the explicit
+                        # choice path above persists an override for this file and chapter.
+                        suggested = getattr(result, "recommended", 0)
+                        if suggested and suggested <= len(result.choices):
+                            from .lyric_lookup import version, with_info
+                            preview = version(result.choices[suggested-1].lyrics, result.choices, suggested, suggested)
+                            result = with_info(preview, getattr(result, "lookup_info", None))
                     else:
                         result = self._identification.lyrics(request.media, request.identity, refresh=request.refresh)
                 if not isinstance(result, LyricsResult):
@@ -462,6 +471,8 @@ class LyricsPresentationService:
                 self._working = False
                 if not self._closed and request.generation == self._generation:
                     self._choices = choices
+                    self._selected = getattr(result, "selected", 0) if choices else 0
+                    self._recommended = getattr(result, "recommended", 0) if choices else 0
                     info = getattr(result, "lookup_info", None) if state != "error" else None
                     if isinstance(info, dict):
                         from .lyric_lookup import field
@@ -526,7 +537,8 @@ class LyricsPresentationService:
             "word_lanes": cursor.active.lanes if cursor and cursor.active and self._visible else (),
             "active_index": cursor.active_index if cursor else None,
             "line_count": len(self._timeline.lines) if self._timeline else 0,
-            "matches": [m.summary() for m in self._choices] if self._visible else [],
+            "matches": [dict(m.summary(), current=i == self._selected, recommended=i == self._recommended)
+                        for i, m in enumerate(self._choices, 1)] if self._visible else [],
             "ticket": self._generation,
             "lookup": dict(self._lookup_info) if self._visible else {},
             "query": [s[:200] if isinstance(s,str) and not (_PRIVATE_REFERENCE.search(s) or _UNSAFE_TEXT.search(s)) else ""

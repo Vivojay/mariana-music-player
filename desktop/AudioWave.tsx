@@ -11,7 +11,8 @@ const shortTime = (n: number) => formatSeekTime(n).split('.')[0]
 function activeRail() {
   const scope = document.fullscreenElement || document
   const selector = '.wave-rail[data-available="true"]'
-  return scope.querySelector(selector + ':hover') ?? scope.querySelector(selector + '[data-pinned="true"]')
+  return scope.querySelector(selector + ':hover') ?? scope.querySelector(selector + '[data-zone="true"]')
+    ?? scope.querySelector(selector + '[data-pinned="true"]')
     ?? scope.querySelector(selector + ':focus-within') ?? scope.querySelector('.local-video-panel ' + selector)
     ?? scope.querySelector(selector)
 }
@@ -33,6 +34,7 @@ export function useInlineWave(
   const pointer = useRef<number | null>(null)
   const origin = useRef(0)
   const [over, setOver] = useState(false)
+  const [zone, setZone] = useState(false)
   const [pinned, setPinned] = useState(false)
   const [suppressed, setSuppressed] = useState(false)
   const [precision, setPrecision] = useState(false)
@@ -41,7 +43,7 @@ export function useInlineWave(
   const [failed, setFailed] = useState(false)
   const [prepare, setPrepare] = useState(false)
   const [retry, setRetry] = useState(0)
-  const showing = available && !precision && (pinned || (over && !suppressed))
+  const showing = available && !precision && (pinned || ((over || zone) && !suppressed))
   const ready = showing && data?.wave === 'ready' && data.peaks.length > 0
   const span = duration / view.zoom
   const close = () => {
@@ -83,6 +85,55 @@ export function useInlineWave(
       window.removeEventListener('mariana:toggle-waveform', toggle)
     }
   }, [available, pinned, showing, closePrecision, id])
+
+  // Delegating hover to the controller keeps play, like, artwork and the
+  // operations strip clickable. Only the actual rail owns seek, drag and wheel.
+  useLayoutEffect(() => {
+    const root = rail.current
+    if (!root || !available) { setZone(false); return }
+    const mini = root.closest('.mini-player')
+    const local = root.closest('.local-video-bottom')
+    const parent = root.closest('.statusbar') || root.closest('.desktop-player-row')
+    const controls = mini?.querySelector('.mini-player-controls')
+    const areas = [local || parent || mini, local && controls].filter((v): v is HTMLElement => v instanceof HTMLElement)
+    const enterZone = (event?: PointerEvent) => {
+      if (event?.pointerType === 'touch') return
+      // Floating tools (lyrics, queue, etc.) are DOM descendants of the footer,
+      // but their off-strip area should not hold the waveform open.
+      if (event && !areas.some(area => {
+        const box = area.getBoundingClientRect()
+        return event.clientX >= box.left && event.clientX <= box.right
+          && event.clientY >= box.top && event.clientY <= box.bottom
+      })) {
+        setZone(false)
+        leave()
+        return
+      }
+      if (event?.type === 'pointerenter') setSuppressed(false)
+      setZone(true)
+    }
+    const exitZone = (event: PointerEvent) => {
+      if (event.pointerType === 'touch' || areas.some(v => event.relatedTarget instanceof Node && v.contains(event.relatedTarget))) return
+      setZone(false)
+      leave()
+    }
+    const blur = () => { setZone(false); leave() }
+    for (const area of areas) {
+      area.addEventListener('pointerenter', enterZone)
+      area.addEventListener('pointerover', enterZone)
+      area.addEventListener('pointerleave', exitZone)
+      if (area.matches(':hover') && window.matchMedia?.('(hover: hover)').matches) enterZone()
+    }
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('blur', blur)
+      for (const area of areas) {
+        area.removeEventListener('pointerenter', enterZone)
+      area.removeEventListener('pointerover', enterZone)
+        area.removeEventListener('pointerleave', exitZone)
+      }
+    }
+  }, [id, available, pinned])
 
   // Do not download a track on hover. Only the explicit Cache action can send "prepare".
   // The surrounding timeline is keyed by media and duration. Keep peaks across hover cycles.
@@ -290,7 +341,13 @@ export function useInlineWave(
       title="Pin waveform · W" onClick={() => pinned ? close() : setPinned(true)}>W</button>
   </span>
   return {
-    available, rail, pinned, showing, ready, enter, move, down, leave, seekAt, toolbar,
+    available, rail, pinned, zone, showing, ready, enter, move, down, seekAt, toolbar,
+    leave: () => {
+      if (!zone) { leave(); return }
+      setOver(false)
+      setPrecision(false)
+      pointer.current = null
+    },
     end: () => { drag.current = null },
     pointerOut: () => { pointer.current = null },
     didDrag: () => { const moved = swallowClick.current; swallowClick.current = false; return moved },

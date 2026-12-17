@@ -231,7 +231,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
 
   return <>
     <span className="wave-rail" ref={wave.rail} data-available={wave.available} data-pinned={wave.pinned}
-      data-showing={wave.showing} onPointerLeave={wave.leave}>
+      data-zone={wave.zone} data-showing={wave.showing} onPointerLeave={wave.leave}>
       <button
         ref={track} type="button"
         className={`playback-progress-track playback-seek-target ${enabled ? 'is-seekable' : ''} ${expandedHitTarget ? 'has-expanded-hit-target' : ''}`}
@@ -295,7 +295,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
       {wave.toolbar}
     </span>
     <span id={hintId} className="sr-only">
-      {enabled ? 'Click or tap to seek. Hover for waveform, W to pin. Scroll to zoom and drag to pan. Shift and hover or use arrows for precision. Tab enters the precision panel. Arrow keys adjust by one second; Page keys by ten. Home and End select bounds. Enter or Space seeks. Escape closes the panel.' : 'Seeking is unavailable.'}
+      {enabled ? 'Click or tap to seek. Hover anywhere on the playback controls for the waveform. W pins or unpins it. Scroll to zoom and drag to pan. Shift and hover or use arrows for precision. Tab enters the precision panel. Arrow keys adjust by one second; Page keys by ten. Home and End select bounds. Enter or Space seeks. Escape closes the panel.' : 'Seeking is unavailable.'}
     </span>
     {target !== null && zoom && placement && geometry && createPortal(
       <aside ref={panel} role="dialog" aria-label="Precision seeking" aria-modal="false"

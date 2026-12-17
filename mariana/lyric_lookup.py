@@ -121,6 +121,62 @@ class Options(LyricsResult):
     choices: tuple[Match,...] = ()
     note: str = ""
     lookup_info: dict | None = None
+    selected: int = 0
+    recommended: int = 0
+
+
+def version(result, choices, selected, recommended=1):
+    base = {k: getattr(result, k) for k in LyricsResult.__dataclass_fields__}
+    return Options(**base, choices=tuple(choices), selected=selected, recommended=recommended,
+                   lookup_info=getattr(result, "lookup_info", None))
+
+
+def versions_for_cache(result):
+    selected = getattr(result, "selected", 0)
+    if not getattr(result, "choices", ()) or not 0 <= selected <= len(result.choices) <= 6:
+        return None
+    rows = []
+    for m in result.choices:
+        record = m.lyrics
+        rows.append([m.title, m.artist, m.album, m.duration, record.plain, record.synced,
+                     record.provider, record.provider_id, record.timing])
+    data = [selected, result.recommended, rows]
+    return data if len(json.dumps(data, ensure_ascii=False).encode()) <= 512 * 1024 else None
+
+
+def restore_versions(result, data):
+    from .lyric_timing import enrich
+    try:
+        selected, recommended, rows = data
+        if (type(selected) is not int or type(recommended) is not int or not isinstance(rows, list)
+                or not rows or not 0 <= selected <= len(rows) <= 6 or not 0 <= recommended <= len(rows)):
+            return result
+        choices = []
+        for title, artist, album, duration, plain, synced, provider, ident, timing in rows:
+            if not field(title) or not field(artist) or not isinstance(provider, str):
+                return result
+            value = LyricsResult(IdentityStatus.IDENTIFIED, plain=plain, synced=synced,
+                                  provider=provider, provider_id=ident, attribution=f"Lyrics provided by {provider}")
+            if timing:
+                value = enrich(value, timing, "cache")
+            value = cleaned(value)
+            if not value:
+                return result
+            choices.append(Match(field(title), field(artist), field(album), seconds(duration), value))
+        return version(result, choices, selected, recommended)
+    except (TypeError, ValueError, KeyError, IndexError, AttributeError, OverflowError):
+        return result
+
+
+def _song(title, artist):
+    from .lyrics_display import lookup_title
+    name = lookup_title(title, artist) or ""
+    # Strip only bracketed guest credits. Preserve remix, live and version markers.
+    return norm(re.sub(r"(?i)(?:\s*[([](?:with|feat\.?|ft\.?|featuring)\s+[^()\[\]]+[)\]])+\s*$", "", name))
+
+
+def _lead(name):
+    return norm(re.split(r"(?i)\s+(?:with|feat\.?|ft\.?|featuring)\s+", name or "", maxsplit=1)[0])
 
 
 def with_info(result, info):
@@ -141,7 +197,8 @@ def length_guard(first, second):
 
 
 def ranked(client,identity,rows,*,manual=False,exact=False):
-    title, artist, album = map(norm,(identity.title,identity.artist,identity.album))
+    artist, album = norm(identity.artist), norm(identity.album)
+    title = _song(identity.title, identity.artist)
     duration = seconds(identity.duration)
     ordered = []
     seen = set()
@@ -154,8 +211,8 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
         if not name or not credit:
             continue
         track = norm(name)
-        same_title = track == title
-        same_artist = bool(artist and artist == norm(credit))
+        same_title = bool(title and _song(name, credit) == title)
+        same_artist = bool(artist and (artist == norm(credit) or _lead(identity.artist) == _lead(credit)))
         credited = identity.metadata.get("lyric_names") or ()
         if (not same_artist and credited and length_guard(identity.duration, row.get("duration"))
                 and norm(credit) in {norm(item) for item in credited}):
@@ -173,23 +230,24 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
         # Never silently accept a different artist, a cover, a remix, or a weak title-only match.
         safe = (same_title and (same_artist and (difference is None or difference<=5)
                 or not artist and difference is not None and difference<=3))
-        quality = (int(safe),int(same_title),int(same_artist),int(same_album),
-                   int(difference is not None and difference<=3),int(word_sync(text)),int(bool(text.synced)),
-                   -(difference if difference is not None else 100000),
-                   SequenceMatcher(None,title,track).ratio())
+        quality = (int(safe), int(same_title), int(same_artist),
+                   int(difference is not None), -(difference if difference is not None else 100000),
+                   int(word_sync(text)), int(bool(text.synced)), int(same_album),
+                   int(track == title), SequenceMatcher(None, title, track).ratio())
         ordered.append((quality,Match(name,credit,record,length,text)))
     if not ordered:
         return None
     ordered.sort(key=lambda pair: pair[0],reverse=True)
     best, match = ordered[0]
-    ambiguous = not artist and any(score[0] and norm(other.artist)!=norm(match.artist)
+    ambiguous = not artist and any(score[0] and score[4] == best[4] and norm(other.artist)!=norm(match.artist)
                                    for score,other in ordered[1:])
     if not manual and best[0] and not ambiguous:
         info = identity.metadata.get("lyric_info")
         if isinstance(info, dict) and not identity.artist:
             info.update(artist=match.artist, album=match.album, source="LRCLIB")
-        return match.lyrics
+        return version(match.lyrics, [m for _, m in ordered[:6]], 1)
     return Options(IdentityStatus.AMBIGUOUS,choices=tuple(m for _,m in ordered[:6]),
+                   recommended=1 if best[0] and not ambiguous else 0,
                    note="Choose the recording that matches your track.")
 
 
@@ -265,11 +323,11 @@ def lookup(client, identity, *, manual=False):
                 return best
             continue
         if candidate.status == IdentityStatus.IDENTIFIED:
-            return candidate
+            return merge_options(candidate, best, identity.duration) if best else candidate
         if manual and endpoint == "search":
             # Give the picker the exact version too when the broader search omits it.
             if best:
-                return merge_options(best, candidate)
+                return merge_options(best, candidate, identity.duration)
             return candidate
         best = merge_options(best, candidate) if best else candidate
         if endpoint == "search":
@@ -281,7 +339,16 @@ def lookup(client, identity, *, manual=False):
     return unavailable("No lyrics records returned by LRCLIB. Try another spelling or add a matching .lrc file.")
 
 
-def merge_options(first, second):
+def merge_options(first, second, duration=None):
+    def priority(result):
+        if not result.recommended:
+            return (0, 0, 0, 0)
+        item = result.choices[result.recommended - 1]
+        difference = abs(item.duration - duration) if item.duration and duration else 100000
+        return (1, -difference, int(word_sync(item.lyrics)), int(bool(item.lyrics.synced)))
+
+    if priority(second) > priority(first):
+        first, second = second, first
     entries = {}
     for item in (*first.choices, *second.choices):
         key = (norm(item.title), norm(item.artist), norm(item.album), item.duration, bool(item.lyrics.synced), word_sync(item.lyrics))

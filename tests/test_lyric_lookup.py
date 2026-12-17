@@ -306,3 +306,56 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(state["query"][0], "Another song")
         self.assertEqual(self.brainz.lyric_recordings.call_count, 2)
         self.assertNotIn("Merchant", str(state))
+
+class VersionSelectionTests(unittest.TestCase):
+    setUp = LookupTest.setUp
+    ask = LookupTest.ask
+
+    def restart_presentation(self):
+        self.svc.close()
+        self.svc = LyricsPresentationService(self.resolver)
+        self.addCleanup(self.svc.close)
+
+    def test_guest_credits_closest_length_and_reversible_cached_choice(self):
+        self.media.title = "Majid Jordan with Drake - Stars Align (Official Visualizer)"
+        self.media.artist = "MAJID JORDAN"
+        self.snapshot = replace(self.snapshot, duration=260)
+        def candidate(album, duration, title="Stars Align (with Drake)"):
+            return dict(record(title, "Majid Jordan", duration), albumName=album, plainLyrics=album,
+                        syncedLyrics="[00:02.00]" + album)
+        self.get.side_effect = [None, [candidate("Live", 260, "Stars Align (Live)"),
+                                       candidate("First", 262), candidate("Second", 261), candidate("Third", 261)]]
+        auto = self.ask()
+        self.assertEqual(auto["active"]["text"], "Second", auto)
+        self.assertEqual(len(auto["matches"]), 4)
+        self.assertTrue(auto["matches"][0]["recommended"] and auto["matches"][0]["current"])
+        calls = self.get.call_count
+        saved = self.ask(choice=2, ticket=auto["ticket"])
+        self.assertEqual(saved["active"]["text"], "Third")
+        self.assertTrue(saved["matches"][1]["current"] and saved["matches"][0]["recommended"])
+        self.restart_presentation()
+        cached = self.ask()
+        self.assertEqual(cached["matches"], saved["matches"])
+        self.assertEqual(cached["active"]["text"], "Third")
+        self.assertEqual(self.get.call_count, calls)
+        self.assertEqual(self.ask(choice=1,ticket=cached["ticket"])["active"]["text"], "Second")
+
+    def test_exact_duration_over_album_or_timing(self):
+        self.media.artist = "Artist A"
+        self.media.album = "Fixture"
+        self.get.side_effect = [None, [record(length=236, synced=True), dict(record(), albumName="Correct")]]
+        result = self.ask()
+        self.assertEqual(result["state"], "plain")
+        self.assertTrue(result["matches"][0]["current"])
+        self.assertEqual(result["matches"][0]["duration"],235)
+
+    def test_manual_preview_keeps_embedded_until_explicit_pick(self):
+        self.tags["USLT"] = "Local version"
+        self.get.side_effect = [record(length=238), [record(length=235, synced=True)]]
+        result = self.ask(query=("Aiyo Ji", "Artist A"))
+        self.assertEqual(result["state"], "timed", result)
+        self.assertEqual(len(result["matches"]), 2)
+        self.assertEqual(result["matches"][0]["duration"], 235)
+        self.assertTrue(result["matches"][0]["current"])
+        self.restart_presentation()
+        self.assertEqual(self.ask()["plain"], "Local version")

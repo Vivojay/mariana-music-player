@@ -16,7 +16,8 @@ def lookup_title(title: str | None, artist: str | None) -> str | None:
         return title
     name = normalize("NFC", title).strip()
     prefix = re.split(r"\s+[-–—]\s+", name, maxsplit=1)
-    if len(prefix) == 2 and prefix[0].strip().casefold() == normalize("NFC", artist).strip().casefold():
+    head = re.split(r"\s+(?:with|feat\.?|ft\.?|featuring)\s+", prefix[0], maxsplit=1, flags=re.I)[0]
+    if len(prefix) == 2 and normalize("NFC", artist).strip().casefold() in (prefix[0].strip().casefold(), head.strip().casefold()):
         name = prefix[1].strip()
     return _SUFFIX.sub("", name).strip() or title
 
