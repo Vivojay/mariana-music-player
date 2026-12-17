@@ -828,6 +828,7 @@ ALBUMS = AlbumCatalog(
 LIBRIVOX = LibrivoxCatalog()
 DOWNLOADS = DownloadManager(
     DATABASE,
+    artwork_lookup=lambda identity, url: ARTWORK.for_download(identity, url) if 'ARTWORK' in globals() else None,
     ffmpeg_bin=MEDIA_TOOLS.get('ffmpeg bin'),
     browser_profile=SETTINGS.get('sources', {}).get('youtube', {}).get('browser profile'),
     on_update=lambda payload: DESKTOP_CONTROL.emit('download', payload),
@@ -4001,6 +4002,8 @@ def _download_media_link(
         output_format=output_format,
         ffmpeg_bin=MEDIA_TOOLS.get('ffmpeg bin'),
         output_target=target,
+        media=bound_media or MediaRef(MediaSource.URL, media_url),
+        artwork_lookup=ARTWORK.for_download,
     )
     IPrint(f'Downloaded: {result}', visible=visible)
     return result
@@ -4280,6 +4283,11 @@ def library_command(arguments):
             f"profiler={'paused' if service['paused'] else 'running' if service['running'] else 'stopped'}",
             visible=visible,
         )
+        if readers := status.get('metadata_readers'):
+            IPrint(
+                f"Library profiles this session · Mutagen only {readers['mutagen']} · FFprobe {readers['ffprobe']}",
+                visible=visible,
+            )
         if status['jobs']:
             IPrint(tbl(
                 [(job['stage'], job['status'], job['count']) for job in status['jobs']],

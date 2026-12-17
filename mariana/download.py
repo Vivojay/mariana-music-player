@@ -10,17 +10,23 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import urlparse
 
+from .download_tags import ArtworkLookup, finish_tags
 from .extractor_urls import has_dedicated_extractor
 from .media_details import MediaDiagnosticLogger, display_media_error
+from .models import MediaRef
 from .output_targets import BoundOutputTarget, OutputTargetError, bind_output_target
 from .playback import CREATE_NO_WINDOW, find_executable
 
+# Include attached covers while excluding ordinary video. Never map the movie
+# itself as album art, and never download a network input twice for a cover.
+_AUDIO_WITH_COVER = ["-map", "0:a:0", "-map", "0:v?", "-map", "-0:V?", "-c:v", "copy",
+                     "-disposition:v", "attached_pic"]
 FORMATS = {
     "mp4": ["-c", "copy"],
-    "mp3": ["-vn", "-c:a", "libmp3lame", "-q:a", "2"],
-    "flac": ["-vn", "-c:a", "flac"],
+    "mp3": [*_AUDIO_WITH_COVER, "-c:a", "libmp3lame", "-q:a", "2"],
+    "flac": [*_AUDIO_WITH_COVER, "-c:a", "flac"],
     "wav": ["-vn", "-c:a", "pcm_s16le"],
-    "m4a": ["-vn", "-c:a", "aac", "-b:a", "256k"],
+    "m4a": [*_AUDIO_WITH_COVER, "-c:a", "aac", "-b:a", "256k"],
     "opus": ["-vn", "-c:a", "libopus", "-b:a", "160k"],
 }
 
@@ -47,6 +53,8 @@ def _download_extractor_media(
     output_format: str,
     ffmpeg_bin: str | None,
     progress_hook: Callable[[dict[str, Any]], None] | None = None,
+    media: MediaRef | None = None,
+    artwork_lookup: ArtworkLookup | None = None,
 ) -> Path:
     """Download an extractor page URL into an isolated staging directory."""
     destination = target.path
@@ -74,10 +82,11 @@ def _download_extractor_media(
         options["retries"] = 2
     try:
         with YoutubeDL(cast(Any, options)) as downloader:
-            downloader.extract_info(url, download=True)
+            info = downloader.extract_info(url, download=True)
         output = staging / f"media.{output_format}"
         if not output.is_file() or output.stat().st_size == 0:
             raise DownloadError("yt-dlp completed without producing a media file")
+        finish_tags(output, media, info, artwork_lookup)
         temporary = destination.with_name(
             f".{destination.stem}.{uuid.uuid4().hex}.partial{destination.suffix}"
         )
@@ -122,6 +131,8 @@ def download_media(
     timeout: float = 1800,
     output_target: BoundOutputTarget | None = None,
     progress_hook: Callable[[dict[str, Any]], None] | None = None,
+    media: MediaRef | None = None,
+    artwork_lookup: ArtworkLookup | None = None,
 ) -> Path:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -148,6 +159,8 @@ def download_media(
             output_format=output_format,
             ffmpeg_bin=ffmpeg_bin,
             progress_hook=progress_hook,
+            media=media,
+            artwork_lookup=artwork_lookup,
         )
     temporary = destination.with_name(
         f".{destination.stem}.{uuid.uuid4().hex}.partial{destination.suffix}"
@@ -164,6 +177,8 @@ def download_media(
         "30000000",
         "-i",
         url,
+        "-map_metadata", "0",
+        "-map_chapters", "0",
         *FORMATS[output_format],
         str(temporary),
     ]
@@ -177,6 +192,7 @@ def download_media(
         )
         if not temporary.is_file() or temporary.stat().st_size == 0:
             raise DownloadError("FFmpeg completed without producing a media file")
+        finish_tags(temporary, media, lookup=artwork_lookup)
         try:
             return output_target.activate(temporary)
         except OutputTargetError as error:

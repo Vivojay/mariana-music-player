@@ -165,10 +165,12 @@ def media_DL(SETTINGS,
                 'key': 'FFmpegExtractAudio',
                 'preferredcodec': 'mp3',
                 'preferredquality': '192',
-            }, {
-                'key': 'FFmpegMetadata',
-                'add_metadata': True,
             }]
+    ydl_opts.setdefault('postprocessors', []).append({
+        'key': 'FFmpegMetadata',
+        'add_metadata': True,
+        'add_chapters': True,
+    })
 
     if type(media_urls) != list:
         media_urls = [media_urls]

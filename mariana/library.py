@@ -19,6 +19,7 @@ from typing import Any
 from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
+from .audio_headers import PROBE_TAGS, audio_header_payload
 from .chapters import normalize_chapters
 from .content_advisories import declared_metadata
 from .database import MarianaDatabase
@@ -94,6 +95,7 @@ class LibraryJob:
     stage: str
     path: Path
     attempts: int
+    full_scan: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -259,6 +261,8 @@ class LibraryCatalog:
         self.analyze_loudness = analyze_loudness
         self.managed_roots = managed_roots or (lambda: ())
         self._scan_lock = threading.Lock()
+        self._reader_lock = threading.Lock()
+        self._reader_counts = {"mutagen": 0, "ffprobe": 0}
 
     def roots(self) -> list[dict[str, Any]]:
         return [dict(row) for row in self.database.fetchall("SELECT * FROM library_roots ORDER BY path_key")]
@@ -304,10 +308,14 @@ class LibraryCatalog:
                 try:
                     if entry.is_symlink():
                         continue
+                    path = Path(entry.path)
                     if entry.is_dir(follow_symlinks=False):
-                        pending.append(Path(entry.path))
+                        if path.name == ".mariana-partials" or re.fullmatch(r"\..+\.extract-[0-9a-f]{32}", path.name):
+                            continue
+                        pending.append(path)
                     elif entry.is_file(follow_symlinks=False):
-                        path = Path(entry.path)
+                        if path.name.startswith(".") and re.search(r"\.[0-9a-f]{32}\.partial\.[^.]+$", path.name):
+                            continue
                         if not self.supported_extensions or path.suffix.casefold() in self.supported_extensions:
                             yield path, entry.stat(follow_symlinks=False)
                 except OSError:
@@ -517,6 +525,13 @@ class LibraryCatalog:
         )
         for row in rows:
             metadata = json.loads(row["metadata_json"] or "{}")
+            if "output_stat" in metadata and row["output_path"] == output_path:
+                try:
+                    current = path.stat()
+                except OSError:
+                    continue
+                if metadata["output_stat"] != [current.st_size, current.st_mtime_ns]:
+                    continue
             if (
                 metadata.get("metadata_source") != "youtube-download"
                 or metadata.get("metadata_confidence") != "trusted"
@@ -604,8 +619,9 @@ class LibraryCatalog:
                 (now,),
             )
             rows = connection.execute(
-                "SELECT j.job_id, j.library_id, j.stage, j.attempts, f.canonical_path "
+                "SELECT j.job_id, j.library_id, j.stage, j.attempts, f.canonical_path, r.mode AS scan_mode "
                 "FROM library_jobs j JOIN library_files f ON f.library_id=j.library_id "
+                "LEFT JOIN library_scan_runs r ON r.scan_id=f.scan_generation "
                 "WHERE j.stage=? AND j.status IN ('pending', 'failed') AND j.next_retry<=? "
                 "AND f.state='available' ORDER BY j.priority DESC, j.job_id LIMIT ?",
                 (stage, now, max(0, limit)),
@@ -617,7 +633,8 @@ class LibraryCatalog:
                     (owner, now + lease_seconds, now, job_id),
                 )
         return [
-            LibraryJob(row["job_id"], row["library_id"], row["stage"], Path(row["canonical_path"]), row["attempts"])
+            LibraryJob(row["job_id"], row["library_id"], row["stage"], Path(row["canonical_path"]),
+                       row["attempts"], row["scan_mode"] == "full")
             for row in rows
         ]
 
@@ -639,7 +656,7 @@ class LibraryCatalog:
                 (attempts, time.time() + delay, code, str(error)[:1000], time.time(), job.job_id),
             )
 
-    def _probe(self, job: LibraryJob) -> None:
+    def _ffprobe_payload(self, job: LibraryJob) -> dict[str, Any]:
         ffprobe = find_executable("ffprobe", self.ffmpeg_bin)
         try:
             result = subprocess.run(
@@ -648,7 +665,8 @@ class LibraryCatalog:
                     "-v",
                     "error",
                     "-show_entries",
-                    "format=duration,format_name,bit_rate,tags:stream=codec_type,codec_name,sample_rate,channels,tags:"
+                    "format=duration,format_name,bit_rate:stream=codec_type,codec_name,sample_rate,channels,duration:"
+                    f"format_tags={PROBE_TAGS}:stream_tags={PROBE_TAGS}:stream_disposition=attached_pic:"
                     "chapter=start_time,end_time:chapter_tags=title",
                     "-of",
                     "json",
@@ -656,13 +674,25 @@ class LibraryCatalog:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=20,
                 check=True,
                 creationflags=CREATE_NO_WINDOW,
             )
-            payload = json.loads(result.stdout or "{}")
+            return json.loads(result.stdout or "{}")
         except (OSError, subprocess.SubprocessError, json.JSONDecodeError) as error:
             raise LibraryError(f"FFprobe failed for {job.path}: {error}") from error
+
+    def _probe(self, job: LibraryJob) -> None:
+        try:
+            mutagen = MutagenFile(job.path, easy=False)
+        except (MutagenError, OSError, ValueError, EOFError, OverflowError):
+            mutagen = None
+        payload = None if job.full_scan else audio_header_payload(job.path, mutagen)
+        reader = "mutagen" if payload is not None else "ffprobe"
+        if payload is None:
+            payload = self._ffprobe_payload(job)
         format_info = payload.get("format") or {}
         streams = payload.get("streams") or []
         audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), {})
@@ -670,15 +700,16 @@ class LibraryCatalog:
         tags.update({str(key).casefold(): _safe_text(value) for key, value in (audio.get("tags") or {}).items()})
         loudness_tags: dict[str, Any] = dict(tags)
         embedded_lyrics = None
-        artwork = False
+        artwork = bool(getattr(mutagen, "pictures", None)) or any(
+            (stream.get("disposition") or {}).get("attached_pic") == 1 for stream in streams
+        )
         try:
-            mutagen = MutagenFile(job.path, easy=False)
             for key, value in (getattr(mutagen, "tags", {}) or {}).items():
                 lowered = str(key).casefold()
                 loudness_tags[str(key)] = value
                 if any(marker in lowered for marker in ("uslt", "sylt", "lyrics")):
                     embedded_lyrics = embedded_lyrics or _safe_text(value)
-                if lowered.startswith(("apic", "covr", "metadata_block_picture")):
+                if lowered.startswith(("apic", "covr", "metadata_block_picture", "coverart")):
                     artwork = True
         except (MutagenError, OSError, ValueError):
             pass
@@ -710,9 +741,11 @@ class LibraryCatalog:
             "metadata_source": tags.get("mariana_metadata_source"),
             "metadata_confidence": tags.get("mariana_metadata_confidence"),
             **declared_metadata(tags.get("explicit"), tags.get("nsfw")),
-            "comment": tags.get("comment"),
+            "comment": tags.get("comment") or tags.get("description"),
             "disc": tags.get("disc") or tags.get("discnumber"),
-            "release_mbid": tags.get("musicbrainz_albumid") or tags.get("musicbrainz_releaseid"),
+            "release_mbid": tags.get("musicbrainz_albumid") or tags.get("musicbrainz_releaseid") or tags.get("musicbrainz album id"),
+            "recording_mbid": tags.get("musicbrainz_recordingid") or tags.get("musicbrainz track id"),
+            "metadata_reader": reader,
             "genre": tags.get("genre"),
             "date": tags.get("date") or tags.get("year"),
             "track": tags.get("track") or tags.get("tracknumber"),
@@ -788,6 +821,8 @@ class LibraryCatalog:
             )
         if loudness_profile is not None:
             self.loudness.save(loudness_profile)
+        with self._reader_lock:
+            self._reader_counts[reader] += 1
 
     def _fingerprint(self, job: LibraryJob) -> None:
         duration, fingerprint = fingerprint_file(job.path, self.fpcalc_bin)
@@ -937,6 +972,8 @@ class LibraryCatalog:
         return len(rows)
 
     def status(self) -> dict[str, Any]:
+        with self._reader_lock:
+            readers = self._reader_counts.copy()
         files = self.database.fetchone(
             "SELECT COUNT(*) total, SUM(state='available') available, SUM(state='missing') missing FROM library_files"
         )
@@ -945,6 +982,7 @@ class LibraryCatalog:
         return {
             "files": dict(files) if files else {"total": 0, "available": 0, "missing": 0},
             "jobs": [dict(row) for row in jobs],
+            "metadata_readers": readers,
             "scan": dict(latest) if latest else None,
         }
 

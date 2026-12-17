@@ -21,6 +21,7 @@ from beta.youtube_media import integration_options
 
 from .chapters import normalize_chapters
 from .database import MarianaDatabase
+from .download_tags import ArtworkLookup, finish_tags
 from .media_details import MediaDiagnosticLogger, deduplicate_media_title, display_media_error, trusted_metadata_text
 from .models import DownloadItem, DownloadJob, DownloadState, MediaRef, MediaSource, canonical_uri
 from .output_targets import BoundOutputTarget, OutputTargetError, bind_output_target
@@ -157,8 +158,10 @@ class DownloadManager:
         on_update: Callable[[dict[str, Any]], None] | None = None,
         downloader_factory: Callable[[dict[str, Any]], Downloader] | None = None,
         autostart: bool = True,
+        artwork_lookup: ArtworkLookup | None = None,
     ) -> None:
         self.database = database
+        self.artwork_lookup = artwork_lookup
         self.ffmpeg_bin = ffmpeg_bin
         self.browser_profile = browser_profile
         self.on_update = on_update
@@ -712,6 +715,11 @@ class DownloadManager:
                         )
             except OutputTargetError as error:
                 raise DownloadJobError(str(error)) from error
+            finish_tags(output, item.media, info, self.artwork_lookup)
+            if self._interrupted(item.job_id):
+                raise DownloadInterrupted()
+            details = output.stat()
+            metadata["output_stat"] = [details.st_size, details.st_mtime_ns]
             temporary = final.with_name(f".{final.name}.{uuid.uuid4().hex}.tmp")
             output.replace(temporary)
             try:

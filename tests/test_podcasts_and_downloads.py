@@ -282,7 +282,9 @@ def test_media_download_builds_audio_and_video_options(monkeypatch, tmp_path):
 
     video = mediadl.media_DL(settings, {}, ["url"], typ=1, quality={"audio": 0, "video": 1}, dry_run=True)
     assert video["format"] == "bestvideo+worstaudio/best"
-    assert "postprocessors" not in video
+    assert video["postprocessors"] == [
+        {"key": "FFmpegMetadata", "add_metadata": True, "add_chapters": True}
+    ]
     assert profiles == ["edge:Default", "edge:Default"]
 
 

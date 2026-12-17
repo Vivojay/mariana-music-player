@@ -835,6 +835,27 @@ class ArtworkManager:
     def _safe_projection_media_id(value: str | None) -> str | None:
         return _safe_projection_media_id(value)
 
+    def for_download(self, media_identity: str, provider_url: str | None) -> ValidatedArtwork | None:
+        """Reuse the exact track cache independently of which item is currently playing."""
+        if not media_identity:
+            return None
+        key = self._cache_key(media_identity)
+        cancel = threading.Event()
+        with self._lock:
+            if self._closed:
+                return None
+        cached = self._read_cached(key, cancel)
+        if cached is not None:
+            return self._validate_image(self._read_bounded(cached.path, cancel), cached.mime_type)
+        if not provider_url or not self.automatic_online:
+            return None
+        fetched = self._fetcher.fetch(provider_url, cancel=cancel, max_bytes=self._max_encoded_bytes)
+        image = self._validate_image(fetched.data, fetched.content_type)
+        if not self.automatic_online:
+            return None
+        self._store(key, image, ArtworkOrigin.PROVIDER, cancel)
+        return image
+
     def _read_cached(self, cache_key: str, cancel: threading.Event) -> CurrentArtwork | None:
         for image_format, (mime_type, extension) in _ALLOWED_IMAGE_TYPES.items():
             del image_format
@@ -1125,6 +1146,9 @@ class ArtworkUnavailableService:
     def projection(self) -> ArtworkProjection:
         with self._lock:
             return self._projection
+
+    def for_download(self, media_identity: str, provider_url: str | None) -> None:
+        return None
 
     def current_image(self, expected_cache_key: str | None = None) -> None:
         del expected_cache_key

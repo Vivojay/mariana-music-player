@@ -92,7 +92,8 @@ class DesktopDownloads:
             def work() -> None:
                 try:
                     self.download(media.original_uri, target.path, output_format=output_format,
-                                  ffmpeg_bin=self.ffmpeg_bin, output_target=target, progress_hook=progress)
+                                  ffmpeg_bin=self.ffmpeg_bin, output_target=target, progress_hook=progress,
+                                  media=media, artwork_lookup=getattr(self.manager, "artwork_lookup", None))
                     with self._lock:
                         self._custom[job_id].update(state="completed", progress=1.0, speed_bytes_per_second=None)
                 except Exception:
