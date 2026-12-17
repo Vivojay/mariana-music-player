@@ -1,14 +1,15 @@
-import {useEffect,useMemo,useRef,useState,type PointerEvent as Pointer} from 'react'
+import {useEffect,useRef,useState,type PointerEvent as Pointer} from 'react'
 import {createPortal} from 'react-dom'
 import type {PlaybackStatus,PulseMeter} from './shared'
-import {clamp,decodeBank,draw,factory,loadBank,round,shapes,storage,type Bank,type Knobs,
+import {collections,clamp,decodeBank,draw,factory,loadBank,round,shapes,storage,type Bank,type Knobs,
   type Lane,type Point,type Shape,type Slot} from './pulseBanks'
 import './pulse.css'
 
 const pad = (n:number) => String(n+1).padStart(2,'0')
 const empty:PulseMeter = {enabled:false,pending:false,fault:false}
-type Props={ ready:boolean; status:PlaybackStatus|null }
+type Props={ ready:boolean; status:PlaybackStatus|null; explore?:(prefix:string)=>void }
 const original=factory()
+const library=collections()
 const colors=['time','volume'] as const
 function Plot({points,max,tension=0}:{points:Point[];max:number;tension?:number}) {
   const d=draw(points,max,tension)
@@ -112,7 +113,7 @@ function Range({label,value,min=0,max=1,step=.01,set,unit='%'}:{
     <input type="range" min={min} max={max} step={step} value={value} aria-label={label} onChange={e=>set(+e.target.value)}/></label>
 }
 
-export function PulseFX({ready,status}:Props){
+export function PulseFX({ready,status,explore}:Props){
   const api=typeof window==='undefined'?undefined:window.mariana?.backend?.pulse
   const [initial]=useState(loadBank)
   const [bank,setBank]=useState(initial.bank)
@@ -170,39 +171,99 @@ export function PulseFX({ready,status}:Props){
     if(list.length>7)list.shift()
     if(list.length>=2)setTempo(60000*(list.length-1)/(now-list[0]))
   }
-  const config=useMemo(()=>({...k,hold,scratch,time:bank.time[k.timeSlot].points,
-    volume:bank.volume[k.volumeSlot].points}),[bank,k,hold,scratch])
+  // Console changes invalidate queued editor writes. Loading a snapshot never
+  // sends it back to the engine, except for the one-time legacy bank migration.
+  const revision=useRef(-1)
+  const [refresh,setRefresh]=useState(0)
+  const [hydrated,setHydrated]=useState(false)
+  const accepted=useRef<{bank:Bank;k:Knobs;live:boolean;hold:boolean;scratch:number}|null>(null)
+  const persistTimer=useRef(0)
+  const closeEditor=useRef(close)
+  closeEditor.current=close
+  function reload(){
+    revision.current=-1
+    ++seq.current
+    setHydrated(false)
+    setRefresh(n=>n+1)
+  }
   useEffect(()=>{
-    const timer=window.setTimeout(()=>{
-      try {localStorage.setItem(storage,JSON.stringify({version:1,bank,knobs:k}));setStorageNote('')}
-      catch {setStorageNote('Storage unavailable · Export to keep this bank')}
-    },220)
-    return ()=>window.clearTimeout(timer)
-  },[bank,k])
+    if(!api||!ready)return
+    return window.mariana?.backend?.onEvent?.(event=>{
+      if(event.event!=='fx-pulse')return
+      if(event.payload.view==='open')setOpen(true)
+      if(event.payload.view==='close')closeEditor.current()
+      if(event.payload.view==='changed')reload()
+    })
+  },[api,ready])
   useEffect(()=>{
-    if(!api||!ready){setLive(false);setMeter(empty);return}
+    if(!api||!ready){
+      revision.current=-1
+      setHydrated(false);setLive(false);setMeter(empty)
+      return
+    }
     let alive=true
-    void api({op:'status'}).then(r=>{if(alive&&r.pulse){setMeter(r.pulse);setLive(r.pulse.enabled)}}).catch(()=>{})
-    return ()=>{alive=false}
-  },[ready,api])
-  useEffect(()=>{
-    if(!api||!ready||!live)return
     const token=++seq.current
+    void api({op:'editor'}).then(({pulse})=>{
+      if(!alive||token!==seq.current)return
+      if(!pulse||typeof pulse.revision!=='number'||!pulse.editor)throw Error()
+      let migrate=false
+      try {migrate=!!pulse.fresh&&!!localStorage.getItem(storage)&&!localStorage.getItem(storage+'.migrated')} catch {}
+      const next=migrate?initial:decodeBank(JSON.stringify(pulse.editor))
+      const current={bank:next.bank,k:next.knobs,live:pulse.enabled,hold:false,scratch:0}
+      revision.current=pulse.revision
+      accepted.current=migrate?null:current
+      past.current=[];future.current=[]
+      setBank(next.bank);setKnobs(next.knobs);setBpm(String(next.knobs.bpm))
+      setHold(false);setScratch(0);setLive(pulse.enabled);setMeter(pulse)
+      setStorageNote(pulse.warning||'');setProblem('');setHydrated(true)
+    }).catch(()=>{
+      if(alive&&token===seq.current)setProblem('Could not load the FX rack. Reopen the editor to retry.')
+    })
+    return ()=>{alive=false;++seq.current}
+  },[api,ready,refresh,initial])
+  useEffect(()=>{
+    if(!api||!ready||!hydrated||revision.current<0)return
+    const prior=accepted.current
+    if(prior&&prior.bank===bank&&prior.k===k&&prior.live===live&&prior.hold===hold&&prior.scratch===scratch)return
+    const token=++seq.current
+    const version=revision.current
     const timer=window.setTimeout(async()=>{
+      if(token!==seq.current)return
       try{
         lastSent.current=performance.now()
-        const result=await api({set:config})
+        const edit={revision:version,knobs:k,enabled:live,hold,scratch,...(prior?.bank!==bank?{bank}:{})}
+        const result=await api({edit})
         if(token!==seq.current)return
-        if(!result.ok||!result.pulse?.enabled)throw Error()
-        setMeter(result.pulse);setProblem('')
+        const state=result.pulse
+        if(!result.ok||!state)throw Error()
+        if(state.revision!==version){reload();return}
+        if(state.enabled!==live)throw Error()
+        accepted.current={bank,k,live,hold,scratch}
+        setMeter(state);setProblem('')
+        if(prior?.bank!==bank||prior?.k!==k){
+          window.clearTimeout(persistTimer.current)
+          persistTimer.current=window.setTimeout(async()=>{
+            try {
+              const saved=await api({op:'persist'})
+              if(!saved.ok||!saved.pulse)throw Error()
+              setStorageNote(saved.pulse.warning||'')
+              if(!saved.pulse.warning){
+                try {localStorage.setItem(storage+'.migrated','1')} catch {}
+              }
+            }catch{setStorageNote('Could not save the bank. Export a copy to keep your edits.')}
+          },250)
+        }
       }catch{
-        if(token===seq.current)setProblem('Settings were not confirmed. Check playback or press Bypass.')
+        if(token===seq.current){
+          setLive(!!accepted.current?.live)
+          setProblem('FX changes were not confirmed. Check playback or run fx pulse off.')
+        }
       }
     },Math.max(0,24-(performance.now()-lastSent.current)))
     return ()=>window.clearTimeout(timer)
-  },[config,live,ready,api])
+  },[bank,k,live,hold,scratch,ready,api,hydrated,initial])
   useEffect(()=>{
-    if(!api||!ready||(!open&&!live))return
+    if(!api||!ready||!hydrated||(!open&&!live))return
     let alive=true,timer=0
     const poll=async()=>{
       try{
@@ -210,8 +271,13 @@ export function PulseFX({ready,status}:Props){
         if(!alive)return
         const state=result.pulse
         if(state){
+          if(revision.current<0)return
+          if(state.revision!==revision.current){reload();return}
           setMeter(state)
-          if(state.fault){setLive(false);setProblem('Audio returned to bypass. Enable to retry.')}
+          if(state.fault){
+            if(accepted.current)accepted.current.live=false
+            setLive(false);setProblem('Audio returned to bypass. Enable to retry.')
+          }
           for(const n of state.notes||[])choose(n<60?'volume':'time',n<60?n-24:n-60)
           if(state.midiError){setMidi(-1);setProblem('MIDI input disconnected')}
         }
@@ -220,7 +286,7 @@ export function PulseFX({ready,status}:Props){
     }
     timer=window.setTimeout(poll,80)
     return ()=>{alive=false;window.clearTimeout(timer)}
-  },[api,ready,live,open,hold,!!scratch,midi])
+  },[api,ready,live,open,hold,!!scratch,midi,hydrated])
   function release(){setScratch(0);setHold(false)}
   useEffect(()=>{
     const reset=()=>{setScratch(0);setHold(false)}
@@ -238,14 +304,14 @@ export function PulseFX({ready,status}:Props){
   async function toggle(){
     if(!api)return
     if(!live&&!meter.enabled){setLive(true);return}
-    const token=++seq.current
-    setLive(false);release()
+    ++seq.current
+    revision.current=-1
+    setHydrated(false);setLive(false);release()
     try{
       const r=await api({op:'off'})
-      if(token!==seq.current)return
       if(!r.pulse||r.pulse.enabled)throw Error()
-      setMeter(r.pulse);setProblem('')
-    }catch{setProblem('Bypass unconfirmed. Retry or stop playback.')}
+      if(revision.current===-1)reload()
+    }catch{setProblem('Bypass unconfirmed. Run fx off or stop playback.');reload()}
   }
   async function align(){
     const fallback=round(((status?.position_seconds||0)*k.bpm/60+4)%8-4)
@@ -253,7 +319,7 @@ export function PulseFX({ready,status}:Props){
     try {
       // Prefer the actual audio callback position. Track status can be a second old.
       const r=await api({op:'align'})
-      if(r.ok)update({phase:r.pulse?.alignment??fallback})
+      if(r.ok&&r.pulse&&r.pulse.revision===revision.current)update({phase:r.pulse.alignment??fallback})
       else setProblem('Could not align to the current beat.')
     }catch{setProblem('Could not align to the current beat.')}
   }
@@ -285,10 +351,10 @@ export function PulseFX({ready,status}:Props){
   if(!api)return null
   const engaged=live||meter.enabled
   return <>
-    <button type="button" className="pulse-launch" aria-haspopup="dialog" aria-expanded={open} data-active={meter.enabled}
-      onClick={()=>setOpen(true)} title="Pulse FX · Live time and volume envelopes">
+    <button type="button" className="pulse-launch" aria-label="Pulse FX editor" aria-haspopup="dialog" aria-expanded={open} data-active={meter.enabled}
+      onClick={()=>{if(ready&&!hydrated)reload();setOpen(true)}} title="Sound design · fx pulse open">
       <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M1 11h4l3-8 4 14 3-8 2 2h2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round"/></svg>
-      Pulse FX{meter.enabled&&<small>ON</small>}</button>
+      <span>FX · Pulse</span>{meter.enabled&&<small>ON</small>}</button>
     {open&&createPortal(<dialog ref={panel} className="pulse-fx" data-lane={lane} aria-label="Pulse FX"
       onClose={close} onCancel={e=>{e.preventDefault();close()}}
       onKeyDown={e=>{
@@ -296,11 +362,13 @@ export function PulseFX({ready,status}:Props){
         if(/^[1-9]$/.test(e.key)){e.preventDefault();choose(lane,Number(e.key)-1)}
       }}>
       <header><div className="pf-brand"><strong>Pulse <i>FX</i></strong>
+        {explore&&<button type="button" className="pf-commands" title="Open Explore commands with fx pulse"
+          onClick={()=>{close();requestAnimationFrame(()=>explore('fx pulse '))}}>Commands ↗</button>}
         <small>{status?.title||'Local monitor'} · {status?.state||'Waiting for audio'}</small></div>
         <div className="pf-meter">{(['input','output'] as const).map((m,i)=><div key={m}>{i?'OUT':'IN'}
           <meter low={0} high={.94} optimum={.5} min={0} max={1} value={meter.enabled&&(status?.state==='playing'||status?.state==='crossfading')?Math.min(1,meter[m]||0):0} /></div>)}</div>
         <span className="pf-state" data-live={meter.enabled}>{!ready?'Offline':meter.pending?'Queued':meter.enabled?'Live':'Bypassed'}</span>
-        <button className="pf-power" disabled={!ready} aria-pressed={engaged} onClick={()=>void toggle()}>{engaged?'Bypass':'Enable'}</button>
+        <button className="pf-power" disabled={!ready||(!hydrated&&!engaged)} title={engaged?'fx pulse off':'fx pulse on'} aria-pressed={engaged} onClick={()=>void toggle()}>{engaged?'Bypass':'Enable'}</button>
         <button className="pf-x" aria-label="Close Pulse FX" title="Close editor · Audio setting stays active" onClick={close}>×</button>
       </header>
       {(problem||storageNote)&&<div role="alert">{problem||storageNote}</div>}
@@ -325,9 +393,22 @@ export function PulseFX({ready,status}:Props){
         <aside>
           <div className="pf-tabs">{colors.map(l=><button key={l} data-bank={l} aria-pressed={lane===l}
             onClick={()=>{setLane(l);setMoving(false)}}>{l} <b>{pad(l==='time'?k.timeSlot:k.volumeSlot)}</b></button>)}</div>
+          <select className="pf-library" aria-label={lane+' preset library'} value=""
+            title="Replace the selected pad with a factory preset · Undo restores the previous sound"
+            onChange={e=>{
+              if(!e.target.value)return
+              const [section,item]=e.target.value.split('/').map(Number)
+              change(library[lane][section].slots[item])
+              setMoving(false)
+            }}>
+            <option value="" disabled>Load preset into pad {pad(idx)}…</option>
+            {library[lane].map((section,a)=><optgroup key={section.name} label={section.name}>
+              {section.slots.map((preset,b)=><option key={b} value={a+'/'+b}>{preset.name}</option>)}
+            </optgroup>)}
+          </select>
           <div className="pf-slots" role="group" aria-label={lane+' slots'}>
             {bank[lane].map((s,i)=><button key={i} type="button" aria-pressed={idx===i} data-playing={meter.enabled&&i===playing}
-              title={pad(i)+' · '+s.name} aria-label={pad(i)+' '+s.name} onClick={e=>{
+              title={pad(i)+' · '+s.name+' · fx pulse '+lane+' '+(i+1)} aria-label={pad(i)+' '+s.name} onClick={e=>{
                 if(e.ctrlKey||e.metaKey||moving){
                   const group=bank[lane].slice()
                   ;[group[i],group[idx]]=[group[idx],group[i]]

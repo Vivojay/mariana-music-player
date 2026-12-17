@@ -210,7 +210,7 @@ export function formatChapterLabel(chapter: PlaybackStatus['chapter']): string {
   return position && title ? `${position} · ${title}` : position || title
 }
 
-type BackendEventName = 'starting' | 'ready' | 'playback' | 'hotspots' | 'resume-offer' | 'video' | 'video-window' | 'desktop-download' | 'homepage' | 'discovery' | 'artwork' | 'lyrics' | 'equalizer' | 'crossfade' | 'strudel' | 'strudel-render-requested' | 'station' | 'sleep' | 'broadcast' | 'loudness' | 'queue' | 'playlist' | 'album' | 'download' | 'theme' | 'desktop-open' | 'desktop-preferences' | 'desktop-notice' | 'publisher-blocked' | 'focus-recovery' | 'update-safe' | 'update-prepared' | 'shutdown-ack' | 'fatal-error' | 'control-result'
+type BackendEventName = 'starting' | 'ready' | 'playback' | 'fx-pulse' | 'hotspots' | 'resume-offer' | 'video' | 'video-window' | 'desktop-download' | 'homepage' | 'discovery' | 'artwork' | 'lyrics' | 'equalizer' | 'crossfade' | 'strudel' | 'strudel-render-requested' | 'station' | 'sleep' | 'broadcast' | 'loudness' | 'queue' | 'playlist' | 'album' | 'download' | 'theme' | 'desktop-open' | 'desktop-preferences' | 'desktop-notice' | 'publisher-blocked' | 'focus-recovery' | 'update-safe' | 'update-prepared' | 'shutdown-ack' | 'fatal-error' | 'control-result'
 
 export type BackendEvent = {
   event: Exclude<BackendEventName, 'playback'>
@@ -269,6 +269,7 @@ export type StageData = {
   peaks: number[]
 }
 export type PulseMeter = {
+  revision?: number; editor?: unknown; fresh?: boolean; warning?: string
   enabled: boolean; pending: boolean; fault: boolean; phase?: number; input?: number; output?: number
   alignment?: number; history?: number; delay?: number; level?: number; timeSlot?: number; volumeSlot?: number
   hold?: boolean; notes?: number[]; ports?: string[]; midiError?: boolean

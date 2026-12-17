@@ -124,7 +124,39 @@ Physical microphone and device-loopback latency, commercial plug-in interoperabi
 
 ## Pulse FX on the desktop
 
-Play a track or stream and open **Pulse FX** in the bottom toolbar. Start at low volume. Set the tempo manually or tap it several times. Choose **Enable** and click **Set downbeat** on beat one. Time pad 02 plays half speed over a four-beat cycle. Choose Time 01 for normal speed, Volume 03 for an eighth-note gate, or Volume 01 for full volume. **Bypass** restores the original playback. Closing the editor keeps the current sound active. A new backend starts bypassed.
+Use Explore commands, Console or the native terminal to control the same
+insert. In Electron, `fx pulse open` and the **FX · Pulse** shortcut open the
+curve editor. **Commands ↗** returns to Explore commands with `fx pulse `
+filled in. Closing the editor releases MIDI and momentary gestures while
+leaving the insert enabled. The portable browser has its own audio engine.
+
+Play a track or stream. To hear the timing effect by itself, try these
+commands one at a time.
+
+```text
+fx pulse time 2
+fx pulse volume 1
+fx pulse bpm 120
+fx pulse on
+fx status
+fx pulse off
+```
+
+| Command | Effect |
+| --- | --- |
+| `fx pulse help`, `fx pulse status` | Show the available controls or current settings. |
+| `fx pulse pads time`, `fx pulse presets volume gate` | List the current pads or search the factory library. Each lane has 36 editable pads and 132 factory presets. |
+| `fx pulse assign time 12 lurch-8` | Replace pad 12 and select it. Save the rack first to keep the old curve. Selecting an existing pad leaves its curve intact. |
+| `fx pulse mix time 60`, `fx pulse set attack 5` | Use a 60% wet time mix and 5 ms attack. |
+| `fx pulse beats 4`, `fx pulse sync bar`, `fx pulse align` | Set a four-beat cycle, queue switches for a bar boundary and mark the downbeat while playing. |
+| `fx save live-set`, `fx load live-set` | Store or recall the layers, both pad banks, selected slots, settings and Pulse enablement. Loading an older rack bypasses Pulse. |
+| `fx pulse off`, `fx off` | Bypass just Pulse or the whole monitor rack. Use `fx mic off` to release the microphone. |
+
+Pulse banks and controls are stored under the current profile. The editor
+can migrate its previous local bank when a profile has no saved settings.
+A cold start leaves Pulse off. Loading a saved rack can enable it.
+
+Play a track or stream and open **FX · Pulse** in the bottom toolbar. Start at low volume. Set the tempo manually or tap it several times. Choose **Enable** and click **Set downbeat** on beat one. Time pad 02 plays half speed over a four-beat cycle. Choose Time 01 for normal speed, Volume 03 for an eighth-note gate, or Volume 01 for full volume. **Bypass** restores the original playback. Closing the editor keeps the current sound active. A new backend starts bypassed.
 
 The blue Time curve reads up to eight beats back from a rolling stereo buffer. A horizontal line keeps the speed constant. A rising line reaches further into the past. The amber Volume curve shapes the gain from zero to full level. Both use the same cycle and tempo. A four-beat cycle gives the labelled speeds on the factory pads. Changing the cycle changes the slope and speed. Playback stays live until the requested history is available. A track change or decoder reset clears the history.
 

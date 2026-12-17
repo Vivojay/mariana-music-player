@@ -22,3 +22,14 @@ it('combines catalog and grammar branches under an existing prefix and offers sc
   expect(repairs[0]).toMatchObject({ display_label: 'jam cue', match_kind: 'correction' })
   expect(repairs[0]).not.toHaveProperty('insertion_text')
 })
+
+it('discovers Pulse under fx and scopes its live pad and sync choices', () => {
+  const explore = (typedPrefix: string) => exploreCommandSuggestions(snapshot('fx'), { typedPrefix, generation: 1 })
+    .suggestions.map(item => item.display_label)
+  expect(explore('fx ')).toContain('fx pulse')
+  expect(explore('fx pulse ')).toContain('fx pulse open')
+  expect(explore('fx pul')).toContain('fx pulse')
+  expect(explore('fx pulse op')).toContain('fx pulse open')
+  expect(explore('fx pulse time 3')).toContain('fx pulse time 36')
+  expect(explore('fx pulse sync b')).toContain('fx pulse sync bar')
+})

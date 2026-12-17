@@ -17,6 +17,7 @@ import numpy as np
 
 from .effect_packages import SUFFIXES, install_package, resolve_package
 from .effects import LIMITS, MAX_LAYERS, PRESETS, EffectChain, EffectLayer, Rack, setting
+from .pulse_rack import PulseRack
 from .fx_presets import CONTROLS, NOTES, PRESET_GROUPS, control_description, control_value
 
 
@@ -37,7 +38,7 @@ def _saved_layer(name, values, bypass=False):
 
 
 class EffectStudio:
-    def __init__(self, engine, ffmpeg, directory):
+    def __init__(self, engine, ffmpeg, directory, *, notify=None):
         self.engine = engine
         self.ffmpeg = ffmpeg
         self.directory = Path(directory)
@@ -46,9 +47,18 @@ class EffectStudio:
         self.mic_processor = None
         self.mic = None
         self.lock = threading.RLock()
+        self.pulse = PulseRack(engine, self.directory, notify)
+
+    def pulse_request(self, payload):
+        with self.lock:
+            return self.pulse.request(payload)
+
+    def _has_pulse(self):
+        return getattr(self.engine(), "pulse", None) is not None
 
     def close(self):
         with self.lock:
+            self.pulse.persist()
             stream, self.mic = self.mic, None
             if stream is not None:
                 try:
@@ -60,6 +70,8 @@ class EffectStudio:
     def restore_processor(self):
         with self.lock:
             self.engine().monitor_effect = _make(self.layers, 48000)
+            if self._has_pulse():
+                self.pulse.processor()
 
     @property
     def rack(self):
@@ -105,6 +117,8 @@ class EffectStudio:
             output = self.engine().monitor_effect
             mic = self.mic_processor
             values = ["Output FX · " + ("microphone monitoring" if self.mic is not None else "microphone off")]
+            if self._has_pulse():
+                values.append(self.pulse.status())
         for index, layer in enumerate(layers, 1):
             settings = ", ".join(f"{k.replace('_', '-')} {control_value(k, v)}" for k, v in asdict(layer.rack).items()
                                  if v != CONTROLS[k][2])
@@ -176,24 +190,30 @@ class EffectStudio:
             else:
                 raise ValueError("Unknown rack command. Use fx help.")
             self._install(layers or [EffectLayer("dry", Rack())])
+            if (action == "off" or args == ["preset", "dry"]) and self._has_pulse():
+                self.pulse.off()
 
     def command(self, args):
         if not args or args in (["status"], ["meters"]):
             return self.status()
+        if args[0].casefold() == "pulse":
+            with self.lock:
+                return self.pulse.command(args[1:])
         if args in (["help"], ["?"]):
             return ("fx presets [FILTER] | fx preset NAME | fx add NAME | fx set CONTROL VALUE [LAYER] | "
                     "fx tune KEY SCALE [LAYER] | fx move FROM TO | fx bypass LAYER | fx remove LAYER | fx meters | fx save/load NAME | "
                     "fx off | fx mic on/off | fx tempo RATE INPUT OUTPUT.wav | fx plugins | "
                     "fx plugin PLUGIN_OR_NAME INPUT OUTPUT.wav\nfx plugin install NAME ZIP_OR_HTTPS_URL SHA256\n"
-                    "fx controls lists ranges and defaults.")
+                    "fx controls lists ranges and defaults.\n"
+                    "fx pulse help | fx pulse open | fx pulse on/off | fx pulse presets (live time and volume)")
         if args == ["controls"]:
-            return "\n".join(map(control_description, CONTROLS))
+            return "\n".join(map(control_description, CONTROLS)) + "\n" + self.pulse.command(["help"])
         if args == ["plugins"]:
             packages = []
             if self.plugin_directory.is_dir():
                 packages = sorted(path.name for path in self.plugin_directory.iterdir()
                                   if resolve_package(self.plugin_directory, path.name))
-            return ("Installed for this profile: " + (" · ".join(packages) or "none")
+            return ("Built-in live effect: fx pulse help\nInstalled for this profile: " + (" · ".join(packages) or "none")
                     + "\nUse fx plugin install NAME ZIP_OR_HTTPS_URL SHA256 to add a vendor package. "
                     "Use fx plugin NAME INPUT OUTPUT.wav to render it offline.")
         if len(args) == 5 and args[:2] == ["plugin", "install"]:
@@ -211,6 +231,8 @@ class EffectStudio:
             saved = sorted(path.stem for path in self.directory.glob("*.json")
                            if path.is_file() and re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", path.stem)
                            and query in path.stem)
+            if not query or query in "pulse":
+                groups.append("Pulse FX: fx pulse presets [time|volume] [FILTER]")
             if saved:
                 groups.append("Saved: " + " · ".join(saved))
             return "\n".join(groups) or "No matching presets."
@@ -225,13 +247,20 @@ class EffectStudio:
                         stage = Path(tmp) / "rack.json"
                         with self.lock:
                             payload = {"version": 1, "layers": [asdict(layer) for layer in self.layers]}
-                        stage.write_text(json.dumps(payload), encoding="utf-8")
+                            if self._has_pulse():
+                                payload.update(version=2, pulse=self.pulse.snapshot())
+                        stage.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
                         stage.replace(path)
                     return f"Saved rack {args[1]}"
-                if path.stat().st_size > 16384:
+                if path.stat().st_size > 524288:
                     raise ValueError("Invalid rack file.")
                 saved = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(saved, dict) and saved.get("version") == 1:
+                pulse = None
+                if isinstance(saved, dict) and saved.get("version") in (1, 2):
+                    if saved["version"] == 2:
+                        pulse = saved.get("pulse")
+                        if not isinstance(pulse, dict) or not self._has_pulse():
+                            raise ValueError("Invalid or unsupported Pulse rack.")
                     rows = saved.get("layers")
                     if (not isinstance(rows, list) or not 1 <= len(rows) <= MAX_LAYERS
                             or any(not isinstance(row, dict) or set(row) != {"name", "rack", "bypass"} for row in rows)):
@@ -239,8 +268,11 @@ class EffectStudio:
                     layers = [_saved_layer(row["name"], row["rack"], row["bypass"]) for row in rows]
                 else:
                     layers = [_saved_layer(args[1], saved)]
-                self._install(layers)
-                return self.status()
+                with self.lock:
+                    if self._has_pulse():
+                        self.pulse.load(pulse)
+                    self._install(layers)
+                    return self.status()
             except (OSError, UnicodeError) as exc:
                 raise ValueError(f"Cannot {args[0]} this rack: {exc}") from exc
         if args[0] in {"off", "preset", "add", "set", "tune", "move", "bypass", "remove"}:

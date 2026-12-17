@@ -343,7 +343,7 @@ COMMAND_CATALOG = (
           risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("help", "add", "list", "play", "export", "import")),
     _spec("fx", "fx", CommandCategory.COMPOSITION, "Shape pitch, tune vocals and apply effects in the local monitor",
           risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("help", "status", "meters", "presets", "preset", "controls", "add", "set",
-                       "tune", "move", "bypass", "remove", "save", "load", "mic", "off", "tempo", "plugin")),
+                       "tune", "move", "bypass", "remove", "save", "load", "mic", "off", "tempo", "plugin", "plugins", "pulse")),
     _spec("dj", "dj", CommandCategory.COMPOSITION, "Mix two local decks, cue and loop audio, record or share the stereo master",
           risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("status", "load", "play", "pause", "stop", "seek", "cue", "loop",
                                                        "gain", "rate", "crossfade", "record", "export", "share", "mixxx", "close")),

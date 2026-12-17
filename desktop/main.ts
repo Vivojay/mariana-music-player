@@ -1520,17 +1520,21 @@ function registerIpc() {
     if (!validateSender(event) || !request || typeof request !== 'object' || Array.isArray(request)) return bad
     try {
       const keys = Object.keys(request)
-      if (keys.length !== 1 || !['op','set','midi'].includes(keys[0]) || JSON.stringify(request).length > 20000) return bad
+      if (keys.length !== 1 || !['op','edit','midi'].includes(keys[0])
+          || Buffer.byteLength(JSON.stringify(request)) > (keys[0] === 'edit' ? 480000 : 20000)) return bad
     } catch { return bad }
     return requestBackendControl('playback.pulse', request as Record<string,unknown>, playbackControlMessages, data => {
       const p = data.pulse as import('./shared.js').PulseMeter | undefined
       if (!p || typeof p.enabled !== 'boolean' || typeof p.fault !== 'boolean' || typeof p.pending !== 'boolean') return bad
       const {enabled,pending,fault,hold,phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot,notes,ports,midiError} = p
+      const {revision,editor,fresh,warning} = p
+      if (!Number.isSafeInteger(revision) || (fresh !== undefined && typeof fresh !== 'boolean')
+          || (warning !== undefined && typeof warning !== 'string')) return bad
       if ([phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot].some(n => n !== undefined && !Number.isFinite(n))) return bad
       if (ports !== undefined && (!Array.isArray(ports) || ports.length > 32 || ports.some(s => typeof s !== 'string' || s.length > 192))) return bad
       if (notes !== undefined && (!Array.isArray(notes) || notes.length > 64 ||
           notes.some(n => !Number.isInteger(n) || n < 24 || n > 95))) return bad
-      return {ok:true, pulse:{enabled,pending,fault,hold,phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot,notes,ports,midiError}}
+      return {ok:true, pulse:{revision,editor,fresh,warning,enabled,pending,fault,hold,phase,alignment,input,output,history,delay,level,timeSlot,volumeSlot,notes,ports,midiError}}
     })
   })
   const playerStage = (authorized: boolean, mediaId: unknown, intent: unknown) => {

@@ -25,6 +25,8 @@ _SAVEABLE = re.compile(
     r"autoplay|crossfade|shuffle|banner|station|radio|replaygain|speed|karaoke|queue|eq) "
     r"(?:help|status|on|off|demo|list|setup|next|prev|current|clear|stop|start)|"
     r"(?:queue|eq|dj|speech|karaoke|tone|theme|accounts|fx|clip|avsync) (?:help|status|list)|"
+    r"fx pulse (?:(?:time|volume|beats|bpm|mix (?:time|volume)) \d{1,3}(?:\.\d{1,3})?|sync (?:now|beat|bar)|"
+    r"set (?:(?:dc|declick|hq|compensate) (?:on|off)|(?:phase|tension|attack|release) -?\d{1,4}(?:\.\d{1,5})?))|"
     r"tone procedure (?:list|play twinkle(?: --(?:bpm|level|chorus) \d{1,3})*)|"
     r"video (?:open|close|status)|play current(?: --(?:audio|video|auto))?|"
     r"seek [-+]?(?:\d{1,6}(?:\.\d{1,3})?[smh%]?|\d{1,2}:\d{2}(?::\d{2})?)|"

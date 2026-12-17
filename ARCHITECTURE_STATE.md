@@ -28,6 +28,23 @@ holds durable media and application state. Platform-specific paths, process
 ownership, output devices, credentials, and file operations are isolated behind
 focused adapters.
 
+## Integrating new features
+
+Extend the closest command family and its service when adding a player tool.
+The console, terminal UI, Explore commands and graphical controls should all
+read and update that service. Keep an editor for direct manipulation when
+it helps, with a route back to the existing command explorer. Give each new
+action discoverable help, scoped completion, status and a way to stop or undo
+it where applicable. Mark availability accurately on each host. For crowded
+menus, use the grammar's `suggestFirst` list to rank existing choices in the
+native terminal and Electron without introducing another command registry.
+
+Use the same profile settings and saved presets across those entry points.
+Check both directions in tests, including a delayed edit after a stop command
+and restoration across playback engine replacement. Keep real-time processors
+independent of UI events, storage and command parsing. Pulse FX illustrates
+this split with `fx pulse`, `EffectStudio` and the native monitor insert.
+
 ## Subsystem boundaries
 
 | Subsystem | Boundary and ownership |

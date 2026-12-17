@@ -45,6 +45,12 @@ run `library scan changed` after correcting them.
 
 Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-opal 330`, `fx presets`, `profile list`, or `accounts setup`. **Ctrl+R** searches command history. [Full studio command guide](docs/STUDIO_WORKBENCH.md)
 
+**Live effects.** Use `fx pulse help` for time and volume controls in the native
+player. Try `fx pulse time 2`, then `fx pulse on`. Open the Electron editor
+with `fx pulse open`. Use `fx pulse off` to keep the rest of the rack active
+or `fx off` to bypass everything in the monitor rack.
+[Pulse pads, presets and saved racks](docs/SOUND_DESIGN.md#pulse-fx-on-the-desktop)
+
 **Command history.** Press **↑** or **↓** in the console to recall and edit commands. Down past the newest command restores your draft. Use `recall status`, `recall on`, `recall searches`, `recall off` or `recall clear`. [Saving and privacy](docs/TUI_CAPABILITIES.md#remembering-commands)
 
 ## Playback

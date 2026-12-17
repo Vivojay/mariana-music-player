@@ -140,7 +140,9 @@ class DesktopControl:
             if not chunk:
                 return b""
             self._request_buffer += chunk
-            if len(self._request_buffer) > 64_000:
+            # Editor bank imports can carry 72 full envelopes. Keep the normal cap for other intents.
+            bank = b'"action":"playback.pulse","payload":{"edit":' in self._request_buffer[:512]
+            if len(self._request_buffer) > (512_000 if bank else 64_000):
                 self._request_buffer = b""
                 return None
         line, self._request_buffer = self._request_buffer.split(b"\n", 1)

@@ -13,6 +13,7 @@ Start in a terminal with `python main.py tui`. Press **F2** to open Player, **Ct
 | `soundbank play glass-opal 330` | Hear a morphing wavetable at 330 Hz. Use `soundbank list` to explore all 64. |
 | `speed 0.8` or `speed 1.25` | Slow down or speed up a finite, seekable native track with its pitch preserved. The picture and seek bar follow source time. Use `speed 1` to restore the original rate. |
 | `fx preset choir`, then `fx off` | Compare processed local audio with the dry track. `fx set pitch -3` shifts down three semitones. `fx mic on` and `fx mic off` explicitly start and release headphone monitoring. |
+| `fx pulse open`, `fx pulse on`, `fx pulse off` | Edit time and volume envelopes in Electron. In a native terminal, use `fx pulse pads` to choose pads and `fx pulse help` to see controls. |
 | `profile create Studio` followed by `profile use Studio` | Keep a separate library and listening history. Relaunch a native session or allow the browser tab to reload. |
 | `accounts setup` | Pick an available service or start the guided karaoke, podcast or audiobook workflow. |
 | `play current --video` followed by `video status` | See the picture surface immediately and inspect extraction, probing or buffering progress. Close with `video close`. |

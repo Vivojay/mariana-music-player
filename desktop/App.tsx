@@ -1075,7 +1075,12 @@ export default function App() {
             <LyricsDock ready={backendState === 'ready'} status={playbackStatus} />
             {playbackStatus?.media_id && <ListeningDetails key={playbackStatus.media_id}
               status={playbackStatus} defaultSnap={snapChapters} />}
-            <PulseFX ready={backendState === 'ready'} status={playbackStatus} />
+            <PulseFX ready={backendState === 'ready'} status={playbackStatus}
+              explore={prefix => {
+                setConsolePopup(false)
+                commandInput.current?.focus()
+                requestCommandSuggestions(prefix)
+              }} />
             <MediaStudio ready={backendState === 'ready'} status={playbackStatus} />
             <button type="button" aria-expanded={stationOpen} aria-label="Station recommendations"
               title={'Station · ' + String(stationStatus.state || 'stopped') + ' · ' + Number(stationStatus.ready_ahead || 0) + '/10 ready'}

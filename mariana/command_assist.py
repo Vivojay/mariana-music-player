@@ -80,6 +80,12 @@ def declared_commands(surface="native"):
 
 
 @lru_cache(maxsize=2)
+def _first_suggestions(surface):
+    # Rank only existing completions. Hints never introduce new commands.
+    return {row["path"]: row["suggestFirst"] for row in declared_commands(surface) if "suggestFirst" in row}
+
+
+@lru_cache(maxsize=2)
 def _grammar(surface):
     rows = {}
     aliases = set()
@@ -429,7 +435,10 @@ def command_suggestions(text: str, cursor: int, *, limit=12, surface="native",
         return tuple(_edit(text, active, value, "correction", summary, True) for _, value, summary in fixes[:limit])
     order = {"command": 0, "value": 1, "flag": 2}
     common = ("help", "play", "queue", "artist", "dj", "tone", "karaoke", "jam", "podbean", "librivox", "theme", "tui")
-    priorities = {word: i for i, word in enumerate(common)} if not prefix and not previous else {}
+    if previous and not prefix:
+        route = " ".join(t.value.casefold() for t in previous)
+        common = _first_suggestions(surface).get(route, ())
+    priorities = {word: i for i, word in enumerate(common)} if not prefix else {}
     matches = sorted(found.values(), key=lambda r: (r[0].casefold() != folded, order[r[1]],
                                                     priorities.get(r[0], len(priorities)), r[0].casefold()))
     return tuple(_edit(text, active, value, kind, summary, True) for value, kind, summary in matches[:limit])

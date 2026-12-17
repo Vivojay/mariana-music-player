@@ -866,7 +866,9 @@ vas.controller.add_identification_sink(
 )
 vas.controller.add_active_media_sink(ADHOC_IDENTIFICATION.active_media_changed)
 get_lyrics.configure(IDENTITY, vas.controller)
-FX = EffectStudio(lambda: vas.controller, lambda: _video_executable('ffmpeg'), RUNTIME_PATHS.state('fx', 'presets'))
+FX = EffectStudio(lambda: vas.controller, lambda: _video_executable('ffmpeg'),
+                  RUNTIME_PATHS.state('fx', 'presets'),
+                  notify=lambda view: DESKTOP_CONTROL.emit('fx-pulse', {'view': view}))
 EQUALIZER = EqualizerService(lambda: vas.controller.equalizer, SETTINGS.get('equalizer'), _persist_equalizer_configuration)
 DESKTOP_CONTROL = DesktopControl()
 TIMED_LYRICS = LyricsPresentationService(
@@ -6250,7 +6252,7 @@ HELP_GROUPS = (
     ),
     ('Playlists', 'playlist list/create/show/add/remove/move/order/play/queue/import/export; transfer copy/move'),
     ('Tags', 'tag help/list/create/attach/detach/show/rename/delete/find/play/queue/group'),
-    ('Sound design', 'fx presets/preset/set/save/load/mic/tempo/plugin/off, soundbank list/play/export/export-all, speed <rate>'),
+    ('Sound design', 'fx presets/preset/set/save/load/pulse/mic/tempo/plugin/off, soundbank list/play/export/export-all, speed <rate>'),
     ('Listener profiles', 'profile list/current/create/use/rename, accounts setup'),
     ('Composition', 'dj help/load/play/crossfade/record/share, strudel open/list/new/show/export/import/play/delete, tone help/sine/triangle/square/sawtooth/harmony/sweep/procedure/voices/synth/sfx/keys'),
     ('Session recipes', 'session record/list/status/stop/inspect/play/seek; verified sources and two-source crossfades'),
@@ -8844,7 +8846,8 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
             return {'ok': False, 'error': str(error)}
         finally:
             DESKTOP_CONTROL.emit('focus-recovery', FOCUS_MODE.recovery_status())
-    if action == 'playback.pulse' and payload in ({"op": "off"}, {"op": "status"}, {"midi": -1}):
+    if action == 'playback.pulse' and payload in ({"op": "off"}, {"op": "status"}, {"op": "editor"},
+                                                   {"op": "persist"}, {"midi": -1}):
         # The monitor can always be silenced and a MIDI input released.
         return _apply_desktop_control_request(action, payload)
     if FOCUS_MODE.recovery_required and action not in {
@@ -9002,7 +9005,7 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
     """Apply one allowlisted desktop intent against authoritative backend state."""
     if action == 'playback.pulse':
         try:
-            return {'ok': True, 'pulse': vas.controller.pulse.control(payload)}
+            return {'ok': True, 'pulse': FX.pulse_request(payload)}
         except (ValueError, TypeError, OverflowError, KeyError):
             return {'ok': False, 'error': 'Invalid Pulse controls.'}
     if action == 'lyrics.language':
@@ -12276,8 +12279,10 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
         SAY(visible=visible, display_message=_command_rejection(raw_command, str(error)), log_message=str(error), log_priority=2)
         return None
 
-    if [word.casefold() for word in commandslist] == ['fx', 'mic', 'off']:
-        IPrint(FX.command(['mic', 'off']), visible=visible)
+    fx_words = tuple(word.casefold() for word in commandslist)
+    if fx_words in {('fx', 'mic', 'off'), ('fx', 'off'), ('fx', 'pulse', 'off'),
+                    ('fx', 'pulse', 'bypass'), ('fx', 'pulse', 'close')}:
+        IPrint(FX.command(list(fx_words[1:])), visible=visible)
         return None
 
     # Capture must be stoppable after focus mode or session replay takes ownership.

@@ -8,6 +8,7 @@ type GrammarRow = {
   flags?: readonly string[]
   arguments?: readonly string[]
   surface?: string
+  suggestFirst?: readonly string[]
   description?: string
 }
 type Match = { label: string; start: number; end: number; value: string; correction: boolean; description: string }
@@ -15,6 +16,8 @@ type Matcher = { suggest: (text: string, cursor: number, grammar: GrammarRow[]) 
 const matcher = (globalThis as typeof globalThis & { MarianaCommandMatch: Matcher }).MarianaCommandMatch
 const manifests = import.meta.glob<{ commands: GrammarRow[] }>('../mariana/command_grammar_*.json', { eager: true, import: 'default' })
 const nativeRows = Object.values(manifests).flatMap(manifest => manifest.commands.filter(row => row.surface !== 'portable'))
+const firstSuggestions = new Map(nativeRows.filter(row => row.suggestFirst)
+  .map(row => [row.path, row.suggestFirst!] as const))
 const cache = new WeakMap<CommandCatalogSnapshot, GrammarRow[]>()
 
 function grammar(catalog: CommandCatalogSnapshot) {
@@ -75,6 +78,12 @@ export function exploreCommandSuggestions(catalog: CommandCatalogSnapshot, reque
     }
   }
   if (text.trimStart().includes(' ')) {
+    if (text.endsWith(' ')) {
+      const prefix = text.trim().toLowerCase().replace(/ +/g, ' ')
+      for (const next of firstSuggestions.get(prefix) || []) {
+        add(syntax.find(item => item.display_label.toLowerCase().replace(/ +/g, ' ') === prefix + ' ' + next))
+      }
+    }
     syntax.forEach(add)
     base.suggestions.forEach(add)
   } else {

@@ -24,6 +24,7 @@ datas = [
       for name in ("command_grammar_core.json", "command_grammar_studio.json", "effect_plugin.py")],
     (str(root / "mariana" / "tone_bank.json"), "mariana"),
     (str(root / "mariana" / "video_filters.json"), "mariana"),
+    (str(root / "mariana" / "pulse_presets.json"), "mariana"),
     (str(root / "mariana" / "theme_presets.json"), "mariana"),
     (str(root / "mariana" / "connection_providers.json"), "mariana"),
     (str(root / "settings" / "system.toml"), "settings"),

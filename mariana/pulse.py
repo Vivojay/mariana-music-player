@@ -17,7 +17,7 @@ def _number(value, low, high):
     return float(value)
 
 
-def _curve(points, maximum):
+def validate_points(points, maximum):
     if not isinstance(points, list) or not 2 <= len(points) <= 129:
         raise ValueError("Invalid envelope size")
     last = -1
@@ -31,6 +31,10 @@ def _curve(points, maximum):
         last = x
     if points[0][0] != 0 or last != 1:
         raise ValueError("Incomplete envelope")
+
+
+def _curve(points, maximum):
+    validate_points(points, maximum)
     # Compile once on the control thread. No Python loop over audio frames.
     table = np.empty(_TABLE + 1, dtype=np.float64)
     table[-1] = points[-1][1]
@@ -63,7 +67,7 @@ class Plan:
     grid: int
 
 
-def compile_plan(config, rate):
+def validate_controls(config):
     if type(config) is not dict:
         raise ValueError("Missing settings")
     ranges = {"bpm": (40, 240), "phase": (-4, 4), "timeMix": (0, 1), "volumeMix": (0, 1),
@@ -82,6 +86,10 @@ def compile_plan(config, rate):
         raise ValueError("Invalid cycle")
     if config["sync"] not in ("now", "beat", "bar"):
         raise ValueError("Invalid sync")
+
+
+def compile_plan(config, rate):
+    validate_controls(config)
     delay = _curve(config["time"], 8)
     gain = _curve(config["volume"], 1)
     return Plan(config.copy(), delay, gain, rate * 60 / config["bpm"], {"now": 0, "beat": 1, "bar": 4}[config["sync"]])
