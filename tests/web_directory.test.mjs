@@ -34,8 +34,8 @@ test('all sources are available offline, with pagination and category filtering'
   get('more').listeners.click();
   assert.equal(get('results').children.length, 12);
   const output = api.consoleSearch('');
-  assert.equal(output.split('\n').length, 78);
-  assert.equal(new Set(data.map(row => row.url)).size, 78);
+  assert.equal(output.split('\n').length, data.length);
+  assert.equal(new Set(data.map(row => row.url)).size, data.length);
   get('group').value = 'festival-links';
   get('group').listeners.change();
   assert.match(get('count').textContent, /6 of 18/);
@@ -44,6 +44,9 @@ test('all sources are available offline, with pagination and category filtering'
     'PAN!C ROOM · https://www.youtube.com/channel/UCANlvQuGwrusnPsc3SlTsmw');
   assert.equal(api.consoleSearch('unfindable-source'), 'No sources matched.');
   assert.equal(get('results').children.length, 0);
+  get('group').value = '';
+  get('group').listeners.change();
+  assert.match(api.consoleSearch('SXSW showcase schedule'), /schedule\.sxsw\.com/);
 });
 
 test('official links open separately on the web and use explicit native navigation in the phone shell', () => {
