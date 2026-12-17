@@ -77,7 +77,7 @@ function project(value: Record<string, unknown>): Display | null {
     || !['idle', 'loading', 'plain', 'timed', 'unavailable', 'error'].includes(state)) return null
   const text = state === 'plain' ? value.plain : value.unavailable_reason
   const info = (value.lookup && typeof value.lookup === 'object' ? value.lookup : {}) as Record<string, unknown>
-  const textField = (key: string) => typeof info[key] === 'string' ? String(info[key]).slice(0, 200) : '' 
+  const textField = (key: string) => typeof info[key] === 'string' ? String(info[key]).slice(0, 200) : ''
   return {
     id, state,
     album: textField('album'), artistSource: textField('source'), recordingStatus: textField('musicbrainz'),

@@ -305,4 +305,3 @@ class LookupTest(unittest.TestCase):
         self.assertEqual(state["query"][0], "Another song")
         self.assertEqual(self.brainz.lyric_recordings.call_count, 2)
         self.assertNotIn("Merchant", str(state))
-
