@@ -1073,7 +1073,7 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
   }
 }
 
-.statusbar .playback-identity button.art-opener.missing-cover { cursor: pointer; }
+.statusbar button.art-opener.missing-cover { cursor: pointer; }
 .statusbar .missing-cover .now-playing-cover {
   color: var(--text); background: var(--panel);
 }

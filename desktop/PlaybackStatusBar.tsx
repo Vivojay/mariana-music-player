@@ -239,11 +239,11 @@ export function PlaybackStatusBar({
 
   return (
     <section className={`playback-status playback-status-${status.state || 'unknown'}`} aria-label="Playback status">
+      {loadArtwork && status.media_id && (
+        <CurrentCover key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork}
+          mediaId={status.media_id} local={status.source === 'local'} blocked={Boolean(status.policy?.blocked)} />
+      )}
       <span className="playback-identity" title={displayTitle}>
-        {loadArtwork && status.media_id && (
-          <CurrentCover key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork}
-            mediaId={status.media_id} local={status.source === 'local'} blocked={Boolean(status.policy?.blocked)} />
-        )}
         <span className="stage-copy">
           <NowPlayingTitle key={'title:' + (status.media_id ?? '')}
             title={credited ? title.replace(/^.*?\s+[-–—]\s+/, '') : title} animate={animateTitle} />

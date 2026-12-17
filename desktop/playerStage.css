@@ -1,5 +1,8 @@
 /* Keep the title, artist and favourite together. The transport stays on the window centreline. */
 .app .statusbar .desktop-player-row {
+  --title-height:clamp(50px,4vw,68px);
+  --cover-edge:calc(var(--title-height) + 58px);
+  --cover-inset:calc(var(--cover-edge) + clamp(10px,1vw,18px));
   grid-template-columns:minmax(0,1fr) 264px minmax(0,1fr);
   padding:12px clamp(12px,1.5vw,26px) 9px; row-gap:4px;
   border:1px solid #b9deff26; border-radius:14px;
@@ -12,11 +15,25 @@
 .app .desktop-player-row .playback-identity {
   padding:0; overflow:visible; gap:12px; align-items:center; width:100%; justify-self:start;
 }
-.app .desktop-player-row .playback-identity .art-opener {
-  width:clamp(50px,4vw,68px);height:clamp(50px,4vw,68px);border-radius:11px;
+/* Span title, seek and state rows without enlarging the transport or moving its centre. */
+.app .desktop-player-row .playback-status > .art-opener {
+  grid-area:1/1/4/2;align-self:center;justify-self:start;
+  width:var(--cover-edge);height:var(--cover-edge);border-radius:12px;
   box-shadow:0 4px 18px #0006; border:1px solid #ffffff26; background:#ffffff0d;
 }
-.app .desktop-player-row .art-opener .now-playing-cover {width:100%;height:100%;border-radius:inherit}
+.app .desktop-player-row .art-opener .now-playing-cover {
+  width:100%;height:100%;border-radius:inherit;grid-template:minmax(0,1fr)/minmax(0,1fr);
+}
+.app .desktop-player-row .art-opener:focus-visible {outline:2px solid var(--accent);outline-offset:3px}
+.app .desktop-player-row .art-opener.missing-cover svg {width:40%;height:40%}
+.app .desktop-player-row .art-opener ~ .playback-identity {
+  min-height:var(--title-height);margin-inline-start:var(--cover-inset);
+  width:auto;justify-self:stretch;
+}
+.app .desktop-player-row .art-opener ~ .playback-state {margin-inline-start:var(--cover-inset)}
+.app .desktop-player-row .art-opener ~ .playback-progress-slot {
+  max-width:calc(100% - var(--cover-inset) - var(--cover-inset));
+}
 .stage-copy{display:grid; gap:4px;min-width:0; flex:0 1 auto}
 .app .desktop-player-row .stage-copy .playback-title {font:650 clamp(15px,1.12vw,20px)/1.28 system-ui,sans-serif;letter-spacing:-.015em}
 .stage-byline{display:flex;align-items:center;gap:9px;color:#b5c7d9;font-size:13px;min-width:0}
@@ -54,6 +71,24 @@
   .app .desktop-player-row .playback-identity{gap:6px}
   .app .desktop-player-row .playback-timing{max-width:110px;font-size:12px}
   .app .desktop-player-row .playback-activity{font-size:10px}
+}
+@media(max-width:1400px){
+  /* A shortened rail would otherwise put zoom buttons over the transport. */
+  .app .desktop-player-row .art-opener ~ .playback-progress-slot .wave-tools {
+    top:100%;bottom:auto;right:50%;transform:translateX(50%);
+  }
+}
+@media(max-width:640px){
+  /* Stacked controls use the remaining width to the right of the sleeve. */
+  .app .statusbar .desktop-player-row {
+    --cover-edge:clamp(84px,25vw,148px);
+    grid-template-columns:minmax(0,1fr) auto auto;
+  }
+  .app .desktop-player-row .playback-status > .art-opener {grid-area:1/1/5/2}
+  .app .desktop-player-row .art-opener ~ .playback-progress-slot {
+    justify-self:end;max-width:calc(100% - var(--cover-inset));
+  }
+  .app .statusbar .desktop-player-row .playback-queue {grid-area:4/2/5/-1}
 }
 .app .titlebar:has(.frame-controls){padding-inline-end:138px}
 .frame-controls{display:flex;align-items:center;position:absolute;right:6px;top:4px;gap:2px;-webkit-app-region:no-drag}
