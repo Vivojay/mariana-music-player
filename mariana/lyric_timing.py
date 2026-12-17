@@ -36,6 +36,8 @@ def normalize(rows):
     if not isinstance(rows, (list, tuple)) or not 0 < len(rows) <= 3000:
         raise ValueError("Invalid verse count")
     output = []
+    # Only a small opaque integer is retained. Singer metadata never enters the UI payload.
+    singers = {}
     count = 0
     for row in rows:
         start = _time(row["start_ms"])
@@ -73,13 +75,24 @@ def normalize(rows):
         end = _time(end) if end is not None else (last if words else None)
         if end is not None and (end <= start or end < last):
             raise ValueError("Invalid phrase interval")
-        output.append(dict(start_ms=start, end_ms=end, text=line, words=words))
+        entry = dict(start_ms=start, end_ms=end, text=line, words=words)
+        singer = row.get("voice", row.get("singer", row.get("agent")))
+        if isinstance(singer, str):
+            singer = singer.strip().lstrip("#")
+            if len(singer) > 128 or _BAD.search(singer) or not singer:
+                singer = None
+        if type(singer) in (str, int):
+            entry["voice"] = singer
+        output.append(entry)
     if not output:
         raise ValueError("No usable lyrics")
     output.sort(key=lambda r: r["start_ms"])
     # Bound simultaneous voices and the size of every outgoing projection.
     live = []
     for i, row in enumerate(output):
+        if "voice" in row:
+            # Assign in playback order so a cache round trip retains the same colors.
+            row["voice"] = singers.setdefault(row["voice"], len(singers))
         if row["end_ms"] is None:
             row["end_ms"] = output[i+1]["start_ms"] if i+1 < len(output) else MAX_MS
         live = [v for v in live if v["end_ms"] > row["start_ms"]]
@@ -131,9 +144,22 @@ def _ttml(raw):
     """Accept absolute media-clock TTML and explicitly relative span offsets."""
     root = _xml(raw)
     rows = []
-    for p in root.iter():
-        if p.tag.split("}")[-1] != "p" or "begin" not in p.attrib:
+    def agent(node, default=None):
+        return next((v for k, v in node.attrib.items() if k.split("}")[-1] == "agent"), default)
+
+    stack = [(root, None)]
+    while stack:
+        p, inherited = stack.pop()
+        singer = agent(p, inherited)
+        if p.tag.split("}")[-1] != "p":
+            stack.extend((child, singer) for child in reversed(p))
             continue
+        if "begin" not in p.attrib:
+            continue
+        if singer is None:
+            refs = {agent(child) for child in p if agent(child)}
+            if len(refs) == 1:
+                singer = refs.pop()
         begin = _ms(p.get("begin"))
         end = _ms(p.get("end")) if p.get("end") else None
         if end is None and p.get("dur"):
@@ -166,7 +192,7 @@ def _ttml(raw):
                 word["end_ms"] += begin
         text = "".join(parts).strip()
         if text:
-            rows.append(dict(text=text, start_ms=begin, end_ms=end, words=words if complete else []))
+            rows.append(dict(text=text, start_ms=begin, end_ms=end, voice=singer, words=words if complete else []))
     return rows
 
 
@@ -257,16 +283,36 @@ def expanded_lines(rows):
     from .lyrics_timeline import TimedLyricLine
     starts = {}
     ends = set()
-    for r in rows:
-        starts.setdefault(r["start_ms"], []).append(r)
+    # Allocate once for the whole phrase, independent of seeks and its changing row index.
+    # Keep unlabelled backing parts away from the colors of named singers.
+    distinct = {r["voice"] for r in rows if "voice" in r}
+    reserved = {voice % 16 for voice in distinct}
+    fallback = sorted(range(16), key=lambda slot: slot in reserved)
+    slots = []
+    colored = set()
+    live = []
+    for i, r in enumerate(rows):
+        live = [j for j in live if rows[j]["end_ms"] > r["start_ms"]]
+        used = {slots[j] for j in live}
+        preferred = r.get("voice", fallback[0]) % 16
+        slot = preferred if preferred not in used else next(k for k in fallback if k not in used)
+        slots.append(slot)
+        if live:
+            colored.update(live)
+            colored.add(i)
+        if len(distinct) > 1 and "voice" in r:
+            colored.add(i)
+        live.append(i)
+        starts.setdefault(r["start_ms"], []).append(i)
         if r["end_ms"] < MAX_MS:
             ends.add(r["end_ms"])
     live = []
     for t in sorted(starts.keys() | ends):
-        live = [r for r in live if r["end_ms"] > t] + starts.get(t, [])
-        text = "\n".join(r["text"] for r in live)
-        lanes = tuple(tuple(r["words"]) for r in live) if live and all(r["words"] for r in live) else ()
-        yield TimedLyricLine(t, text, lanes)
+        live = [i for i in live if rows[i]["end_ms"] > t] + starts.get(t, [])
+        voices = tuple(slots[i] for i in live if i in colored)
+        text = "\n".join(rows[i]["text"].replace("\n", " ") for i in live)
+        lanes = tuple(tuple(rows[i]["words"]) for i in live) if all(rows[i]["words"] for i in live) else ()
+        yield TimedLyricLine(t, text, lanes, voices)
 
 
 def enhanced_line(start, text):

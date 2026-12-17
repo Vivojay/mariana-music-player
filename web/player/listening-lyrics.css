@@ -1,3 +1,4 @@
+@import "./voice-colors.css";
 body .listening-lyrics {
   position: fixed; z-index: 150; right: 16px; bottom: 12rem; width: min(460px, 100vw - 32px);
   max-height: min(60vh, 100vh - 14rem); overflow: auto; box-sizing: border-box; padding: 18px;
@@ -18,10 +19,10 @@ body .listening-lyrics p:first-of-type { color:inherit; font-size:clamp(19px, 3.
 .listening-lyrics button:hover { border-color:var(--accent,#74daff); }
 .listening-lyrics button:focus-visible { outline:2px solid var(--accent,#74daff); outline-offset:2px; }
 .listening-lyrics button[aria-pressed=true] { background:var(--accent,#74daff); color:var(--background,#111522); }
-.listening-lyrics .lyric-now { text-decoration:underline var(--accent,#74daff); text-underline-offset:.16em; }
+.listening-lyrics .lyric-now { text-decoration:underline var(--voice-ink,var(--accent,#74daff)); text-underline-offset:.16em; }
 @supports ((background-clip:text) or (-webkit-background-clip:text)) {
   .listening-lyrics p span span {
-    color:transparent; background:linear-gradient(var(--dir,to right),var(--accent,#74daff) var(--fill,0%),var(--muted,#abbace) var(--fill,0%));
+    color:transparent; background:linear-gradient(var(--dir,to right),var(--voice-ink,var(--accent,#74daff)) var(--fill,0%),var(--muted,#abbace) var(--fill,0%));
     background-clip:text; -webkit-background-clip:text;
   }
   .listening-lyrics p > span:dir(rtl) { --dir:to left; }

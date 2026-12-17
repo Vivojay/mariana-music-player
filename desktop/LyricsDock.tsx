@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { LyricSweep, lanesFor, type Highlight, type Token } from './LyricSweep'
+import { LyricSweep, lanesFor, voiceSlots, type Highlight, type Token } from './LyricSweep'
 import { DockIcon } from './DockIcon'
 import type { PlaybackStatus } from './shared'
 
@@ -66,6 +66,7 @@ type Display = {
   index: number
   wordTimed: boolean
   lanes: Token[][]
+  voices: number[]
   position: number
   extras: boolean
   detail: string
@@ -91,6 +92,7 @@ function project(value: Record<string, unknown>): Display | null {
     unsaved: info.unsaved === true,
     wordTimed: value.word_timed === true,
     lanes: lanesFor(value.word_lanes),
+    voices: state === 'timed' ? voiceSlots(value.voice_slots, line(value.active).split('\n').length) : [],
     position: Number(value.position_ms || 0) - Number(value.offset_ms || 0) - Number(value.source_offset_ms || 0),
     detail: [typeof info.http === 'number' && typeof info.hits === 'number'
       ? info.http + ' network ' + (info.http === 1 ? 'call' : 'calls') + ' · ' + info.hits +
@@ -165,6 +167,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         && last.artist === next.artist && last.recordingStatus === next.recordingStatus
         && last.lyricsStatus === next.lyricsStatus && last.artistSource === next.artistSource
         && last.wordTimed === next.wordTimed && last.extras === next.extras && last.detail === next.detail
+        && last.voices.join() === next.voices.join()
         && (!next.lanes.length || last.position === next.position)
         && last.credit === next.credit && last.ticket === next.ticket ? last : next)
       if (next) setProblem('')
@@ -234,9 +237,11 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         : current?.state === 'timed' ? <div className="lyric-lines" key={current.index}>
             <p>{current.previous}</p>
             <p aria-current="true" aria-live="polite" dir="auto">{current.lanes.length && mode !== 'line'
-              ? <LyricSweep lanes={current.lanes} mode={mode} position={current.position}
+              ? <LyricSweep lanes={current.lanes} voices={current.voices} mode={mode} position={current.position}
                   playing={status?.state === 'playing' || status?.state === 'crossfading'} rate={status?.playback_rate || 1} />
-              : current.active || '♪'}</p>
+              : current.voices.length ? <span className="lyric-sweep">{current.active.split('\n').map((text, i) =>
+                  <span className="lyric-lane" key={current.voices[i]} data-lyric-voice={current.voices[i]} dir="auto">{text}</span>
+                )}</span> : current.active || '♪'}</p>
             <p>{current.following}</p>
           </div>
         : current?.state === 'plain' ? <div className="lyric-text" tabIndex={0}>{current.text}</div>

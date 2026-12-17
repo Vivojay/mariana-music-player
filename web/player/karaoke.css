@@ -10,7 +10,9 @@
 #karaoke-stage {background:var(--background); border:1px solid var(--border); border-radius:9px; margin-top:1rem; padding:clamp(.8rem,3vw,2.25rem); overflow:hidden}
 #karaoke-lines {min-height:5rem; display:grid; align-items:center; gap:1rem}
 .karaoke-lane {border-inline-start:3px solid var(--accent); padding-inline-start:1rem; min-width:0; --voice:var(--accent)}
-.karaoke-lane[data-voice=second] {border-inline-start-style:double; border-inline-start-width:5px; --voice:var(--text)}
+.karaoke-lane[data-voice=second] {border-inline-start-style:double; border-inline-start-width:5px}
+.karaoke-lane[data-lyric-voice] {--voice:var(--voice-ink); border-inline-start-color:var(--voice)}
+.karaoke-lane[data-lyric-voice] .karaoke-singer {color:var(--voice)}
 .karaoke-singer {display:inline-block; font:.76rem/1.5 "IBM Plex Mono",Consolas,monospace; color:var(--muted); overflow-wrap:anywhere}
 .karaoke-lane p {margin:.2rem 0; font-size:clamp(1.4rem,3.7vw,2.9rem); font-weight:720; line-height:1.24; overflow-wrap:anywhere}
 .karaoke-word {color:var(--muted)}

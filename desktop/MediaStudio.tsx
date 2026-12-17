@@ -82,7 +82,7 @@ function KaraokeStage({ status }: { status: PlaybackStatus & { media_id: string 
     {stage?.segments.length ? <>
       <div className="studio-score"><span>{clock(position)}</span><span>{Math.floor((stage.score ?? 0) * 100)}% timing confidence · {stage.source}</span></div>
       <div className="studio-voices" aria-label="Synchronized singer parts">
-        {active?.voices.length ? active.voices.map(v => <section key={v.singer} className={part && part !== v.singer ? 'studio-part dim' : 'studio-part'}>
+        {active?.voices.length ? active.voices.map(v => <section key={v.singer} data-lyric-voice={singers.length > 1 ? singers.indexOf(v.singer) % 16 : undefined} className={part && part !== v.singer ? 'studio-part dim' : 'studio-part'}>
           <h3>{v.singer}</h3><p>{v.words.map(w => <span key={w.start_ms} className={position >= w.end_ms ? 'sung' : position >= w.start_ms ? 'singing' : ''}
             style={position >= w.start_ms && position < w.end_ms ? {
               backgroundSize: ((position - w.start_ms) * 100 / (w.end_ms - w.start_ms)) + '% 100%',

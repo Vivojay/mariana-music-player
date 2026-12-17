@@ -29,6 +29,7 @@ class TimedLyricLine:
     start_ms: int
     text: str
     lanes: tuple[tuple[dict, ...], ...] = ()
+    voice_slots: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,10 +158,14 @@ def parse_lrc(
                 if cue_count > MAX_TIMED_LYRIC_LINES:
                     raise LyricsTimelineError("Synchronized lyrics contain too many cues")
 
-    lines = tuple(
-        enhanced_line(timestamp_ms, "\n".join(texts))
-        for timestamp_ms, texts in sorted(cues.items())
-    )
+    def at_time(timestamp_ms, texts):
+        if len(texts) == 1 or len(texts) > 4:
+            return enhanced_line(timestamp_ms, "\n".join(texts))
+        parts = [enhanced_line(timestamp_ms, text) for text in texts]
+        lanes = tuple(part.lanes[0] for part in parts) if all(part.lanes for part in parts) else ()
+        return TimedLyricLine(timestamp_ms, "\n".join(p.text for p in parts), lanes, tuple(range(len(parts))))
+
+    lines = tuple(at_time(timestamp_ms, texts) for timestamp_ms, texts in sorted(cues.items()))
     if not lines:
         raise LyricsTimelineError("No valid synchronized lyric timestamps were found")
     return LyricsTimeline(

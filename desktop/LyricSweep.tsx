@@ -24,7 +24,15 @@ export function progress(ms: number, word: Token, mode: Highlight) {
   return (ms - word.start_ms) * 100 / (word.end_ms - word.start_ms)
 }
 
-export function LyricSweep({ lanes, mode, position, playing, rate }: {
+export function voiceSlots(value: unknown, count: number): number[] {
+  if (count < 1 || count > 4) return []
+  if (Array.isArray(value) && value.length === count && new Set(value).size === count &&
+      value.every(v => Number.isInteger(v) && v >= 0 && v < 16)) return value
+  return count > 1 ? Array.from({ length: count }, (_, i) => i) : []
+}
+
+export function LyricSweep({ lanes, mode, position, playing, rate, voices = [] }: {
+  voices?: number[]
   lanes: Token[][]; mode: Highlight; position: number; playing: boolean; rate: number
 }) {
   const root = useRef<HTMLSpanElement>(null)
@@ -51,7 +59,8 @@ export function LyricSweep({ lanes, mode, position, playing, rate }: {
     draw()
     return () => window.cancelAnimationFrame(id)
   }, [lanes, mode, position, playing, rate])
+  const slots = voiceSlots(voices, lanes.length)
   return <span ref={root} className="lyric-sweep">{lanes.map((lane, i) =>
-    <span key={i} className="lyric-lane" dir="auto">{lane.map((word, j) =>
+    <span key={slots[i] ?? i} data-lyric-voice={slots[i]} className="lyric-lane" dir="auto">{lane.map((word, j) =>
       <span key={j} data-token="">{word.text}</span>)}</span>)}</span>
 }

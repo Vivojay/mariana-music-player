@@ -9,12 +9,12 @@
 .statusbar-operations .studio-dialog button { color: var(--text); text-transform: none; white-space: normal; height: auto; padding: 6px 10px; }
 .studio-actions { justify-content: flex-start; margin: 12px 0; }
 .studio-score { margin: 16px 0 6px; font-size: .8rem; color: var(--muted); }
-.studio-part { border-inline-start: 3px solid var(--accent); padding-inline-start: 12px; margin-block: 14px; }
-.studio-part:nth-child(even) { text-align: right; border-inline-start: 0; border-inline-end: 3px double var(--text); padding-inline-end: 12px; }
+.studio-part { border-inline-start: 3px solid var(--voice-ink, var(--accent)); padding-inline-start: 12px; margin-block: 14px; }
+.studio-part:nth-child(even) { text-align: right; border-inline-start: 0; border-inline-end: 4px double var(--voice-ink, var(--text)); padding-inline-end: 12px; }
 .studio-part h3, .studio-next strong { margin: 0 0 5px; font-size: .85rem; }
 .studio-part p { margin: 0; font-weight: bold; font-size: clamp(1.3rem, 4vw, 2.5rem); line-height: 1.35; }
 .studio-part.dim, .studio-next { opacity: .76; }
-.studio-part .singing { color: var(--accent); text-decoration: underline; text-underline-offset: .15em; }
+.studio-part .singing { color: var(--voice-ink, var(--accent)); text-decoration: underline; text-underline-offset: .15em; }
 .studio-part .sung { opacity: .68; }
 .studio-next { border-top: 1px solid var(--border); padding-top: 12px; }
 .studio-next p { margin: 3px 0; }
@@ -30,7 +30,9 @@
 
 @media (forced-colors: none) and (prefers-reduced-motion: no-preference) {
   .studio-part .singing {
-    background: linear-gradient(var(--accent),var(--accent)) no-repeat left center var(--text);
-    color: transparent; background-clip: text; -webkit-background-clip: text; text-decoration-color: var(--accent);
+    background: linear-gradient(var(--voice-ink, var(--accent)),var(--voice-ink, var(--accent))) no-repeat left center var(--text);
+    color: transparent; background-clip: text; -webkit-background-clip: text; text-decoration-color: var(--voice-ink, var(--accent));
   }
 }
+
+.studio-part[data-lyric-voice] h3, .studio-part[data-lyric-voice] .sung { color: var(--voice-ink); }

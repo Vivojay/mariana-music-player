@@ -331,7 +331,7 @@ class NativeSession:
                         and lyrics.get("visible") is True and lyrics.get("media_id")
                         and lyrics["media_id"] == self.playback.get("media_id")):
                     reply["lyrics"] = {k: lyrics.get(k) for k in (
-                        "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes",
+                        "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes", "voice_slots",
                         "word_timed", "state", "attribution", "plain")}
                 return 200, reply
             if route == "revoke":

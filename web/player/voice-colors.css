@@ -1,0 +1,33 @@
+/* Stable singer colors shared by the desktop, paired and portable players. */
+[data-lyric-voice="0"]  { --voice-ink: #65d8ff; --voice-hue: 221; }
+[data-lyric-voice="1"]  { --voice-ink: #ff8bb7; --voice-hue: 355; }
+[data-lyric-voice="2"]  { --voice-ink: #ffcd6b; --voice-hue:  83; }
+[data-lyric-voice="3"]  { --voice-ink: #65e7b4; --voice-hue: 164; }
+[data-lyric-voice="4"]  { --voice-ink: #c1a3ff; --voice-hue: 296; }
+[data-lyric-voice="5"]  { --voice-ink: #ffac76; --voice-hue:  53; }
+[data-lyric-voice="6"]  { --voice-ink: #b5e87a; --voice-hue: 130; }
+[data-lyric-voice="7"]  { --voice-ink: #93aeff; --voice-hue: 270; }
+[data-lyric-voice="8"]  { --voice-ink: #f3a2ff; --voice-hue: 324; }
+[data-lyric-voice="9"]  { --voice-ink: #87e6db; --voice-hue: 188; }
+[data-lyric-voice="10"] { --voice-ink: #ffa695; --voice-hue:  26; }
+[data-lyric-voice="11"] { --voice-ink: #e7ea80; --voice-hue: 108; }
+[data-lyric-voice="12"] { --voice-ink: #8cbeff; --voice-hue: 252; }
+[data-lyric-voice="13"] { --voice-ink: #85ea94; --voice-hue: 145; }
+[data-lyric-voice="14"] { --voice-ink: #f59cda; --voice-hue: 339; }
+[data-lyric-voice="15"] { --voice-ink: #ff9477; --voice-hue:  39; }
+
+/* Follow the theme's foreground lightness on engines supporting relative colors. */
+@supports (color: oklch(from white l c h)) {
+  [data-lyric-voice] {
+    --voice-ink: oklch(from var(--text, white) clamp(.4, calc(.28 + l * .56), .84) .15 var(--voice-hue));
+  }
+}
+.lyric-lane[data-lyric-voice] {
+  color: var(--voice-ink);
+  border-inline-start: 4px solid currentColor;
+  padding-inline-start: .4em;
+}
+.lyric-lane[data-lyric-voice] + .lyric-lane { margin-block-start: .24em; }
+.lyric-lane[data-lyric-voice="1"] { border-inline-start-style: double; }
+.lyric-lane[data-lyric-voice="2"] { border-inline-start-style: dashed; }
+.lyric-lane[data-lyric-voice="3"] { border-inline-start-style: dotted; }

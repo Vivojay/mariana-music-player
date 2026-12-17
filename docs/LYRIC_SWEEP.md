@@ -8,6 +8,10 @@ Open **Lyrics** in the status bar or type `lyrics` or `lyr`. The panel follows c
 
 Up to four concurrent phrases can appear in the desktop view. For onset-only Lyricsfile data, a word can run to the next explicit onset or the phrase end. This gives a visual boundary that can include a pause. Incomplete timing falls back to usable line or plain text. No equal division of line durations is performed. A line-only song has no word controls. Practice scores still have their own verification requirements.
 
+## Following overlapping singers
+
+In Line, Word and Sweep modes, overlapping phrases use separate colors and side markers. The first four markers are solid, double, dashed and dotted. Mariana keeps each phrase’s color through pauses and seeks. With singer labels such as TTML `ttm:agent`, Mariana also follows the singer when parts change order. Unlabelled timing files distinguish concurrent phrases only. Mariana does not infer the singer from the audio. This display uses existing timing data and makes no extra network requests.
+
 ## Finding a recording
 
 1. Mariana checks your saved choice for the current item and file version. A matching chapter has its own choice. **Find another version** lets you replace the choice. **Refresh** bypasses the choice for one automatic lookup. A new explicit choice replaces it on disk.

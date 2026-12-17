@@ -61,6 +61,49 @@
     }
     return rows;
   }
+  function voiceFrames(rows) {
+    // Precompute each phrase's slot once. Scrubbing then only selects an existing frame.
+    const singers = new Map(), starts = new Map(), times = new Set();
+    let next = day;
+    const parts = new Array(rows.length);
+    for (let i = rows.length-1; i >= 0; i--) {
+      const row = rows[i];
+      if (i+1 < rows.length && rows[i+1].start_ms !== row.start_ms) next = rows[i+1].start_ms;
+      parts[i] = {row, end:row.end_ms ?? next, colored:false};
+    }
+    for (const part of parts) {
+      const {row} = part;
+      const who = row.voice ?? row.singer ?? row.agent;
+      const named = Number.isSafeInteger(who) || typeof who === 'string' && who.length && who.length <= 128;
+      if (named && !singers.has(who)) singers.set(who,singers.size);
+      part.named = named;
+      if (named) part.preferred = singers.get(who) % 16;
+    }
+    const palette = Array.from({length:16},(_,i) => i);
+    const fallback = palette.slice(singers.size).concat(palette.slice(0,singers.size));
+    let live = [];
+    for (const part of parts) {
+      const {row, end} = part;
+      live = live.filter(v => v.end > row.start_ms);
+      if (live.length >= 4) throw Error('Too many simultaneous voices');
+      const used = new Set(live.map(v => v.slot));
+      const preferred = part.preferred ?? fallback[0];
+      part.slot = used.has(preferred) ? fallback.find(n => !used.has(n)) : preferred;
+      live.push(part);
+      if (live.length > 1) for (const v of live) v.colored = true;
+      if (!starts.has(row.start_ms)) starts.set(row.start_ms,[]);
+      starts.get(row.start_ms).push(part);
+      times.add(row.start_ms);
+      if (end < day) times.add(end);
+    }
+    live = [];
+    return [...times].sort((a,b) => a-b).map(start_ms => {
+      live = live.filter(v => v.end > start_ms).concat(starts.get(start_ms) || []);
+      return {start_ms, text:live.map(v => v.row.text.replace(/\r?\n/g,' ')).join('\n'),
+        lanes:live.every(v => v.row.words.length) ? live.map(v => v.row.words) : [],
+        voices:live.filter(v => v.colored || (v.named && singers.size > 1)).map(v => v.slot)};
+    });
+  }
   function mount({audio, item, paired = false}) {
     const button = document.getElementById('listening-lyrics');
     if (!button) return;
@@ -103,19 +146,28 @@
       }
     }
     function paint() {
-      const {text = '', following = '', lanes = [], words, credit = ''} = latest || {};
+      const {text = '', following = '', lanes = [], voices = [], words, credit = ''} = latest || {};
       for (const choice of modes.children) choice.setAttribute('aria-pressed',String(choice.textContent === mode));
       modes.hidden = !words;
-      const key = JSON.stringify([text,following,lanes,credit,mode]);
+      const key = JSON.stringify([text,following,lanes,voices,credit,mode]);
       if (key === lastKey) return;
       lastKey = key;
       active.textContent = '';
       nodes = [];
-      if (mode !== 'Line' && lanes.length && lanes.length <= 4 && lanes.every(lane)) {
-        for (const line of lanes) {
+      const timed = mode !== 'Line' && lanes.length && lanes.length <= 4 && lanes.every(lane);
+      const lines = text.split('\n');
+      const count = timed ? lanes.length : lines.length;
+      const mapped = Array.isArray(voices) && voices.length === count && new Set(voices).size === count &&
+        voices.every(n => Number.isInteger(n) && n >= 0 && n < 16);
+      if (count <= 4 && (timed || mapped || (words != null && count > 1))) {
+        for (let i = 0; i < count; i++) {
           const group = add(active,'span');
+          group.className = 'lyric-lane';
           group.dir = 'auto';
-          for (const word of line) nodes.push([add(group,'span',word.text),word]);
+          if (mapped || count > 1) group.dataset.lyricVoice = String(mapped ? voices[i] : i);
+          if (timed) {
+            for (const word of lanes[i]) nodes.push([add(group,'span',word.text),word]);
+          } else group.textContent = lines[i];
         }
       } else active.textContent = text;
       next.textContent = following;
@@ -159,8 +211,8 @@
           const raw = await selected.text();
           if (ticket !== generation || !opened()) return;
           const json = /\.json$/i.test(selected.name);
-          rows = parse(raw,json);
-          const words = rows.some(row => row.words.length);
+          rows = voiceFrames(parse(raw,json));
+          const words = rows.some(row => row.lanes.length);
           function draw() {
             if (!opened() || ticket !== generation) return;
             const ms = audio().currentTime * 1000;
@@ -175,7 +227,8 @@
             const slot = live ? idx : idx + .5;
             if (index !== slot) {
               index = slot;
-              latest = {text:live && row.text || '♪', following:rows[lo]?.text, lanes:live && row.words.length ? [row.words] : [],
+              latest = {text:live && row.text || '♪', following:rows[lo]?.text, lanes:live ? row.lanes : [],
+                        voices:live ? row.voices : [],
                         words, credit:json ? 'Local alignment · estimated' : 'Local LRC'};
               paint();
             }
@@ -201,8 +254,8 @@
         const base = (state.position_ms || 0) - (state.offset_ms || 0) - (state.source_offset_ms || 0);
         latest = {text:state.active?.text || state.plain || (state.state === 'timed' ? '♪' :
           state.state === 'loading' ? 'Loading lyrics…' : 'Check the recording in Mariana.'),
-          following:state.following?.text, credit:state.attribution, words:state.word_timed,
-          lanes:state.word_lanes || [], position:base};
+          following:state.following?.text, credit:state.attribution, words:state.state === 'timed' ? state.word_timed : undefined,
+          lanes:state.word_lanes || [], voices:state.voice_slots || [], position:base};
         paint();
         const start = performance.now();
         function animate() {
@@ -216,5 +269,5 @@
       },
     };
   }
-  globalThis.MarianaListeningLyrics = {mount,parse,progress};
+  globalThis.MarianaListeningLyrics = {mount,parse,progress,voiceFrames};
 })();

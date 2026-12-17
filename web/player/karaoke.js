@@ -211,7 +211,9 @@
       }
       for (const lane of lanes) {
         const row = document.createElement('div'); row.className = 'karaoke-lane';
-        row.dataset.voice = verified.singers.indexOf(lane.singer.trim()) % 2 === 0 ? 'first' : 'second';
+        const singerIndex = verified.singers.indexOf(lane.singer.trim());
+        row.dataset.voice = singerIndex % 2 === 0 ? 'first' : 'second';
+        if (verified.singers.length > 1) row.dataset.lyricVoice = String(singerIndex % 16);
         const badge = document.createElement('span'); badge.className = 'karaoke-singer'; badge.textContent = lane.singer.trim();
         const line = document.createElement('p'); line.dir = 'auto';
         for (const [i, word] of lane.words.entries()) {

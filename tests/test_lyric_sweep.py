@@ -258,7 +258,7 @@ class PairedTests(TestCase):
         session.library = lambda: []
         session.playback = {"media_id":"a"}
         session.lyrics_projection = Mock(return_value=dict(media_id="a",visible=True,plain="Example",
-                                            word_lanes=[],query=["Private"],lookup={"secret":True}))
+                                            word_lanes=[],voice_slots=(1,),query=["Private"],lookup={"secret":True}))
         token = session.request("pair",session.invite,{"library":True},[])[1]["token"]
         def read(key=token, data=None):
             return session.request("state",key, data if data is not None else {"lyrics":True},[])[1]
@@ -266,6 +266,7 @@ class PairedTests(TestCase):
         self.assertNotIn("lyrics",read(data={}))
         session.lyrics_projection.assert_not_called()
         self.assertEqual(read()["lyrics"]["plain"],"Example")
+        self.assertEqual(read()["lyrics"]["voice_slots"],(1,))
         self.assertNotIn("Private",str(read()))
         session.playback["media_id"] = "b"
         self.assertNotIn("lyrics",read())
@@ -279,3 +280,56 @@ class PairedTests(TestCase):
             setattr(session,name,True)
         session.request("revoke",token,{},[])
         self.assertNotIn("lyrics",read())
+
+
+class VoiceColorTests(TestCase):
+    def test_unlabelled_overlap_keeps_its_slot_through_seek_and_release(self):
+        timeline = timeline_from_result("duet",enrich(BASE,TTML,"ttml"))
+        for at, slots in [(1.1,(0,)),(2.4,(0,1)),(3,(1,)),(4,()),(3.8,(1,)),(2.4,(0,1))]:
+            self.assertEqual(timeline.cursor(at).active.voice_slots,slots)
+
+    def test_inherited_agents_reverse_order_and_cached_voice_keys(self):
+        doc = """<tt xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body>
+        <div ttm:agent="#alice"><p begin="0s" end="2s">Lead</p></div>
+        <div><p begin="1s" end="2s" ttm:agent="bob">Other</p>
+        <p begin="3s" end="5s" ttm:agent="#bob">Back</p>
+        <p begin="3s" end="5s" ttm:agent="alice">Again</p></div></body></tt>"""
+        result = enrich(BASE,doc,"ttml")
+        self.assertNotIn("alice",str(result.timing))
+        for source in (result,enrich(BASE,result.timing,"cache")):
+            timeline = timeline_from_result("duet",source)
+            self.assertEqual(timeline.cursor(1.2).active.voice_slots,(0,1))
+            self.assertEqual(timeline.cursor(3.2).active.voice_slots,(1,0))
+
+    def test_anonymous_backing_part_leaves_named_colors_available(self):
+        rows = [dict(text="Second", start_ms=3000, end_ms=4000, singer="B"),
+                dict(text="Backing", start_ms=0, end_ms=5000),
+                dict(text="First", start_ms=1000, end_ms=2000, singer="A")]
+        result = enrich(BASE, rows, "cache")
+        for source in (result, enrich(BASE, result.timing, "cache")):
+            timeline = timeline_from_result("duet", source)
+            self.assertEqual(timeline.cursor(1.5).active.voice_slots, (2, 0))
+            self.assertEqual(timeline.cursor(3.5).active.voice_slots, (2, 1))
+
+    def test_concurrent_enhanced_lrc_and_solo(self):
+        timeline = parse_lrc("[00:01]Left<00:02>\n[00:01]Right<00:02>\n[00:03]Solo",stable_id="song")
+        self.assertEqual(timeline.cursor(1.1).active.voice_slots,(0,1))
+        self.assertEqual(len(timeline.cursor(1.1).active.lanes),2)
+        self.assertEqual(timeline.cursor(3.1).active.voice_slots,())
+
+    def test_four_live_phrases_even_with_repeated_agent(self):
+        rows = [dict(start_ms=t, end_ms=5000, text="Part", voice="x") for t in range(4)]
+        timeline = timeline_from_result("four",enrich(BASE,rows,"cache"))
+        self.assertEqual(timeline.cursor(1).active.voice_slots,(0,1,2,3))
+
+    def test_projection_keeps_slots_private_on_hide(self):
+        service = Mock()
+        service.lyrics.return_value = enrich(BASE, TTML,"ttml")
+        player = LyricsPresentationService(service)
+        self.addCleanup(player.close)
+        media = MediaRef(MediaSource.LOCAL, "duet.mp3", title="Two",duration=10)
+        player.update_playback(PlaybackSnapshot(PlaybackState.PLAYING,media=media,position=2.4,duration=10))
+        player.request(media_id=media.stable_id)
+        self.assertTrue(player.wait_for_idle(2))
+        self.assertEqual(player.projection()["voice_slots"],(0,1))
+        self.assertEqual(player.hide()["voice_slots"],())

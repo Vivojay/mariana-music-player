@@ -75,6 +75,7 @@ public final class MainActivity extends Activity {
         ASSETS.put("art-stage.js","application/javascript");
         ASSETS.put("listening-lyrics.js","application/javascript");
         ASSETS.put("listening-lyrics.css","text/css");
+        ASSETS.put("voice-colors.css","text/css");
         ASSETS.put("tone.js","application/javascript");
         ASSETS.put("speech-capture.js","application/javascript");
         ASSETS.put("speech-dsp.js","application/javascript");

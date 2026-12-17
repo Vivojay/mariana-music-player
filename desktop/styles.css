@@ -1,3 +1,4 @@
+@import "../web/player/voice-colors.css";
 :root {
   font-family: 'Cascadia Code Variable', 'Cascadia Code', ui-monospace, monospace;
   color-scheme: dark;
@@ -1118,11 +1119,11 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
 .statusbar .dock-lyrics .lyric-extras small { margin-top: 2px; font-size: 12px; }
 .lyric-sweep .lyric-lane { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .lyric-lane [data-token] {
-  background: linear-gradient(var(--lyric-direction, to right), var(--accent) var(--lyric-fill,0%), var(--muted) var(--lyric-fill,0%));
+  background: linear-gradient(var(--lyric-direction, to right), var(--voice-ink, var(--accent)) var(--lyric-fill,0%), var(--muted) var(--lyric-fill,0%));
   background-clip: text; -webkit-background-clip: text; color: transparent;
 }
 .lyric-lane:dir(rtl) { --lyric-direction: to left; }
-.lyric-lane .is-current { text-decoration: underline var(--accent) 2px; text-underline-offset: .17em; }
+.lyric-lane .is-current { text-decoration: underline var(--voice-ink, var(--accent)) 2px; text-underline-offset: .17em; }
 @media (forced-colors: active) {
   .lyric-lane [data-token] { color: CanvasText; background: none; }
   .lyric-lane .is-current { text-decoration-color: Highlight; }

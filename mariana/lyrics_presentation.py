@@ -492,6 +492,7 @@ class LyricsPresentationService:
             "source_offset_ms": self._timeline.source_offset_ms if self._timeline else 0,
             "extras": self._extras,
             "word_timed": bool(self._visible and self._timeline and self._timeline.word_timed),
+            "voice_slots": cursor.active.voice_slots if cursor and cursor.active and self._visible else (),
             "word_lanes": cursor.active.lanes if cursor and cursor.active and self._visible else (),
             "active_index": cursor.active_index if cursor else None,
             "line_count": len(self._timeline.lines) if self._timeline else 0,
