@@ -412,6 +412,8 @@
     {"path": "m?", "aliases": ["ism?", "ismute?"], "description": "Inspect mute state", "surface": "native"},
     {"path": "media", "description": "Inspect current or indexed media", "surface": "native"},
     {"path": "media fingerprint", "description": "Inspect current or indexed media", "arguments": ["current-or-library-index"], "flags": ["--full"], "surface": "native"},
+    {"path": "media album", "description": "Look up the current YouTube recording's album", "surface": "native"},
+    {"path": "media album current", "description": "Look up the current YouTube recording's album", "surface": "native"},
     {"path": "media identify", "flags": ["--candidates"], "description": "Inspect current or indexed media", "arguments": ["current-or-library-index"], "surface": "native"},
     {"path": "media identify cancel", "description": "Inspect current or indexed media", "surface": "native"},
     {"path": "media identify listen", "arguments": ["seconds"], "description": "Inspect current or indexed media", "surface": "native"},

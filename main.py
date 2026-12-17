@@ -205,6 +205,7 @@ from mariana.librivox import (
 from mariana.local_match import LocalMatchResult, LocalMatchStatus, LocalMediaMatcher
 from mariana.loudness import LoudnessError, MissingRSGain, RSGainAnalyzer
 from mariana.content_advisories import ADVISORY_USAGE, advisory_rows, save_listener_advisory
+from mariana.recording_releases import album_details, lookup_album
 from mariana.media_details import clean_component, flattened_details, format_file_size, format_probed_media_type, short_filename_plan, display_media_error, display_media_uri, normalized_provider_metadata
 from mariana.media_removal import MediaRemovalError, MediaRemovalService
 from mariana.models import (
@@ -8311,6 +8312,7 @@ def _media_info(arguments):
         'stream_title': snapshot.stream_title if media == snapshot.media else None,
     }
     metadata.update(normalized_provider_metadata(media.resolver_data.get('provider_metadata')))
+    metadata.update(album_details(DATABASE, media))
     if media.source == MediaSource.PODCAST:
         librivox_book_id = media.resolver_data.get('librivox_book_id')
         librivox_section_id = media.resolver_data.get('librivox_section_id')
@@ -8508,6 +8510,12 @@ def media_command(arguments, *, native_terminal=False):
         rows = advisory_rows(DATABASE, media, info)
         IPrint(tbl(rows, tablefmt='plain'), visible=visible)
         return dict(rows)
+    if operation == 'album':
+        if len(arguments) > 2 or (len(arguments) == 2 and arguments[1].casefold() != 'current'):
+            raise ValueError('Usage: media album [current]')
+        message = lookup_album(DATABASE, vas.controller.snapshot().media)
+        IPrint(message, visible=visible)
+        return message
     if operation == 'local-match':
         if len(arguments) != 2 or arguments[1].casefold() != 'current':
             raise ValueError('Usage: media local-match current')
@@ -8570,7 +8578,7 @@ def media_command(arguments, *, native_terminal=False):
         return identity
     raise ValueError(
         'Usage: media [info|probe|metadata|fingerprint|identify] [current|index|path] [--full] '
-        '| media local-match current | media advisory [target]'
+        '| media album [current] | media local-match current | media advisory [target]'
     )
 
 

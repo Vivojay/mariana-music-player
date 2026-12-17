@@ -814,6 +814,7 @@ a separate delivery.
 | `media identify [current|index|path]` | Resolve a conservative AcoustID/MusicBrainz identity |
 | `media identify [current|index|path] --candidates` | List candidate recordings and scores without choosing an identity |
 | `media identify key` | Enter an AcoustID application key at a hidden native-terminal prompt for the current session |
+| `media album [current]` | Look up the current YouTube recording by artist, title and duration in the Apple Music catalog. Verified results are cached locally. |
 | `media local-match current` | Check for exactly one strong indexed local copy without network lookup or playback substitution |
 | `tools status` | Show FFmpeg, FFprobe, FFplay, fpcalc, rsgain, and JavaScript-runtime status |
 | `tools setup`, `tools install`, `tools repair` | Configure or provision managed media tools |
