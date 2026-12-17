@@ -68,7 +68,19 @@ public final class WatchPlayer extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout ui = new LinearLayout(this);
         ui.setOrientation(LinearLayout.VERTICAL); ui.setGravity(Gravity.CENTER_HORIZONTAL);
-        int inset = (int)(getResources().getDisplayMetrics().widthPixels*.14);
+        boolean round = getResources().getConfiguration().isScreenRound();
+        int inset = (int)(getResources().getDisplayMetrics().widthPixels*(round ? .145f : .06f));
+        scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(true);
+        scroll.setOnGenericMotionListener((view,event) -> {
+            if (event.getAction()!=android.view.MotionEvent.ACTION_SCROLL ||
+                !event.isFromSource(android.view.InputDevice.SOURCE_ROTARY_ENCODER) || practiceSeek.hasFocus()) return false;
+            float ticks = event.getAxisValue(android.view.MotionEvent.AXIS_SCROLL);
+            if (ticks == 0f) return false;
+            scroll.smoothScrollBy(0, Math.round(-ticks * 42 * getResources().getDisplayMetrics().density));
+            return true;
+        });
         ui.setPadding(inset,inset,inset,inset);
         status = new TextView(this); status.setText("Mariana Wear"); ui.addView(status);
         url = new EditText(this); url.setSingleLine(true); url.setHint("HTTPS audio URL");
@@ -109,6 +121,24 @@ public final class WatchPlayer extends Activity {
         Button share = new Button(this); share.setText("Share selected WAV"); share.setOnClickListener(v -> sharePractice());
         clipActions.addView(in); clipActions.addView(out); clipActions.addView(share);
         clipActions.setVisibility(android.view.View.GONE); ui.addView(clipActions);
+        status.setGravity(Gravity.CENTER);
+        status.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        ui.removeView(play);
+        ui.addView(play, 1, new LinearLayout.LayoutParams(-1, -2));
+        ui.removeView(back);
+        ui.addView(back, 2, new LinearLayout.LayoutParams(-1, -2));
+        ui.removeView(lyric);
+        ui.addView(lyric, 3, new LinearLayout.LayoutParams(-1, -2));
+        ui.removeView(practiceSeek);
+        ui.addView(practiceSeek, 4, new LinearLayout.LayoutParams(-1, -2));
+        for (int i=0;i<ui.getChildCount();i++) {
+            if (ui.getChildAt(i) instanceof Button) {
+                Button control=(Button)ui.getChildAt(i);
+                control.setAllCaps(false);
+                control.setMinHeight((int)(48*getResources().getDisplayMetrics().density));
+                control.setHapticFeedbackEnabled(true);
+            }
+        }
         WatchThemes.install(this,ui,status);
         scroll.addView(ui); setContentView(scroll);
     }

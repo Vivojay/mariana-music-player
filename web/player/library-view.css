@@ -99,3 +99,76 @@ body .player-feature .player-dock .transport .primary[data-glyph] {
 }
 .transport [data-glyph=previous]::before {transform:rotate(180deg)}
 body[data-mode=flow] .player-feature .player-dock .transport button[data-glyph] {font-size:0;padding:0;min-height:0}
+
+/* Touch layouts keep the scrubber and previous / play / next visible at 320 CSS px. */
+@media (max-width:760px), (max-height:540px) and (max-width:960px) {
+  body[data-mode=flow] .player-workspace {padding-bottom:calc(var(--phone-dock, 180px) + 26px)}
+  body[data-mode=flow] .player-feature .player-dock {
+    display:grid; grid-template-columns:minmax(0,1fr);gap:2px;
+    padding:8px max(12px,env(safe-area-inset-right)) max(9px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
+    border-radius:22px 22px 0 0;box-shadow:0 -8px 30px #0003;isolation:isolate;
+    background:var(--background,#121924);border:1px solid var(--border);border-bottom:0
+  }
+  body[data-mode=flow] .player-dock .dock-title{display:block;touch-action:pan-y;user-select:none;
+    text-align:left;padding:6px 8px;font:650 15px/1.3 system-ui,sans-serif;letter-spacing:-.01em}
+  body[data-mode=flow] .player-dock .timeline{min-width:0;display:flex;align-items:center;gap:7px;font-size:12px;font-variant-numeric:tabular-nums}
+  body[data-mode=flow] .player-dock .timeline .paired-track{flex:1;min-width:0}
+  body[data-mode=flow] .player-dock .timeline #seek{height:36px;cursor:pointer}
+  body[data-mode=flow] .player-feature .player-dock .transport{display:flex;flex-wrap:nowrap;gap:6px;overflow-x:auto;
+    scroll-snap-type:x proximity;scroll-padding-left:4px;justify-content:flex-start;padding:3px 1px;overscroll-behavior-inline:contain}
+  body[data-mode=flow] .player-feature .player-dock .transport button,
+  body[data-mode=flow] .player-feature .player-dock .transport button[data-glyph],
+  body[data-mode=flow] .player-feature .player-dock .transport button#browser-replay {
+    flex:1 0 auto;min-width:46px;min-height:46px;scroll-snap-align:start;touch-action:manipulation;white-space:nowrap}
+  body[data-mode=flow] .player-feature .player-dock .transport :is(#rew,#fwd){display:none}
+  body[data-mode=flow] .player-feature .player-dock .transport :is(#play,#browser-replay){flex:0 0 48px;width:48px;height:48px}
+  body[data-handset=ios][data-mode=flow] .player-feature .player-dock{
+    border-radius:26px;bottom:max(6px,env(safe-area-inset-bottom));left:max(7px,env(safe-area-inset-left));right:max(7px,env(safe-area-inset-right));
+    padding:6px 12px 8px;border:1px solid var(--border);backdrop-filter:saturate(140%) blur(24px);-webkit-backdrop-filter:saturate(140%) blur(24px)}
+  body[data-handset=ios][data-mode=flow] .player-workspace{padding-bottom:calc(var(--phone-dock,180px) + 25px + env(safe-area-inset-bottom))}
+  body[data-handset=android] .player-dock .transport button{border-radius:16px}
+  body[data-handset=android] #workspace-navigation .workspace-links button{min-block-size:48px}
+  body[data-mode=flow] :is(.workspace-links,#native-flow-nav) button {min-height:44px}
+  body[data-mode=flow] #native-transport{overflow-x:auto;flex-wrap:nowrap;justify-content:flex-start;gap:6px}
+  body[data-mode=flow] #native-transport button{min-width:44px;min-height:44px;flex-shrink:0}
+  @media (prefers-reduced-motion:no-preference) {
+    body[data-mode=flow] :is(.player-dock,#native-transport) button{transition:transform .16s ease,background-color .16s ease}
+    body[data-mode=flow] :is(.player-dock,#native-transport) button:active{transform:scale(.94)}
+  }
+}
+@media (orientation:landscape) and (max-height:510px) and (min-width:540px) {
+  body[data-mode=flow] .player-feature .player-dock {grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);column-gap:12px}
+  body[data-mode=flow] .player-feature .player-dock .transport{grid-area:1/2/3/3}
+  body[data-mode=flow] .player-dock .dock-title{padding-block:1px}
+}
+@media (max-width:760px), (max-height:540px) and (max-width:960px) {
+  body[data-mode=flow][data-workspace] .top {display:flex;gap:6px;flex-wrap:wrap;min-height:0;padding:7px 10px}
+  body[data-mode=flow][data-workspace] .top nav{margin-left:auto}
+  .workspace-links {flex-wrap:nowrap;overflow-x:auto;max-width:100%;scrollbar-width:none}
+  .workspace-links button {flex:none;min-height:44px}
+  body[data-mode=flow] .player-feature .player-dock .transport {scrollbar-width:none}
+  .player-dock .transport::-webkit-scrollbar,.workspace-links::-webkit-scrollbar {display:none}
+  body[data-mode=flow] .player-dock .timeline {min-height:36px}
+  body[data-mode=flow] .player-dock .timeline .paired-track {margin:0}
+  body[data-mode=flow] .player-feature .player-dock .transport button#play {min-width:48px;min-height:48px}
+  body[data-mode=flow] .player-feature .player-dock .transport button#browser-replay {min-width:48px;min-height:48px}
+  body[data-mode=flow] #native-workspace #native-transport button {min-width:44px;min-height:44px;flex-shrink:0}
+}
+@media (max-width:760px), (max-height:540px) and (max-width:960px) {
+  body[data-mode=flow] .player-feature .player-dock .transport #rew,
+  body[data-mode=flow] .player-feature .player-dock .transport #fwd {display:none}
+  body[data-mode=flow] .player-dock .timeline .paired-track{padding-block:0}
+  body[data-mode=flow] .player-dock .timeline > span{margin:0}
+  body[data-mode=flow] .player-feature .player-dock .transport button[data-glyph]{flex:0 0 auto}
+  body[data-mode=flow] .player-feature .player-dock .transport button#browser-replay{flex:0 0 auto}
+  body[data-mode=flow] .player-dock .transport{font-family:system-ui,sans-serif}
+  body[data-mode=flow] .player-feature .player-dock .dock-title{font-family:system-ui,sans-serif}
+  body[data-mode=flow] .player-feature .player-dock .timeline{height:36px}
+}
+body[data-mode=flow] .top .brand .flow-brand-icon {width:24px;height:24px;object-fit:contain;flex:none}
+@media(max-width:420px){
+  body[data-mode=flow] .top nav button,body[data-mode=flow] .top #flow-command{min-height:44px;padding-inline:7px;font-size:13px}
+  body[data-mode=flow] .top .brand{min-width:0;gap:3px;font-size:17px}
+  body[data-mode=flow] #workspace-navigation {min-width:0;max-width:100%;overflow-x:hidden}
+  body[data-mode=flow] .player-feature .player-dock .transport #clip-open{font-size:12px}
+}

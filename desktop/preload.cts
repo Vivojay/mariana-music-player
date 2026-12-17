@@ -54,6 +54,8 @@ const api: MarianaDesktopApi = {
     focusRecoveryRetry: () => ipcRenderer.invoke('backend:focus-recovery-retry'),
     mediaStudio: (intent) => ipcRenderer.invoke('backend:media-studio', intent),
     chapterLike: (mediaId, start, liked) => ipcRenderer.invoke('backend:chapter-like', mediaId, start, liked),
+    languageText: (id,ticket,target,start) => ipcRenderer.invoke('backend:lyric-language',id,ticket,target,start),
+    playerStage: (mediaId, intent) => ipcRenderer.invoke('backend:player-stage', mediaId, intent),
     streamTimes: (mediaId, offset) => ipcRenderer.invoke('backend:stream-times', mediaId, offset),
     lyricsStatus: () => ipcRenderer.invoke('backend:lyrics-status'),
     lyricsRequest: (mediaId, refresh, extras) => ipcRenderer.invoke('backend:lyrics-request', mediaId, refresh, extras),
@@ -106,6 +108,7 @@ const api: MarianaDesktopApi = {
     writeText: (value) => ipcRenderer.invoke('clipboard:write-text', value),
   },
   app: {
+    windowControl: action => ipcRenderer.invoke('app:window-control', action),
     close: () => ipcRenderer.invoke('app:close'),
     showMiniPlayer: () => ipcRenderer.invoke('app:show-mini-player'),
   },

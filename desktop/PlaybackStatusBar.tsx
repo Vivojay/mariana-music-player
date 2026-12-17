@@ -244,23 +244,29 @@ export function PlaybackStatusBar({
           <CurrentCover key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork}
             mediaId={status.media_id} local={status.source === 'local'} blocked={Boolean(status.policy?.blocked)} />
         )}
-        <NowPlayingTitle key={'title:' + (status.media_id ?? '')} title={displayTitle} animate={animateTitle} />
-        {source && <small className="playback-source">{source}</small>}
-      </span>
-
-      <span className="playback-buttons">
+        <span className="stage-copy">
+          <NowPlayingTitle key={'title:' + (status.media_id ?? '')}
+            title={credited ? title.replace(/^.*?\s+[-–—]\s+/, '') : title} animate={animateTitle} />
+          <span className="stage-byline">{status.artist && <span>{status.artist}</span>}
+            {source && <small className="playback-source">{source}</small>}
+          </span>
+        </span>
         <button
           type="button"
           className={`favorite-toggle ${favorite?.is_favorite ? 'active' : ''}`}
           aria-label={favoritePending ? 'Updating favourite' : favoriteLabel}
           aria-pressed={favorite?.is_favorite === true}
+          data-shortcut={favoriteLabel + ' · F'}
           title={favoriteTitle}
           disabled={!favoriteEnabled || favoritePending}
           onClick={onToggleFavorite}
         >
           <FavoriteHeart liked={favorite?.is_favorite === true} />
         </button>
-        {onReplay && <button type="button" className="playback-replay" data-still={reducedMotion} aria-label="Replay current track"
+      </span>
+
+      <span className="playback-buttons">
+        {onReplay && <button type="button" data-shortcut="Restart · Home" className="playback-replay" data-still={reducedMotion} aria-label="Replay current track"
           title="Replay from the start (..)" disabled={replayDisabled || !canReplay} onClick={onReplay}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"
             strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">

@@ -100,6 +100,8 @@ class OnlinePrefetch:
         self.max_tracks = max(1, int(max_tracks))
         self.max_bytes = max(1 * 1024 * 1024, int(max_bytes))
         self._lock = threading.Lock()
+        self._completed = threading.Condition(self._lock)
+        self._protected_id = None
         self._in_flight: set[str] = set()
         self._failed_at: dict[str, float] = {}
         self._executor = ThreadPoolExecutor(
@@ -127,6 +129,18 @@ class OnlinePrefetch:
             pass
         return queued
 
+    def retain(self, media: MediaRef | None) -> None:
+        """Keep the current repeat item ahead of speculative lookahead in LRU order."""
+        with self._lock:
+            self._protected_id = media.stable_id if media else None
+        if media and media.capabilities.downloadable:
+            self.warm([media])
+
+    def wait_for_completion(self, stable_id: str, timeout: float) -> bool:
+        """Bounded join for the completion worker only, never the playback callback."""
+        with self._completed:
+            return self._completed.wait_for(lambda: stable_id not in self._in_flight, timeout)
+
     def pending_for(self, stable_id: str) -> bool:
         with self._lock:
             return stable_id in self._in_flight
@@ -151,8 +165,10 @@ class OnlinePrefetch:
         sidecar = path.with_suffix(".json")
         try:
             if path.is_file() and path.stat().st_size > 0 and sidecar.is_file():
-                return str(path)
-        except OSError:
+                record = json.loads(sidecar.read_bytes())
+                if isinstance(record, dict) and record.get("stable_id") == stable_id:
+                    return str(path)
+        except (OSError, ValueError):
             return None
         return None
 
@@ -260,8 +276,9 @@ class OnlinePrefetch:
             with self._lock:
                 self._failed_at[stable_id] = time.monotonic()
         finally:
-            with self._lock:
+            with self._completed:
                 self._in_flight.discard(stable_id)
+                self._completed.notify_all()
 
     def _run(self, media: MediaRef) -> None:
         resolvers = self._resolvers_provider() if self._resolvers_provider else None
@@ -277,7 +294,7 @@ class OnlinePrefetch:
             raise RuntimeError("online stream URL did not resolve")
         self.cache_dir.mkdir(parents=True, exist_ok=True)
         target = self._track_path(media.stable_id)
-        if target.is_file() and target.stat().st_size > 0 and target.with_suffix(".json").is_file():
+        if self.complete_path_for(media):
             return
         tmp = target.with_suffix(".part")
         request = Request(playback_uri, headers=headers or {"User-Agent": "Mozilla/5.0"})
@@ -316,6 +333,11 @@ class OnlinePrefetch:
             )
         except OSError:
             return
+        with self._lock:
+            protected = self._track_path(self._protected_id) if self._protected_id else None
+        if protected in tracks:
+            tracks.remove(protected)
+            tracks.append(protected)
         while len(tracks) > self.max_tracks:
             oldest = tracks.pop(0)
             try:

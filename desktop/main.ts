@@ -775,9 +775,8 @@ async function createWindow() {
     minHeight: 520,
     backgroundColor: '#080b16',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: process.platform === 'darwin' ? false : {
-      color: '#080b16', symbolColor: '#d9e2ff', height: 44,
-    },
+    frame: process.platform === 'darwin',
+    titleBarOverlay: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -1493,6 +1492,45 @@ function registerIpc() {
       return { ok: false, error: 'Select a current chapter.' }
     }
     return requestBackendControl('chapter.like', { media_id: mediaId, start, liked }, playbackControlMessages)
+  })
+  ipcMain.handle('app:window-control', (event, action: unknown) => {
+    if (!validateSender(event) || !mainWindow || mainWindow.isDestroyed()
+        || event.sender !== mainWindow.webContents) return
+    if (action === 'minimize') mainWindow.minimize()
+    if (action === 'maximize') {
+      if (mainWindow.isMaximized()) mainWindow.unmaximize()
+      else mainWindow.maximize()
+    }
+    if (action === 'close') mainWindow.close()
+  })
+  ipcMain.handle('backend:lyric-language', (event,id:unknown,ticket:unknown,target:unknown,start:unknown) => {
+    if (!validateSender(event) || !validControlMediaId(id) || playbackStatus?.media_id !== id
+      || typeof ticket !== 'number' || !Number.isSafeInteger(ticket) || typeof start !== 'boolean'
+      || typeof target !== 'string' || !/^(latin|en|hi|ar|es|fr|de|ja|ko|pt)$/.test(target))
+      return {ok:false,error:'Select a current song.'}
+    return requestBackendControl('lyrics.language',{media_id:id,ticket,target,start},homepageControlMessages,payload=>{
+      if (playbackStatus?.media_id !== id || typeof payload.languageText !== 'string'
+          || payload.languageText.length > 128000) return {ok:false,error:'Lyrics changed.'}
+      return {ok:true,languageText:payload.languageText,pending:payload.pending===true}
+    })
+  })
+  ipcMain.handle('backend:player-stage', (event, mediaId: unknown, intent: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+        || typeof intent !== 'string' || !['status','wave','prepare','loop'].includes(intent)) {
+      return {ok:false, error:'Recording changed.'}
+    }
+    return requestBackendControl('playback.stage', {media_id:mediaId, intent}, playbackControlMessages, payload => {
+      const data = payload.stage as import('./shared.js').StageData | undefined
+      if (!data || mediaId !== playbackStatus?.media_id || !['off','once','infinite'].includes(data.mode)
+          || !['local','cached','saving','stream'].includes(data.cache)
+          || !['ready','unavailable','offer','pending'].includes(data.wave)
+          || !Array.isArray(data.peaks) || data.peaks.length > 8192
+          || data.peaks.some(n => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return {ok:false, error:'Recording changed.'}
+      }
+      const {mode, cache, wave, peaks} = data
+      return {ok:true, stage:{mode, cache, wave, peaks, download:data.download === true}}
+    })
   })
   ipcMain.handle('backend:stream-times', (event, mediaId: unknown, offset: unknown) => {
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id

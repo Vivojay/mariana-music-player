@@ -913,3 +913,62 @@ window.MarianaJamTransport = {
     if (cue.action === 'play' && current === selected && audio.paused) await audio.play();
   },
 };
+
+// Keep platform transport clocks current while preserving the player's single seek path.
+(() => {
+  const dock = document.querySelector('.player-feature .player-dock');
+  const strip = el('dock-title');
+  if (!dock || !strip) return;
+  const ios = window.MarianaNativeShell === 'ios' || /iPhone|iPad|iPod/.test(navigator.userAgent);
+  document.body.dataset.handset = ios ? 'ios' : /Android/.test(navigator.userAgent) ? 'android' : 'web';
+  const activity = window.webkit?.messageHandlers?.marianaPlayback;
+  const opt = el('island-choice');
+  let lastClock = -1;
+  let lastActivity = '';
+  function sync() {
+    const duration = audio.duration, position = audio.currentTime;
+    if (navigator.mediaSession?.setPositionState) {
+      try {
+        if (current && Number.isFinite(duration) && duration>0 && Number.isFinite(position))
+          navigator.mediaSession.setPositionState({duration,position:Math.max(0,Math.min(position,duration)),playbackRate:audio.playbackRate});
+        else navigator.mediaSession.setPositionState();
+      } catch { /* Some embedded transports expose a partial media session. */ }
+    }
+    if (!activity || !opt) return;
+    const next = current && opt.checked && !audio.ended && !audio.error
+      ? {state:audio.paused?'paused':'playing',title:String(current.title || 'Mariana').slice(0,120),
+         artist:String(current.by || '').slice(0,80)} : {state:'stop'};
+    const key=JSON.stringify(next);
+    if (key !== lastActivity) { activity.postMessage(next); lastActivity=key; }
+  }
+  if (opt && activity) {
+    opt.parentElement.hidden=false;
+    opt.addEventListener('change',sync);
+  }
+  for (const type of ['loadedmetadata','ratechange','play','pause','seeked','ended','emptied','error'])
+    mediaEvent(type,sync);
+  mediaEvent('timeupdate',()=>{
+    const second=Math.floor(audio.currentTime / 5);
+    if (second!==lastClock) { lastClock=second; sync(); }
+  });
+  window.addEventListener('pagehide',()=>{if(activity) activity.postMessage({state:'stop'});lastActivity='';});
+  window.addEventListener('pageshow',sync);
+  if (window.ResizeObserver) new ResizeObserver(()=>{
+    document.documentElement.style.setProperty('--phone-dock',dock.offsetHeight+'px');
+  }).observe(dock);
+  let down;
+  strip.addEventListener('pointerdown',e=>{
+    if (e.pointerType!=='touch' || !e.isPrimary || e.clientX < 28 || e.clientX>innerWidth-28) return;
+    down={x:e.clientX,y:e.clientY,at:performance.now(),id:e.pointerId};
+    strip.setPointerCapture(e.pointerId);
+  });
+  strip.addEventListener('pointercancel',()=>{down=null;});
+  strip.addEventListener('pointerup',e=>{
+    const start=down; down=null;
+    if (!start || e.pointerId!==start.id || performance.now()-start.at>900) return;
+    const dx=e.clientX-start.x, dy=e.clientY-start.y;
+    if (Math.abs(dx)<60 || Math.abs(dx)<Math.abs(dy)*2) return;
+    el(dx<0?'next':'previous').click();
+  });
+  strip.title='Swipe left for next or right for previous';
+})();

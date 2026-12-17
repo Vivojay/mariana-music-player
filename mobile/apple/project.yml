@@ -13,8 +13,12 @@ targets:
     type: application
     platform: iOS
     deploymentTarget: "16.0"
+    dependencies:
+      - target: MarianaActivity
+        embed: true
     sources:
       - Phone
+      - NowPlaying
       - path: ../../build/apple-icons/ios.xcassets
         buildPhase: resources
       - path: ../../build/web-player
@@ -56,3 +60,33 @@ targets:
         INFOPLIST_KEY_WKApplication: YES
         INFOPLIST_KEY_WKWatchOnly: YES
         TARGETED_DEVICE_FAMILY: "4"
+  MarianaActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - Activity
+      - NowPlaying
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.marianaplayer.phone.activity
+        INFOPLIST_FILE: ActivityInfo.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Mariana
+        SKIP_INSTALL: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+  MarianaTV:
+    scheme: {}
+    type: application
+    platform: tvOS
+    deploymentTarget: "17.0"
+    sources:
+      - TV
+      - path: ../../res/karaoke/practice-duet.wav
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.marianaplayer.tv
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Mariana
+        TARGETED_DEVICE_FAMILY: "3"

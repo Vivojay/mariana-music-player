@@ -1,5 +1,12 @@
 name: Mariana web and mobile preview builds
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      exercise_devices:
+        description: Launch Android, Wear, iPhone, Apple Watch, Apple TV and macOS checks on hosted runners
+        type: boolean
+        required: false
+        default: false
 permissions:
   contents: read
 
@@ -100,3 +107,137 @@ jobs:
             mobile/apple/MarianaWatch-simulator.zip
             mobile/apple/release-inventory.json
           if-no-files-found: error
+
+  apple-launch:
+    if: inputs.exercise_devices
+    needs: web
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { surface: iphone, scheme: MarianaPhone, sdk: iphonesimulator, os: iOS }
+          - { surface: watch, scheme: MarianaWatch, sdk: watchsimulator, os: watchOS }
+          - { surface: tv, scheme: MarianaTV, sdk: appletvsimulator, os: tvOS }
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: Mariana-Web
+          path: build/web-player
+      - run: python -c "from tools.build_web_player import apple_icons; apple_icons()"
+      - run: command -v xcodegen || brew install xcodegen
+      - name: Build and open the simulator app
+        env:
+          PLATFORM: ${{ matrix.os }}
+          SURFACE: ${{ matrix.surface }}
+          SCHEME: ${{ matrix.scheme }}
+          SDK: ${{ matrix.sdk }}
+        run: |
+          (cd mobile/apple && xcodegen generate)
+          choose_device() {
+            python - "$PLATFORM" <<'PYTHON'
+          import json, subprocess, sys
+          os = sys.argv[1]
+          devices = json.loads(subprocess.check_output(['xcrun','simctl','list','devices','available','--json']))['devices']
+          found = [(tuple(map(int,runtime.split('.'+os+'-')[-1].split('-'))), d['name'], d['udid'])
+                   for runtime, rows in devices.items() if '.'+os+'-' in runtime for d in rows
+                   if os != 'iOS' or d['name'].startswith('iPhone')]
+          if not found:
+              sys.exit(1)
+          print(max(found)[-1])
+          PYTHON
+          }
+          if ! device="$(choose_device)"; then
+            xcodebuild -downloadPlatform "$PLATFORM"
+            device="$(choose_device)"
+          fi
+          xcodebuild -project mobile/apple/MarianaMobile.xcodeproj -scheme "$SCHEME" -configuration Debug \
+            -destination "platform=$PLATFORM Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/DerivedData" CODE_SIGNING_ALLOWED=NO build
+          python tools/smoke_surfaces.py "$SURFACE" "$RUNNER_TEMP/DerivedData/Build/Products/Debug-$SDK/$SCHEME.app" --device "$device"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Mariana-launch-${{ matrix.surface }}
+          path: build/surface-smoke/*.png
+          if-no-files-found: error
+
+  android-launch:
+    if: inputs.exercise_devices
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { surface: android, module: app, image: google_apis, profile: pixel_6 }
+          - { surface: wear, module: wear, image: android-wear, profile: wearos_small_round }
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53
+        with:
+          name: Mariana-Android-and-Wear-previews
+          path: artifacts
+      - name: Start a fresh virtual device and verify launch
+        env:
+          SURFACE: ${{ matrix.surface }}
+          IMAGE: ${{ matrix.image }}
+          MODULE: ${{ matrix.module }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          test -c /dev/kvm
+          if [[ ! -w /dev/kvm ]]; then sudo setfacl -m "u:$(id -u):rw" /dev/kvm; fi
+          export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+          sdkmanager --list > "$RUNNER_TEMP/images.txt"
+          package="$(awk '{print $1}' "$RUNNER_TEMP/images.txt" | grep -E "^system-images;android-3[3456];$IMAGE;x86_64$" | sort -Vu | tail -1)"
+          test -n "$package"
+          sdkmanager emulator platform-tools "$package"
+          if ! avdmanager list device | grep -F "\"$PROFILE\"" >/dev/null; then
+            pattern='pixel_[0-9]+'
+            if [[ "$SURFACE" == wear ]]; then pattern='wear[^"]*round[^"]*'; fi
+            PROFILE=$(avdmanager list device | grep -Eo "\"$pattern\"" | tr -d '"' | head -1)
+          fi
+          test -n "$PROFILE"
+          echo no | avdmanager create avd --name mariana-preview --package "$package" --device "$PROFILE"
+          emulator -avd mariana-preview -no-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -port 5554 &
+          emu=$!
+          trap 'kill "$emu" || true' EXIT
+          timeout 300 bash -c 'until adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb -s emulator-5554 shell input keyevent 82
+          apk="$(find artifacts -name "$MODULE-debug.apk" -print -quit)"
+          python3 tools/smoke_surfaces.py "$SURFACE" "$apk" --device emulator-5554
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: Mariana-launch-${{ matrix.surface }}
+          path: build/surface-smoke/*.png
+          if-no-files-found: error
+
+  mac-electron:
+    if: inputs.exercise_devices
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24'
+      - run: brew install ffmpeg portaudio
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install -r requirements-dev.txt
+          npm ci
+          npm run rebuild:native
+          npx playwright test --config desktop/e2e/nativeAcceptance.config.ts startup.spec.ts -g 'keyboard palette'

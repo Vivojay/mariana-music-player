@@ -44,7 +44,8 @@ describe('PlaybackStatusBar', () => {
 
   it('renders finite media identity, source, timing, queue position, and accessible progress', () => {
     render(<PlaybackStatusBar status={status()} />)
-    expect(screen.getByText('Artist — Track')).toBeInTheDocument()
+    expect(screen.getByText('Track')).toBeInTheDocument()
+    expect(screen.getByText('Artist')).toBeInTheDocument()
     expect(screen.getByText('Local')).toBeInTheDocument()
     expect(screen.getByText('1:15 / 5:00')).toBeInTheDocument()
     expect(screen.getByText('25%')).toBeInTheDocument()

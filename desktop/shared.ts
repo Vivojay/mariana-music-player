@@ -261,7 +261,16 @@ export type StreamPage = {
   plays: { started: number; seconds: number }[]
 }
 
+export type StageData = {
+  mode: 'off' | 'once' | 'infinite'
+  cache: 'local' | 'cached' | 'saving' | 'stream'
+  wave: 'offer' | 'pending' | 'ready' | 'unavailable'
+  download: boolean
+  peaks: number[]
+}
 export type DesktopControlResult = {
+  stage?: StageData
+  languageText?: string
   streams?: StreamPage
   capture?: boolean
   ok: boolean
@@ -403,6 +412,8 @@ export type MarianaDesktopApi = {
     focusRecoveryRetry(): Promise<DesktopControlResult>
     mediaStudio?(intent: import('./mediaStudioProtocol.js').StudioAction): Promise<import('./mediaStudioProtocol.js').StudioResult>
     chapterLike(mediaId: string, start: number, liked: boolean): Promise<DesktopControlResult>
+    languageText?(mediaId:string,ticket:number,target:string,start:boolean): Promise<DesktopControlResult>
+    playerStage?(mediaId: string, action: 'status' | 'loop' | 'wave' | 'prepare'): Promise<DesktopControlResult>
     streamTimes(mediaId: string, offset: number): Promise<DesktopControlResult>
     lyricsStatus(): Promise<DesktopControlResult>
     lyricsRequest(mediaId: string, refresh: boolean, extras?: boolean): Promise<DesktopControlResult>
@@ -430,6 +441,7 @@ export type MarianaDesktopApi = {
     writeText(value: string): Promise<void>
   }
   app: {
+    windowControl?(action: 'minimize' | 'maximize' | 'close'): Promise<void>
     close(): Promise<void>
     showMiniPlayer(): Promise<void>
   }

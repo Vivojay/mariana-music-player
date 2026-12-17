@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import '@fontsource-variable/cascadia-code/index.css'
 import App from './App'
 import './styles.css'
+import './playerStage.css'
 import { readSelection, resolveTheme, themeStyle } from './themes'
 
 const surface = new URLSearchParams(window.location.search).get('surface')

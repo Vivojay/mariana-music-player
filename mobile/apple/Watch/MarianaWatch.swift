@@ -181,11 +181,22 @@ struct WatchPlayerView: View {
         ScrollView {
             VStack {
                 Text("Mariana").font(.headline)
-                TextField("HTTPS audio URL", text: $url)
-                Button("Load stream") { stream.load(url) }
-                Button("Practice duet") { stream.loadPractice() }
-                Text(stream.status).font(.caption)
-                Button(stream.starting ? "Cancel" : (stream.playing ? "Pause" : "Play")) { stream.toggle() }.disabled(!stream.ready)
+                Text(stream.status).font(.caption).multilineTextAlignment(.center)
+                HStack(spacing: 8) {
+                    Button { stream.back() } label: { Image(systemName: "gobackward.15") }
+                        .accessibilityLabel("Back 15 seconds").disabled(!stream.ready)
+                    Button { stream.toggle() } label: {
+                        Image(systemName: stream.starting ? "xmark" : stream.playing ? "pause.fill" : "play.fill")
+                            .font(.title3).contentTransition(.symbolEffect(.replace))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityLabel(stream.starting ? "Cancel" : stream.playing ? "Pause" : "Play")
+                    .disabled(!stream.ready)
+                }.frame(minHeight: 48)
+                .sensoryFeedback(.selection, trigger: stream.playing)
+                if !stream.ready {
+                    Button("Practice duet") { stream.loadPractice() }
+                }
                 if let score = stream.practice, stream.ready {
                     if let part = score.segment(at: stream.positionMs), !part.voices.isEmpty {
                         ForEach(part.voices, id: \.singer) { voice in
@@ -208,7 +219,9 @@ struct WatchPlayerView: View {
                 } else if stream.hasStream {
                     Text("Karaoke unavailable · no verified 90% timing sheet for this stream.").font(.caption2)
                 }
-                Button("Back 15 seconds") { stream.back() }.disabled(!stream.ready)
+                if stream.ready { Button("Practice duet") { stream.loadPractice() } }
+                TextField("HTTPS audio URL", text: $url)
+                Button("Load stream") { stream.load(url) }
                 Picker("Theme", selection: $theme) {
                     ForEach(WatchTheme.all.keys.sorted(), id: \.self) { key in Text(WatchTheme.all[key]?.name ?? key).tag(key) }
                 }

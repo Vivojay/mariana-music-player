@@ -142,9 +142,9 @@ export function magnifiedTimeline(duration: number, target: number): { start: nu
   return { start, end: start + span }
 }
 
-export function previewPlacement(targetX: number, trackTop: number, trackBottom: number, width: number, height: number) {
+export function previewPlacement(targetX: number, trackTop: number, trackBottom: number, width: number, height: number, waveform = false) {
   const margin = 8
-  const previewWidth = Math.min(300, Math.max(0, width - margin * 2))
+  const previewWidth = Math.min(waveform ? 580 : 300, Math.max(0, width - margin * 2))
   // Reserve the entire main hit target plus a crossing gap. Clamping a full-size
   // panel to a short window can otherwise place it directly over that target.
   const aboveEnd = Math.max(margin, Math.min(height - margin, trackTop - margin))
@@ -152,7 +152,7 @@ export function previewPlacement(targetX: number, trackTop: number, trackBottom:
   const above = Math.max(0, aboveEnd - margin)
   const below = Math.max(0, height - margin - belowStart)
   const placeAbove = above >= 180 || above >= below
-  const previewHeight = Math.min(180, placeAbove ? above : below)
+  const previewHeight = Math.min(waveform ? 285 : 180, placeAbove ? above : below)
   return {
     width: previewWidth, height: previewHeight,
     left: Math.max(margin, Math.min(width - margin - previewWidth, targetX - previewWidth / 2)),

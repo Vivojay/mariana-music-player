@@ -869,7 +869,7 @@ FX = EffectStudio(lambda: vas.controller, lambda: _video_executable('ffmpeg'), R
 EQUALIZER = EqualizerService(lambda: vas.controller.equalizer, SETTINGS.get('equalizer'), _persist_equalizer_configuration)
 DESKTOP_CONTROL = DesktopControl()
 TIMED_LYRICS = LyricsPresentationService(
-    IDENTITY, on_change=lambda payload: DESKTOP_CONTROL.emit('lyrics', payload),
+    IDENTITY, database=DATABASE, on_change=lambda payload: DESKTOP_CONTROL.emit('lyrics', payload),
     permitted=lambda media: not _is_media_blocked(media),
     snapshot=lambda: vas.controller.snapshot(),
 )
@@ -1345,9 +1345,10 @@ def _connect_online_audio():
     controller.loudness_repository = LIBRARY.loudness
     controller.add_active_media_sink(ONLINE_LOUDNESS.observe)
     def cached_recording(media):
-        if SETTINGS.get('playback', {}).get('online prefetch') is True:
-            return ONLINE_PREFETCH.complete_path_for(media)
-        return None
+        # The look-ahead switch controls speculation, not reuse of complete recordings.
+        if threading.current_thread().name == 'mariana-playback-complete':
+            ONLINE_PREFETCH.wait_for_completion(media.stable_id, 3.0)
+        return ONLINE_PREFETCH.complete_path_for(media)
 
     controller.offline_provider = cached_recording
     if complete := globals().get('_on_queue_item_complete'):
@@ -2169,6 +2170,8 @@ def _refresh_crossfade_prefetch():
     if _loop_status()['mode'] != 'off':
         try:
             _ensure_media_playable(media)
+            if ONLINE_PREFETCH.pending_for(media.stable_id):
+                return
             vas.controller.prefetch(media)
         except Exception:
             playback_diagnostics.record(3, 'queue.prefetch_unavailable')
@@ -2233,6 +2236,8 @@ def _record_successful_start(media):
     except Exception:
         playback_diagnostics.record(2, 'history.identity_write_failed')
     RECOMMENDER.record_event(media, 'start')
+    if QUEUE.state().get('repeat_mode') == 'one':
+        ONLINE_PREFETCH.retain(media)
 
 
 def _set_loop_override(mode='off', media=None):
@@ -2241,6 +2246,7 @@ def _set_loop_override(mode='off', media=None):
         raise ValueError(f'Unknown loop mode: {mode}')
     if mode != 'off' and media is None:
         raise ValueError('Looping requires current media')
+    ONLINE_PREFETCH.retain(media if mode != 'off' else None)
     with _LOOP_LOCK:
         _LOOP_OVERRIDE.update(
             mode=mode,
@@ -2256,6 +2262,7 @@ def _consume_loop_override(media):
             return False
         mode = _LOOP_OVERRIDE['mode']
         if mode == 'once':
+            ONLINE_PREFETCH.retain(None)
             _LOOP_OVERRIDE.update(mode='off', media_id=None, title=None)
         return mode in {'once', 'infinite'}
 
@@ -2291,6 +2298,7 @@ def _loop_status():
             _LOOP_OVERRIDE['mode'] != 'off'
             and (active is None or active.stable_id != _LOOP_OVERRIDE['media_id'])
         ):
+            ONLINE_PREFETCH.retain(None)
             _LOOP_OVERRIDE.update(mode='off', media_id=None, title=None)
         override = dict(_LOOP_OVERRIDE)
     queue_repeat = QUEUE.state().get('repeat_mode', 'off')
@@ -6679,7 +6687,7 @@ def hotspots_command(arguments):
     )
 
 
-def loop_command(arguments):
+def loop_command(arguments, *, announce=True, expected_id=None):
     """Inspect or configure finite current-media looping."""
     operation = arguments[0].casefold() if arguments else 'status'
     operation = {
@@ -6690,6 +6698,8 @@ def loop_command(arguments):
     if len(arguments) > 1 or operation not in {'status', 'once', 'infinite', 'off'}:
         raise ValueError('Usage: loop [status|once|infinite|off]')
 
+    if expected_id and getattr(vas.controller.snapshot().media, 'stable_id', None) != expected_id:
+        raise ValueError('Recording changed')
     if operation == 'off':
         _set_loop_override()
         if QUEUE.state().get('repeat_mode') == 'one':
@@ -6718,7 +6728,8 @@ def loop_command(arguments):
     else:
         suffix = ' (queue repeat-all remains active)' if status['queue_repeat'] == 'all' else ''
         message = f'Loop: off{suffix}'
-    IPrint(message, visible=visible)
+    if announce:
+        IPrint(message, visible=visible)
     _emit_queue_desktop_state()
     return status
 
@@ -8962,6 +8973,33 @@ def _desktop_find(payload, mutate=False):
 
 def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> dict[str, object]:
     """Apply one allowlisted desktop intent against authoritative backend state."""
+    if action == 'lyrics.language':
+        from mariana.lyric_languages import LANGUAGES
+        snap = vas.controller.snapshot()
+        if (not snap.media or snap.media.stable_id != payload.get('media_id') or _is_media_blocked(snap.media)
+                or type(payload.get('ticket')) is not int or type(payload.get('start')) is not bool):
+            return {'ok': False, 'error': 'The recording changed.'}
+        try:
+            return LANGUAGES.request(TIMED_LYRICS, DATABASE, snap.media.stable_id, payload['ticket'],
+                                     payload.get('target'), payload['start'])
+        except (ValueError, SQLiteError):
+            return {'ok': False, 'error': 'Language view unavailable.'}
+    if action == 'playback.stage':
+        from mariana.player_stage import stage_info
+        intent = payload.get('intent')
+        snap = vas.controller.snapshot()
+        if (set(payload) != {'media_id', 'intent'} or intent not in ('status', 'loop', 'wave', 'prepare')
+                or not snap.media or snap.media.stable_id != payload.get('media_id')
+                or _is_media_blocked(snap.media)):
+            return {'ok': False, 'error': 'Select a playable recording.'}
+        mode = _loop_status()['mode']
+        if intent == 'loop':
+            try:
+                target = {'off': 'once', 'once': 'infinite', 'infinite': 'off'}[mode]
+                mode = loop_command([target], announce=False, expected_id=snap.media.stable_id)['mode']
+            except ValueError as exc:
+                return {'ok': False, 'error': str(exc)}
+        return stage_info(snap, ONLINE_PREFETCH, mode, intent, getattr(vas.controller, 'ffmpeg_bin', None))
     if action == 'homepage.media':
         return _home_media(payload.get('item_id'))
     if action == 'chapter.like':

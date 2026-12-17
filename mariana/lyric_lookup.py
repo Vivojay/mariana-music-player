@@ -223,7 +223,11 @@ def lookup(client, identity, *, manual=False):
     # Exhaust exact fields first. Alternate spellings can only become picker choices.
     if not identity.artist:
         add("search", q=identity.title)
-    for variant in variants[:max(0, (4 if identity.artist else 5)-len(queries))]:
+    # For a bilingual title, use the final slot for the native-script half
+    # instead of repeating the full composite title as a free text query.
+    bilingual = len(variants) == 2 and re.search(r"\s+[|/]\s+", identity.title)
+    limit = 4 if identity.artist and not bilingual else 5
+    for variant in variants[:max(0, limit-len(queries))]:
         add("search", track_name=variant)
     if identity.artist:
         add("search", q=identity.title)

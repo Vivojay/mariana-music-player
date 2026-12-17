@@ -6,6 +6,7 @@ import {
 } from './playbackSeek'
 import type { PlaybackStatus } from './shared'
 import './seekPanel.css'
+import {AudioWave} from './AudioWave'
 import { useChapters } from './chapterChoices'
 
 type Props = {
@@ -161,10 +162,12 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
     ? formatSeekTime(selection.seconds).split('.')[0] + '  ·  ' + hoverChapter : ''
   const reserve = geometry && geometry.viewportHeight >= 340 ? (preview ? 61 : 26) : 0
   const zoom = selection?.range
+  const wave = Boolean(typeof window !== 'undefined' && window.mariana?.backend?.playerStage && status.media_id && !overlayContainer
+    && geometry && geometry.viewportWidth > 480 && geometry.viewportHeight > 385)
   const placement = selection && geometry
     ? previewPlacement(geometry.left + selection.anchor / duration * geometry.width - geometry.boundsLeft,
       geometry.top - geometry.boundsTop - reserve, geometry.bottom - geometry.boundsTop,
-      geometry.viewportWidth, geometry.viewportHeight)
+      geometry.viewportWidth, geometry.viewportHeight, wave)
     : null
 
   const openAt = (seconds: number, keyboard: boolean, measured: Geometry) => {
@@ -300,6 +303,11 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
         </div>
         <strong id={captionId} className="seek-panel-caption" title={caption}
           aria-live={selection?.keyboard ? 'polite' : 'off'}>{caption}</strong>
+        {wave && <AudioWave key={status.media_id} status={status} disabled={pending || !enabled}
+          seek={seconds=>{
+            const selected = effectiveSeekTarget(status,seconds,Math.max(1,placement.width),false)
+            if (selected !== null && status.media_id) onSeek(selected,status.media_id)
+          }} />}
         <button ref={precisionTrack} type="button" className="seek-precision-track"
           aria-label="Precision seek position" aria-describedby={`${captionId} ${precisionHintId}`}
           disabled={pending || !enabled}

@@ -1,4 +1,5 @@
 import { InlineFind, isInlineFind, isNumberCommand } from './InlineFind'
+import { FrameControls, Shortcuts, TrackTools } from './StageControls'
 import { PlayerIcon } from './PlayerIcon'
 import { exploreCommandSuggestions } from './commandExplorer'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -138,6 +139,7 @@ export default function App() {
   const [homepage, setHomepage] = useState<HomepageProjection | null>(null)
   const [homeVideo, setHomeVideo] = useState<LocalVideoStatus | null>(null)
   const [homeOpen, setHomeOpen] = useState(true)
+  const [consolePopup, setConsolePopup] = useState(false)
   const [consoleVisited, setConsoleVisited] = useState(false)
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [librarySearch, setLibrarySearch] = useState({ query: '', revision: 0, focus: false })
@@ -767,6 +769,18 @@ export default function App() {
     )
     ? autocompleteProjection.suggestions
     : []
+  const floating = consolePopup && (homeOpen || libraryOpen)
+  useEffect(()=>{ setConsolePopup(false) },[homeOpen,libraryOpen,activeTab])
+  useEffect(()=>{
+    if (!floating) return
+    const escape = (event:KeyboardEvent) => {
+      if (event.key==='Escape' && !document.querySelector('dialog[open]')) {
+        setConsolePopup(false)
+      }
+    }
+    window.addEventListener('keydown',escape)
+    return ()=>window.removeEventListener('keydown',escape)
+  },[floating])
   const showingFind = autocompleteOpen && isInlineFind(autocompleteRequest.typedPrefix)
   const activeSuggestionId = autocompleteOpen && commandSuggestions.length
     ? `command-suggestion-${autocompleteRequest.generation}-${autocompleteActiveIndex}`
@@ -801,7 +815,7 @@ export default function App() {
               ref={commandInput}
               role="combobox"
               aria-label="Explore commands"
-              aria-keyshortcuts="/ Control+k Meta+k"
+              aria-keyshortcuts="/"
               aria-autocomplete="list"
               aria-haspopup={showingFind ? "dialog" : "listbox"}
               aria-expanded={autocompleteOpen}
@@ -832,7 +846,12 @@ export default function App() {
                     return
                   }
                   closeCommandSuggestions()
+                  event.currentTarget.blur()
+                  setConsoleVisited(true)
+                  setConsolePopup(homeOpen || libraryOpen)
                   sendCommand(line)
+                  requestAnimationFrame(()=>document.querySelector<HTMLElement>(
+                    '.terminal-pane:not([hidden]) .xterm-helper-textarea')?.focus())
                   const cleared = {...autocompleteRequestRef.current, typedPrefix: ''}
                   autocompleteRequestRef.current = cleared
                   setAutocompleteRequest(cleared)
@@ -946,8 +965,10 @@ export default function App() {
           </button>
           <button aria-expanded={mediaOpen} aria-label="Open media workspace" onClick={() => setMediaOpen((open) => !open)}>Media</button>
           <button type="button" aria-label="Open Mini-player" onClick={() => void window.mariana.app.showMiniPlayer()}>Mini</button>
+          <Shortcuts status={playbackStatus} seek={s=>void seekPlayback(s)} />
           <button title="Restart Mariana session" aria-label="Restart Mariana session" onClick={() => void window.mariana.terminal.restart()}>↻</button>
         </div>
+        <FrameControls />
       </header>
 
       <nav className="tabbar" aria-label="Player view">
@@ -965,11 +986,12 @@ export default function App() {
       </nav>
 
       <div className="desktop-player-view">
-        {(!homeOpen || consoleVisited) && <section className="terminal-frame mariana-desktop-terminal" aria-label="Mariana terminal" aria-hidden={homeOpen || libraryOpen || undefined} inert={homeOpen || libraryOpen}>
+        {(!homeOpen || consoleVisited) && <section className={'terminal-frame mariana-desktop-terminal'+(floating ? ' is-output':'')} aria-label="Mariana terminal" aria-hidden={(!floating && (homeOpen || libraryOpen)) || undefined} inert={!floating && (homeOpen || libraryOpen)}>
+          {floating && <button className="dismiss-output" type="button" title="Hide console without cancelling the running command" onClick={()=>setConsolePopup(false)}>Hide · Esc</button>}
           <div className="terminal-lights" aria-hidden="true"><i>›_</i><span>Mariana Console</span></div>
           <Suspense fallback={<p role="status">Opening console…</p>}>{tabs.map((tab) => (
             <div key={tab.id} className="terminal-pane" hidden={activeTab !== tab.id}>
-              <TerminalSurface theme={theme} fontSize={fontSize} reducedMotion={reducedMotion} tabId={tab.id} interactive={!homeOpen && !libraryOpen} />
+              <TerminalSurface theme={theme} fontSize={fontSize} reducedMotion={reducedMotion} tabId={tab.id} interactive={floating || (!homeOpen && !libraryOpen)} />
             </div>
           ))}</Suspense>
         </section>}
@@ -1016,14 +1038,15 @@ export default function App() {
       <footer className="statusbar" aria-label="Playback and player status">
         <div className="desktop-player-row">
           <div className="desktop-transport" role="group" aria-label="Player controls">
-            <button type="button" aria-label="Previous track" title="Previous track" disabled={!canControl || !activeTrack}
+            <button type="button" aria-label="Previous track" data-shortcut="Previous · Shift P" title="Previous track" disabled={!canControl || !activeTrack}
               onClick={() => void controlFlowPlayback('previous')}><PlayerIcon name="previous" /></button>
-            <button type="button" aria-label={playing ? 'Pause' : 'Play'} disabled={!canControl || !(activeTrack || idle)}
+            <button type="button" aria-label={playing ? 'Pause' : 'Play'} data-shortcut={playing ? 'Pause · Space' : 'Play · Space'} disabled={!canControl || !(activeTrack || idle)}
               title={idle ? (queueReady ? 'Play the first queue item' : 'Choose a track from Library') : playing ? 'Pause' : 'Play'}
               onClick={() => void controlFlowPlayback('toggle')}><PlayerIcon name={playing ? 'pause' : 'play'} /></button>
-            <button type="button" aria-label="Next track" title="Next track" disabled={!canControl || !activeTrack}
+            <button type="button" aria-label="Next track" data-shortcut="Next · Shift N" title="Next track" disabled={!canControl || !activeTrack}
               onClick={() => void controlFlowPlayback('next')}><PlayerIcon name="next" /></button>
           </div>
+          {playbackStatus?.media_id && <TrackTools key={playbackStatus.media_id} status={playbackStatus} error={setTransportError} />}
           <PlaybackStatusBar
             status={playbackStatus}
             unavailableReason={backendDiagnostic}

@@ -34,7 +34,7 @@ async function launch() {
   return electron.launch({ args: [workspace], env: {
     ...process.env, MARIANA_E2E: '1', MARIANA_E2E_USE_DIST: '1',
     MARIANA_E2E_DATA_DIR: path.join(workspace, 'profile'), MARIANA_DATA_DIR: runtime,
-    MARIANA_PYTHON: path.join(repository, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
+    MARIANA_PYTHON: process.env.MARIANA_PYTHON || path.join(repository, '.venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python'),
   } })
 }
 
@@ -270,4 +270,37 @@ test('corrupt Focus state opens a usable locked recovery surface and survives re
     if (previousState) fs.writeFileSync(stateFile, previousState); else fs.rmSync(stateFile, { force: true })
     if (previousGuard) fs.writeFileSync(guardFile, previousGuard); else fs.rmSync(guardFile, { force: true })
   }
+})
+
+test('keyboard palette, Flow output and window controls share the primary player', async () => {
+  const application = await launch()
+  try {
+    const page = await surface(application, false)
+    await expect.poll(() => page.evaluate(async () => (await window.mariana.backend.snapshot()).ready),
+      {timeout:60_000}).toBe(true)
+    await page.getByRole('button',{name:'Flow',exact:true}).first().click()
+    const commands=page.getByRole('combobox',{name:'Explore commands'})
+    await commands.focus()
+    await page.keyboard.press(process.platform==='darwin'?'Meta+k':'Control+k')
+    const palette=page.getByRole('dialog',{name:'Keyboard shortcuts'})
+    await expect(palette).toBeVisible()
+    await palette.getByRole('searchbox').fill('repeat')
+    await expect(palette.getByText('Cycle repeat')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(palette).toBeHidden()
+    await commands.fill('1')
+    await commands.press('Enter')
+    await expect(page.locator('.is-output .xterm')).toBeVisible()
+    await expect(page.locator('.is-output .terminal-pane:not([hidden]) .xterm-helper-textarea')).toBeFocused()
+    await page.getByRole('button',{name:'Hide · Esc'}).click()
+    await expect(page.locator('.terminal-frame.is-output')).toHaveCount(0)
+    if (process.platform!=='darwin') {
+      const button=page.getByRole('button',{name:'Maximize or restore'})
+      await expect(button).toBeVisible()
+      const previous=await application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMaximized())
+      await button.click()
+      await expect.poll(()=>application.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].isMaximized())).toBe(!previous)
+      await button.click()
+    }
+  } finally { await close(application) }
 })

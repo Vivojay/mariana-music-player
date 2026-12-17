@@ -104,10 +104,12 @@ class LyricsPresentationService:
         self,
         identification: LyricsResolver,
         *,
+        database=None,
         on_change: Callable[[dict[str, object]], None] | None = None,
         snapshot: Callable[[], PlaybackSnapshot] | None = None,
         permitted: Callable[[MediaRef], bool] | None = None,
     ):
+        self._database = database
         self._identification = identification
         self._on_change = on_change
         self._snapshot = snapshot
@@ -173,17 +175,17 @@ class LyricsPresentationService:
             if chapter_change:
                 # Keep the view/session open, retire every response for the previous cue sheet.
                 self._invalidate_locked()
-                self._offset = 0
             if not changed and identity is not None:
                 changed = _identity_key(identity) != _identity_key(self._identity)
             if changed:
                 self._invalidate_locked()
                 self._session_revision += 1
-                self._offset = 0
                 self._identity = deepcopy(identity)
             elif identity is not None:
                 self._identity = deepcopy(identity)
             self._media = media
+            if changed or chapter_change:
+                self._offset = self._read_offset() if media else 0
             self._duration = getattr(snapshot,"duration",None)
             self._session_id = session_id
             self._position = max(0.0, _position(snapshot.position) - (track.start if track else 0.0))
@@ -237,7 +239,6 @@ class LyricsPresentationService:
             if identity_changed:
                 self._invalidate_locked()
                 self._session_revision += 1
-                self._offset = 0
                 self._identity = deepcopy(identity)
             if extras is not None and type(extras) is not bool:
                 raise ValueError("Invalid lyrics source preference")
@@ -286,10 +287,39 @@ class LyricsPresentationService:
             self._condition.notify_all()
             return projection
 
+    def language_source(self, media_id, ticket):
+        with self._condition:
+            if (not self._visible or not self._media or media_id != self._media.stable_id
+                    or ticket != self._generation or self._state not in ("plain", "timed")):
+                raise ValueError("The open lyrics changed")
+            text = "\n".join(line.text for line in self._timeline.lines) if self._timeline else self._plain
+            if not text or len(text) > 64000:
+                raise ValueError("No suitable lyrics")
+            return text
+
+    def _offset_key(self):
+        chapter = round(self._track.start * 1000) if self._track else "whole"
+        return f"lyrics.offset.v1.{self._media.stable_id}.{chapter}"
+
+    def _read_offset(self):
+        import sqlite3
+        if self._database is not None:
+            try:
+                return validate_user_offset(self._database.get_state(self._offset_key(), 0))
+            except (ValueError, TypeError, sqlite3.Error, OSError):
+                pass
+        return 0
+
     def set_offset(self, media_id: str, offset_ms: int) -> dict[str, object]:
         offset = validate_user_offset(offset_ms)
         with self._condition:
             self._require_current_locked(media_id)
+            if self._database is not None:
+                import sqlite3
+                try:
+                    self._database.set_state(self._offset_key(), offset)
+                except (sqlite3.Error, OSError) as exc:
+                    raise ValueError("Could not save lyrics timing on this device") from exc
             self._offset = offset
             return self._emit_locked()
 

@@ -84,6 +84,9 @@ struct WebPlayer: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(ClipShare(), contentWorld: .page, name: "marianaClip")
+        if #available(iOS 16.2, *) {
+            configuration.userContentController.add(PlaybackBridge(), name: "marianaPlayback")
+        }
         configuration.allowsInlineMediaPlayback = true
         // File lookup and tone rendering finish asynchronously after the user's Play action.
         configuration.mediaTypesRequiringUserActionForPlayback = []

@@ -48,6 +48,8 @@ function VersionPicker({ item, title, disabled, search, pick }: {
 }
 
 type Display = {
+  count:number
+  offset:number
   id: string
   ticket: number
   matches: Match[]
@@ -87,7 +89,7 @@ function project(value: Record<string, unknown>): Display | null {
   const info = (value.lookup && typeof value.lookup === 'object' ? value.lookup : {}) as Record<string, unknown>
   const textField = (key: string) => typeof info[key] === 'string' ? String(info[key]).slice(0, 200) : ''
   return {
-    id, state,
+    id, state, offset:Number(value.offset_ms || 0), count:Number(value.line_count || 0),
     extras: value.extras === true,
     unsaved: info.unsaved === true,
     wordTimed: value.word_timed === true,
@@ -161,7 +163,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
       if (data.visible === false) hiding.current = false
       if (hiding.current) return
       const next = project(data)
-      setDisplay(last => last && next && last.id === next.id && last.state === next.state
+      setDisplay(last => last && next && last.id === next.id && last.offset === next.offset && last.state === next.state
         && last.index === next.index && last.text === next.text && last.active === next.active
         && last.previous === next.previous && last.following === next.following
         && last.artist === next.artist && last.recordingStatus === next.recordingStatus
@@ -215,7 +217,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
   }
 
   return <>
-    <button type="button" className={open ? 'active' : ''} aria-expanded={open} aria-label="Lyrics"
+    <button type="button" className={open ? 'active' : ''} aria-expanded={open} data-shortcut="Lyrics · Y" aria-label="Lyrics"
       disabled={!enabled && !open} title={enabled ? 'Show or hide lyrics' : 'Play a track to request lyrics'}
       onClick={() => open ? close() : void load(false)}><DockIcon name="lyrics" /><span>Lyrics</span></button>
     {open && <section className="dock-lyrics" role="region" aria-label="Current lyrics"
@@ -248,6 +250,8 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         : <p role="status">{waiting && current?.state === 'loading'
           ? 'Still checking for lyrics. You can keep listening while the search finishes.'
           : !id ? 'Waiting for the next track…' : current?.text || 'Looking for lyrics…'}</p>}
+      {current && ['plain','timed','unavailable','error'].includes(current.state) &&
+        <LyricTools item={current} key={current.id + ':' + current.ticket} />}
       {current?.state === 'timed' && current.wordTimed && (
         <div className="lyric-modes" role="group" aria-label="Highlight style">
           {(['line', 'word', 'sweep'] as const).map(kind => <button type="button" key={kind}
@@ -279,4 +283,86 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         pick={choice => void load(true, { choice, ticket: current.ticket })} />}
     </section>}
   </>
+}
+
+function LyricTools({item}:{item:Display}) {
+  const hasOriginal = item.state==='timed' || item.state==='plain'
+  const [language,setLanguage]=useState('latin')
+  const [text,setText]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [saving,setSaving]=useState(false)
+  const [message,setMessage]=useState('')
+  const generation=useRef(0)
+  const timer=useRef(0)
+  useEffect(()=>()=>{generation.current++;window.clearTimeout(timer.current)},[])
+  const offset=async (ms:number)=>{
+    if (saving) return
+    setSaving(true);setMessage('')
+    try {
+      const result=await window.mariana.backend.lyricsOffset(item.id,ms)
+      if (!result.ok) setMessage(result.error || 'Could not save timing.')
+    } catch { setMessage('Timing unavailable.') }
+    finally { setSaving(false) }
+  }
+  function convert() {
+    setBusy(true);setText('');setMessage('')
+    const ticket=++generation.current
+    const run=async (count:number)=>{
+      try {
+        const result=await window.mariana.backend.languageText?.(item.id,item.ticket,language,count===0)
+        if (generation.current!==ticket) return
+        if (result?.pending && count < 90) {
+          timer.current=window.setTimeout(()=>void run(count+1),850)
+          return
+        }
+        if (result?.languageText) setText(result.languageText)
+        else setMessage(language==='latin' ? 'No supported script found. You can load a romanization file.'
+          : 'No translation available. Load a text file or configure MARIANA_TRANSLATORS.')
+      } catch { if (generation.current===ticket) setMessage('Translation unavailable.') }
+      if (generation.current===ticket) setBusy(false)
+    }
+    void run(0)
+  }
+  const lines=language==='latin' && item.state==='timed' && text ? text.split('\n') : []
+  return <div className="lyric-tools">
+    {item.state==='timed' && <div role="group" aria-label="Lyrics timing">
+      <button type="button" disabled={saving || item.offset<=-60000}
+        title="Show lyrics 100 ms earlier" onClick={()=>void offset(item.offset-100)}>−100</button>
+      <output title="Negative shows lyrics earlier. Positive shows lyrics later. Saved for this recording.">
+        {item.offset>0?'+':''}{item.offset} ms</output>
+      <button type="button" disabled={saving || item.offset>=60000}
+        title="Show lyrics 100 ms later" onClick={()=>void offset(item.offset+100)}>+100</button>
+      <button type="button" disabled={saving || !item.offset} onClick={()=>void offset(0)}>Reset</button>
+      <small>Earlier − / + Later</small>
+    </div>}
+    <details onToggle={e=>{if(!e.currentTarget.open){generation.current++;window.clearTimeout(timer.current);setBusy(false)}}}>
+      <summary>Translation &amp; romanization</summary>
+      <div>
+        {hasOriginal && <><select aria-label="Lyrics language" disabled={busy} value={language} onChange={e=>{
+          setLanguage(e.target.value);setText('');setMessage('')}}>
+          {Object.entries({latin:'Latin script',en:'English',hi:'हिन्दी',ar:'العربية',es:'Español',fr:'Français',
+            de:'Deutsch',ja:'日本語',ko:'한국어',pt:'Português'}).map(([code,name])=>
+              <option key={code} value={code}>{name}</option>)}
+        </select>
+        <button type="button" disabled={busy} onClick={convert}>
+          {busy?'Working…':language==='latin'?'Romanize':'Translate'}</button></>}
+        <label className="language-file">Load text<input type="file" accept=".txt,.lrc" disabled={busy}
+          onChange={async e=>{
+            const file=e.currentTarget.files?.[0]
+            if (!file) return
+            if (file.size>256000) return setMessage('Choose a smaller file.')
+            try {
+              setText((await file.text()).replace(/\[\d{1,3}:\d{2}(?:\.\d+)?\]/g,'').slice(0,64000))
+              setMessage('')
+            } catch {setMessage('Unable to read that file.')}
+          }} /></label>
+      </div>
+      <small>{!hasOriginal?'Load a translation or romanization as text. Automatic conversion needs source lyrics.'
+        :language==='latin'?'Approximate phonetic reading on this device.'
+        :'Translate sends lyrics to your configured services on a cache miss. Load text stays local.'}</small>
+      {lines.length===item.count && item.index>=0 && <strong dir="auto">{lines[item.index]}</strong>}
+      {text && <div className="lyric-text alternate-text" dir="auto" tabIndex={0}>{text}</div>}
+    </details>
+    {message && <small role="status">{message}</small>}
+  </div>
 }

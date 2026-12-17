@@ -1301,7 +1301,8 @@ class PlaybackController:
                     return ResolvedMedia(
                         media, str(path), media.original_uri,
                         MediaCapabilities(finite=True, seekable=True, fingerprintable=True,
-                                          downloadable=False, metadata_available=bool(media.title)),
+                                          downloadable=media.capabilities.downloadable,
+                                          metadata_available=bool(media.title)),
                         headers={}, expires_at=None, metadata={},
                     )
             except (OSError, ValueError, RuntimeError):

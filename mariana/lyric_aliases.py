@@ -39,6 +39,16 @@ def _roman(token):
 def aliases(title):
     if not title or len(title) > 160:
         return ()
+    parts = re.split(r"\s+[|/]\s+", title)
+    if len(parts) > 1:
+        clean = []
+        for part in parts[:3]:
+            song = re.split(r"\s+[-–—]\s+", part, maxsplit=1)[-1]
+            song = re.sub(r"(?i)\s*[\[(](?:official\s+)?(?:audio|music video|lyric video|video|visualizer)[\])]\s*$", "", song).strip()
+            if song and song != title:
+                clean.append(song)
+        if clean:
+            return tuple(dict.fromkeys(clean))[:2]
     tokens = unicodedata.normalize("NFC", title.casefold()).split()
     if not tokens:
         return ()
