@@ -730,10 +730,25 @@ def terminal_control(session, line, write):
     return True
 
 
+def _saved_home_action(command, selection_id):
+    words = split_command(command)
+    if len(words) < 2 or words[0].casefold() != "home":
+        return False
+    route = words[1].casefold()
+    if route == "pick" and len(words) >= 3:
+        item_id = words[2]
+    elif route in {"choices", "versions", "play", "queue", "cancel"}:
+        item_id = selection_id()
+    else:
+        return False
+    return isinstance(item_id, str) and item_id.startswith(("local:", "local-summary:"))
+
+
 def serve_session(*, assets, catalog, project, dispatch, current_cover=None, stream_page=None, available, open_browser, palette=dict, read=None, write=print,
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
-                  value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None):
+                  value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None,
+                  home_selection_id=lambda: None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -911,6 +926,9 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                     intent = session.control_request
                     if selection is not None and not session.library_matches(*selection):
                         selection = False
+                if intent is None and not session.share_library and _saved_home_action(command, home_selection_id):
+                    session.finish("Library browsing is required to open saved Home recordings.")
+                    continue
                 if selection is False:
                     session.finish("The library changed during review. Refresh the results and select the recording again.")
                     continue

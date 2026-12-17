@@ -8075,6 +8075,7 @@ def web_session_command(arguments):
             palette=lambda: resolved_theme(SETTINGS.get('appearance', {}))['chrome'],
             view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output,
             homepage=lambda share: browser_homepage(HOMEPAGE, share, DISCOVERY),
+            home_selection_id=lambda: DISCOVERY.snapshot().get('item_id'),
             homepage_image=HOMEPAGE.cached_image, homepage_media=_home_media, similarity=similarity,
             collections=WebCollections(queue=QUEUE, albums=ALBUMS,
                                        favorites=lambda: PREFERENCES.list(PreferenceState.FAVORITE), radio=RADIO),
