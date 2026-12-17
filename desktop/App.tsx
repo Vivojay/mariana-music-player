@@ -13,6 +13,7 @@ import { LyricsDock } from './LyricsDock'
 import { DockIcon } from './DockIcon'
 import { ListeningDetails } from './ListeningDetails'
 import { useArtworkStage } from './useArtworkStage'
+import { coverMessage } from './NowPlayingTitle'
 import { PlaybackTimeline } from './PlaybackTimeline'
 import { MediaStudio } from './MediaStudio'
 import '../web/player/terminal-chrome.css'
@@ -328,6 +329,7 @@ export default function App() {
         if (next) {
           artworkEventReceived = true
           setHomeArtwork(next)
+          if (next.save_result) setDesktopNotice(coverMessage(next))
         }
       }
       if (event.event === 'video') {

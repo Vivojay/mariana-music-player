@@ -23,11 +23,16 @@ def lookup_title(title: str | None, artist: str | None) -> str | None:
 
 def show_terminal_lyrics(service, host, initial, write):
     """Show current and adjacent cues inside the existing terminal, or print to a CLI."""
+    ticket = initial.get("ticket")
+    start = 0
+
     def read():
+        nonlocal ticket, start
         state = service.projection()
-        if (state.get("session_revision") != initial.get("session_revision")
-                or state.get("media_id") != initial.get("media_id") or not state.get("visible")):
-            return {"state": "idle", "unavailable_reason": "Track changed or lyrics closed. Run lyrics again."}
+        if not state.get("visible"):
+            return {"state": "idle", "unavailable_reason": "Lyrics closed."}
+        if state.get("ticket") != ticket:
+            ticket, start = state.get("ticket"), 0
         return state
 
     def content(state):
@@ -96,5 +101,5 @@ def show_terminal_lyrics(service, host, initial, write):
     try:
         host.run_view(view, focus=body, bindings=keys, refresh_interval=.15)
     finally:
-        if read()["state"] != "idle":
+        if service.projection().get("visible"):
             service.hide()

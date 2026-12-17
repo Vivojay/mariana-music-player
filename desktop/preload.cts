@@ -63,6 +63,7 @@ const api: MarianaDesktopApi = {
     lyricsHide: () => ipcRenderer.invoke('backend:lyrics-hide'),
     artworkConfigure: (enabled) => ipcRenderer.invoke('backend:artwork-configure', enabled),
     artworkShow: (mediaId, fetch) => ipcRenderer.invoke('backend:artwork-show', mediaId, fetch),
+    artworkDownload: mediaId => ipcRenderer.invoke('backend:artwork-download', mediaId),
     artworkData: (cacheKey) => ipcRenderer.invoke('backend:artwork-data', cacheKey),
     crossfadeConfigure: (seconds) => ipcRenderer.invoke('backend:crossfade-configure', seconds),
     accounts: (args) => ipcRenderer.invoke('backend:accounts', args),

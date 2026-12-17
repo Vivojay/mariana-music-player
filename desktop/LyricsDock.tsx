@@ -22,7 +22,7 @@ function VersionPicker({ item, title, disabled, search, pick }: {
   const [editing, setEditing] = useState(!['timed', 'plain'].includes(item.state))
   return <div className="lyric-picker">
     {!editing ? <button type="button" onClick={() => setEditing(true)}><DockIcon name="search" />Find another version</button> : <>
-      <form aria-label="Search LRCLIB" onSubmit={event => {
+      <form className={item.artist.length > 21 ? "lyric-many-artists" : ""} aria-label="Search for recording and lyrics" onSubmit={event => {
         event.preventDefault()
         if (!disabled && song.trim()) search(song.trim(), artist.trim())
       }}>
@@ -41,7 +41,7 @@ function VersionPicker({ item, title, disabled, search, pick }: {
           <time>{lengthLabel(row.duration)}</time><b>{row.timed ? 'Synced' : 'Plain'}</b>
         </button>)}
       </div>}
-      <small className="lyric-hint">Search LRCLIB for this playback. Your file tags stay unchanged.</small>
+      <small className="lyric-hint">Search MusicBrainz and LRCLIB for this playback. Your file tags stay unchanged.</small>
     </>}
   </div>
 }
@@ -50,6 +50,10 @@ type Display = {
   id: string
   ticket: number
   matches: Match[]
+  album: string
+  artistSource: string
+  recordingStatus: string
+  lyricsStatus: string
   title: string
   artist: string
   state: string
@@ -67,12 +71,19 @@ function line(cue: unknown) {
 }
 
 function project(value: Record<string, unknown>): Display | null {
-  const { state, media_id: id } = value
+  const state = value.state
+  const id = value.media_id ?? (state === 'idle' ? '' : null)
   if (value.visible !== true || typeof id !== 'string' || typeof state !== 'string'
-    || !['loading', 'plain', 'timed', 'unavailable', 'error'].includes(state)) return null
+    || !['idle', 'loading', 'plain', 'timed', 'unavailable', 'error'].includes(state)) return null
   const text = state === 'plain' ? value.plain : value.unavailable_reason
+  const info = (value.lookup && typeof value.lookup === 'object' ? value.lookup : {}) as Record<string, unknown>
+  const textField = (key: string) => typeof info[key] === 'string' ? String(info[key]).slice(0, 200) : '' 
   return {
     id, state,
+    album: textField('album'), artistSource: textField('source'), recordingStatus: textField('musicbrainz'),
+    lyricsStatus: typeof info.requests === 'number' && typeof info.records === 'number'
+      ? 'LRCLIB returned ' + info.records + (info.records === 1 ? ' distinct record' : ' distinct records')
+        + ' across ' + info.requests + (info.requests === 1 ? ' lookup.' : ' lookups.') : '',
     ticket: typeof value.ticket === 'number' ? value.ticket : -1,
     matches: Array.isArray(value.matches) ? value.matches.slice(0, 6).filter(isMatch) : [],
     title: Array.isArray(value.query) && typeof value.query[0] === 'string' ? value.query[0] : '',
@@ -93,7 +104,8 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
   const latest = useRef(-1)
   const api = window.mariana.backend
   const current = display && display.id === id ? display : null
-  const open = Boolean(current || pending || problem)
+  const open = Boolean(display || pending || problem)
+  const hiding = useRef(false)
   const enabled = Boolean(ready && id && !status?.policy?.blocked)
   const [waiting, setWaiting] = useState(false)
   useEffect(() => {
@@ -106,7 +118,8 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
     generation.current++
     setPending(false)
     setProblem('')
-    setDisplay(old => ready && old?.id === id ? old : null)
+    // Song events and lyric events can arrive in either order.
+    if (!ready) setDisplay(null)
   }, [id, ready])
 
   useEffect(() => {
@@ -120,10 +133,14 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
       const data = event.payload
       if (typeof data.revision !== 'number' || data.revision < latest.current) return
       latest.current = data.revision
+      if (data.visible === false) hiding.current = false
+      if (hiding.current) return
       const next = project(data)
       setDisplay(last => last && next && last.id === next.id && last.state === next.state
         && last.index === next.index && last.text === next.text && last.active === next.active
         && last.previous === next.previous && last.following === next.following
+        && last.artist === next.artist && last.recordingStatus === next.recordingStatus
+        && last.lyricsStatus === next.lyricsStatus && last.artistSource === next.artistSource
         && last.credit === next.credit && last.ticket === next.ticket ? last : next)
       if (next) setProblem('')
     })
@@ -133,6 +150,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
 
   async function load(refresh: boolean, action?: { song: string; artist: string } | { choice: number; ticket: number }) {
     if (!enabled || !id) return
+    hiding.current = false
     const token = ++generation.current
     setPending(true)
     setProblem('')
@@ -153,7 +171,19 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
     setDisplay(null)
     setProblem('')
     setPending(false)
-    void api.lyricsHide().catch(() => undefined)
+    hiding.current = true
+    const token = generation.current
+    void api.lyricsHide().then(result => {
+      if (!result.ok && generation.current === token) {
+        hiding.current = false
+        setProblem('Could not stop lyrics. Close again to retry.')
+      }
+    }).catch(() => {
+      if (generation.current === token) {
+        hiding.current = false
+        setProblem('Could not stop lyrics. Close again to retry.')
+      }
+    })
   }
 
   return <>
@@ -168,6 +198,13 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
           title="Retry automatic lookup" onClick={() => void load(true)}><DockIcon name="refresh" />Refresh</button>
         <button type="button" aria-label="Close lyrics" title="Close lyrics" onClick={close}><DockIcon name="close" /></button>
       </header>
+      {current && current.state !== 'loading' && current.artist && (
+        <div className="lyric-identity">
+          <strong>{current.artist}</strong>
+          {current.album && <span> · {current.album}</span>}
+          {current.artistSource && <small>{current.artistSource}</small>}
+        </div>
+      )}
       {problem ? <p role="status">{problem}</p>
         : current?.state === 'timed' ? <div className="lyric-lines" key={current.index}>
             <p>{current.previous}</p>
@@ -177,9 +214,16 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         : current?.state === 'plain' ? <div className="lyric-text" tabIndex={0}>{current.text}</div>
         : <p role="status">{waiting && current?.state === 'loading'
           ? 'Still checking for lyrics. You can keep listening while the search finishes.'
-          : current?.text || 'Looking for lyrics…'}</p>}
+          : !id ? 'Waiting for the next track…' : current?.text || 'Looking for lyrics…'}</p>}
       {current?.credit && ['timed', 'plain'].includes(current.state) && <small>{current.credit}</small>}
-      {current && current.state !== 'loading' && <VersionPicker key={current.id + ':' + current.ticket}
+      {current && (current.recordingStatus || current.lyricsStatus) && (
+        <details className="lyric-trace">
+          <summary>Lookup details</summary>
+          {current.recordingStatus && <div>MusicBrainz · {current.recordingStatus}</div>}
+          {current.lyricsStatus && <div>{current.lyricsStatus}</div>}
+        </details>
+      )}
+      {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={current.id + ':' + current.ticket}
         item={current} title={(status?.title || '').slice(0, 200)} disabled={!enabled || pending}
         search={(song, artist) => void load(true, { song, artist })}
         pick={choice => void load(true, { choice, ticket: current.ticket })} />}

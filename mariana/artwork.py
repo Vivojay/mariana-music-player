@@ -93,6 +93,7 @@ class ArtworkProjection:
     mime_type: str | None = None
     source: ArtworkOrigin | None = None
     unavailable_reason: str | None = None
+    save_result: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -105,6 +106,7 @@ class ArtworkProjection:
             "mime_type": self.mime_type,
             "source": self.source.value if self.source is not None else None,
             "unavailable_reason": self.unavailable_reason,
+            **({"save_result": self.save_result} if self.save_result else {}),
         }
 
 
@@ -604,7 +606,18 @@ class ArtworkManager:
         if self._closed:
             raise RuntimeError("Artwork service is closed")
 
-    def _start(self, request: _ArtworkRequest, *, explicit_online: bool) -> int:
+    def download_current(self, media, lookup):
+        """Only the explicit desktop cover action can request a tag write."""
+        with self._condition:
+            self._require_open()
+            request = self._current_request
+            if (request is None or request.projection_media_id != media.stable_id
+                    or request.media_identity != media.stable_id or self._projection.available
+                    or self._projection.state == ArtworkState.LOADING):
+                return None
+            return self._start(request, explicit_online=True, download=(media, lookup))
+
+    def _start(self, request: _ArtworkRequest, *, explicit_online: bool, download=None) -> int:
         with self._condition:
             self._require_open()
             if self._current_cancel is not None:
@@ -635,7 +648,7 @@ class ArtworkManager:
             for stale_future in tuple(self._futures):
                 if stale_future.cancel():
                     self._futures.discard(stale_future)
-            future = self._executor.submit(self._resolve, revision, request, cancel, allow_online)
+            future = self._executor.submit(self._resolve, revision, request, cancel, allow_online, download)
             self._futures.add(future)
             future.add_done_callback(self._future_finished)
             self._condition.notify_all()
@@ -652,6 +665,7 @@ class ArtworkManager:
         request: _ArtworkRequest,
         cancel: threading.Event,
         allow_online: bool,
+        download=None,
     ) -> None:
         try:
             cache_key = self._cache_key(request.media_identity)
@@ -674,6 +688,24 @@ class ArtworkManager:
             cached = self._read_cached(cache_key, cancel)
             if cached is not None:
                 self._publish_image(revision, request, cancel, cached)
+                return
+
+            if download is not None:
+                media, resolver = download
+                try:
+                    image, outcome = resolver.request(self, request, media, cancel)
+                    if image is not None:
+                        self._publish_image(revision, request, cancel, image, save_result=outcome)
+                        return
+                    reason = ("The file changed. Reopen the track before downloading artwork."
+                              if outcome == "changed" else "No reliable cover match was found.")
+                except ArtworkCancelled:
+                    return
+                except Exception:
+                    reason = "Cover lookup failed. Check the connection or try again later."
+                self._publish_projection(revision, request, cancel, ArtworkProjection(
+                    1, request.projection_media_id, ArtworkState.UNAVAILABLE, self.automatic_online,
+                    unavailable_reason=reason, save_result="unavailable"))
                 return
 
             if request.trusted_provider_url is not None and allow_online:
@@ -743,6 +775,7 @@ class ArtworkManager:
         request: _ArtworkRequest,
         cancel: threading.Event,
         image: CurrentArtwork,
+        save_result: str | None = None,
     ) -> None:
         projection = ArtworkProjection(
             1,
@@ -753,6 +786,7 @@ class ArtworkManager:
             cache_key=image.cache_key,
             mime_type=image.mime_type,
             source=image.origin,
+            save_result=save_result,
         )
         with self._condition:
             if not self._is_current(revision, request, cancel):

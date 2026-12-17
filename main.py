@@ -575,15 +575,19 @@ def _artwork_active_media_changed(
 ) -> None:
     """Bind presentation-only artwork work to the authoritative active media."""
     _remember_session_media(media)
+    lookup = globals().get('_COVER_LOOKUP')
+    previous = ARTWORK.projection().media_id if lookup else None
     if media is None:
         ARTWORK.clear()
-        return
-    ARTWORK.activate(
-        media.stable_id,
-        projection_media_id=media.stable_id,
-        local_path=media.original_uri if media.source == MediaSource.LOCAL else None,
-        trusted_provider_url=_trusted_artwork_reference(media, resolved),
-    )
+    else:
+        ARTWORK.activate(
+            media.stable_id,
+            projection_media_id=media.stable_id,
+            local_path=media.original_uri if media.source == MediaSource.LOCAL else None,
+            trusted_provider_url=_trusted_artwork_reference(media, resolved),
+        )
+    if previous and (media is None or previous != media.stable_id):
+        lookup.retry_after_release(ARTWORK, previous)
 
 
 _ARTWORK_SINK_REMOVE = None
@@ -866,6 +870,7 @@ EQUALIZER = EqualizerService(lambda: vas.controller.equalizer, SETTINGS.get('equ
 DESKTOP_CONTROL = DesktopControl()
 TIMED_LYRICS = LyricsPresentationService(
     IDENTITY, on_change=lambda payload: DESKTOP_CONTROL.emit('lyrics', payload),
+    permitted=lambda media: not _is_media_blocked(media),
     snapshot=lambda: vas.controller.snapshot(),
 )
 _FOCUS_ENVIRONMENT = focus_environment(RUNTIME_PATHS.resource('.env'))
@@ -9081,7 +9086,8 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
     if action in {'lyrics.status', 'lyrics.request', 'lyrics.offset', 'lyrics.hide', 'lyrics.search', 'lyrics.pick'}:
         try:
             snapshot = vas.controller.snapshot()
-            TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
+            if action != 'lyrics.hide':
+                TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
             if action in {'lyrics.status', 'lyrics.hide'}:
                 if payload:
                     raise ValueError('Invalid lyrics request')
@@ -9230,6 +9236,26 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
         except Exception:
             return {'ok': False, 'error': 'Could not update artwork settings'}
         return {'ok': True}
+
+    if action == 'artwork.download':
+        global _COVER_LOOKUP
+        snapshot = vas.controller.snapshot()
+        media = snapshot.media
+        if (set(payload) != {'media_id'} or not media or not media.stable_id
+                or payload.get('media_id') != media.stable_id or _is_media_blocked(media)):
+            return {'ok': False, 'error': 'Current media changed or is unavailable'}
+        try:
+            from mariana.cover_lookup import CoverLookup
+            from dataclasses import replace as copy_media
+            if globals().get('_COVER_LOOKUP') is None:
+                _COVER_LOOKUP = CoverLookup(IDENTITY, RUNTIME_PATHS.state('artwork-originals'))
+            target = copy_media(media, duration=media.duration or snapshot.duration,
+                                resolver_data={}, chapters=[])
+            if ARTWORK.download_current(target, _COVER_LOOKUP) is None:
+                return {'ok': False, 'error': 'Artwork is loading or the current item changed'}
+            return {'ok': True}
+        except Exception:
+            return {'ok': False, 'error': 'Could not start cover lookup'}
 
     if action == 'artwork.show':
         fetch = payload.get('fetch')
@@ -11731,7 +11757,8 @@ def timed_lyrics_command(arguments):
     operation = arguments[0].casefold() if arguments else 'status'
     usage = 'Usage: lyrics current [--refresh] | search TITLE [--artist ARTIST] | pick N | status | offset <signed-ms> | hide'
     snapshot = vas.controller.snapshot()
-    TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
+    if operation != 'hide':
+        TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
     if operation == 'status' and len(arguments) <= 1:
         state = TIMED_LYRICS.projection()
     elif operation == 'hide' and len(arguments) == 1:
@@ -11778,6 +11805,15 @@ def timed_lyrics_command(arguments):
             if track:
                 IPrint(f"Lyrics for {track.artist or 'Unknown artist'} — {track.title}", visible=visible)
     IPrint(f"Lyrics: {state['state']} | offset {state['offset_ms']:+d} ms", visible=visible)
+    if operation == 'status' and state.get('lookup'):
+        info = state['lookup']
+        query = state.get('query') or ['', '']
+        if query[1]:
+            IPrint(' · '.join(x for x in (query[1], info.get('album'), info.get('source')) if x), visible=visible)
+        if info.get('musicbrainz'):
+            IPrint('MusicBrainz · ' + info['musicbrainz'], visible=visible)
+        if info.get('requests'):
+            IPrint(f"LRCLIB · {info['requests']} replies · {info['records']} distinct records", visible=visible)
     if state.get('active'):
         IPrint(state['active']['text'], visible=visible)
     elif state.get('plain') and operation == 'status':

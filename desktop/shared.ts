@@ -156,6 +156,7 @@ export type ArtworkStatus = {
   mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | null
   source: 'embedded' | 'adjacent' | 'cache' | 'provider' | null
   unavailable_reason: string | null
+  save_result?: string
   show_requested?: boolean
 }
 
@@ -411,6 +412,7 @@ export type MarianaDesktopApi = {
     lyricsHide(): Promise<DesktopControlResult>
     artworkConfigure(enabled: boolean): Promise<DesktopControlResult>
     artworkShow(mediaId: string, fetch: boolean): Promise<DesktopControlResult>
+    artworkDownload(mediaId: string): Promise<DesktopControlResult>
     artworkData(cacheKey: string): Promise<ArtworkDataResult>
     crossfadeConfigure(seconds: number): Promise<DesktopControlResult>
     accounts?(args: string[]): Promise<import('./connectionProjection.js').AccountReply>

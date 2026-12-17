@@ -172,7 +172,7 @@ export function projectArtworkStatus(value: unknown): ArtworkStatus | null {
   const source = record(value)
   const allowed = new Set([
     'schema_version', 'media_id', 'state', 'available', 'automatic_online', 'cache_key',
-    'mime_type', 'source', 'unavailable_reason', 'show_requested',
+    'mime_type', 'source', 'unavailable_reason', 'show_requested', 'save_result',
   ])
   if (!source || !exactKeys(source, allowed) || source.schema_version !== 1) return null
   if (source.media_id !== null && (typeof source.media_id !== 'string' || !PUBLIC_MEDIA_ID.test(source.media_id))) return null
@@ -186,6 +186,8 @@ export function projectArtworkStatus(value: unknown): ArtworkStatus | null {
   if (source.available && (!source.cache_key || !source.mime_type || !source.source || !source.media_id)) return null
   if (!source.available && (source.cache_key !== null || source.mime_type !== null || source.source !== null)) return null
   if (source.available !== (source.state === 'ready')) return null
+  if (source.save_result !== undefined && (typeof source.save_result !== 'string' ||
+      !['embedded','cached','readonly','changed','locked','unavailable'].includes(source.save_result))) return null
   if (source.cache_key && source.mime_type) {
     const expectedMime = source.cache_key.endsWith('.jpg')
       ? 'image/jpeg'
@@ -205,6 +207,7 @@ export function projectArtworkStatus(value: unknown): ArtworkStatus | null {
     source: source.source as ArtworkStatus['source'],
     unavailable_reason: reason,
     ...(source.show_requested === undefined ? {} : { show_requested: source.show_requested }),
+    ...(typeof source.save_result === 'string' ? { save_result: source.save_result } : {}),
   }
 }
 

@@ -95,7 +95,7 @@ class LyricsPresentationService:
     internal playback token and is never included in the projection. ``close``
     invalidates work immediately without waiting for an in-flight source/provider
     call; the existing resolver's own timeouts bound its I/O. Optional ``snapshot``
-    sampling reuses this worker only while timed lyrics are visible and calls the
+    sampling runs only while the lyrics view is open and calls the
     authoritative source outside the lyrics condition.
     """
 
@@ -105,10 +105,12 @@ class LyricsPresentationService:
         *,
         on_change: Callable[[dict[str, object]], None] | None = None,
         snapshot: Callable[[], PlaybackSnapshot] | None = None,
+        permitted: Callable[[MediaRef], bool] | None = None,
     ):
         self._identification = identification
         self._on_change = on_change
         self._snapshot = snapshot
+        self._permitted = permitted
         self._condition = threading.Condition(threading.RLock())
         self._closed = False
         self._worker: threading.Thread | None = None
@@ -123,6 +125,7 @@ class LyricsPresentationService:
         self._track = None
         self._choices = ()
         self._query = None
+        self._lookup_info = {}
         self._duration = None
         self._position = 0.0
         self._timeline: LyricsTimeline | None = None
@@ -162,7 +165,8 @@ class LyricsPresentationService:
             track = chapter_track(snapshot) if media else None
             changed = old_id != new_id or session_id != self._session_id
             chapter_change = not changed and self._track != track
-            follow = chapter_change and self._visible and self._state != "idle"
+            # Visibility is a listening-session choice, independent of the active item.
+            was_open = self._visible
             self._track = track
             if chapter_change:
                 # Keep the view/session open, retire every response for the previous cue sheet.
@@ -181,10 +185,10 @@ class LyricsPresentationService:
             self._duration = getattr(snapshot,"duration",None)
             self._session_id = session_id
             self._position = max(0.0, _position(snapshot.position) - (track.start if track else 0.0))
-            if follow and media and _MEDIA_ID.fullmatch(media.stable_id):
+            if was_open and (changed or chapter_change) and media and _MEDIA_ID.fullmatch(media.stable_id):
                 return self.request(media_id=media.stable_id)
             if media is None:
-                self._reason = "No media is active"
+                self._reason = "Waiting for the next track…" if self._visible else "No media is active"
             self._condition.notify_all()
             return self._emit_locked()
 
@@ -220,7 +224,10 @@ class LyricsPresentationService:
                 if (type(choice) is not int or type(ticket) is not int or ticket != self._generation
                         or not self._visible or choice<1 or choice>len(self._choices)):
                     raise ValueError("Those matches have changed. Search for lyrics again.")
-                selection = self._choices[choice-1].lyrics
+                from .lyric_lookup import with_info
+                match = self._choices[choice-1]
+                selection = with_info(match.lyrics, {"artist": match.artist, "album": match.album,
+                                                      "source": "Selected recording", "title": match.title})
             if choice is not None or query is not None:
                 refresh = True
             identity_changed = identity is not None and _identity_key(identity) != _identity_key(self._identity)
@@ -316,6 +323,7 @@ class LyricsPresentationService:
         self._timeline = None
         self._choices = ()
         self._query = None
+        self._lookup_info = {}
         self._plain = None
         self._provider = None
         self._attribution = None
@@ -335,7 +343,8 @@ class LyricsPresentationService:
                     if not self._can_sample_locked():
                         self._condition.wait()
                         continue
-                    notified = self._condition.wait(SOURCE_SAMPLE_INTERVAL_SECONDS)
+                    interval = SOURCE_SAMPLE_INTERVAL_SECONDS if self._state == "timed" else .7
+                    notified = self._condition.wait(interval)
                     if not notified and self._can_sample_locked() and self._pending is None:
                         observation = (self._generation, self._observation_revision)
                         break
@@ -350,15 +359,26 @@ class LyricsPresentationService:
             assert request is not None
             choices = ()
             try:
-                if request.selection is not None:
-                    result = request.selection
-                elif request.query is not None:
-                    title,artist = request.query
-                    manual = TrackIdentity(IdentityStatus.NO_MATCH,title=title,artist=artist or None,
-                                           duration=request.identity.duration)
-                    result = self._identification.search_lyrics(manual)
-                else:
-                    result = self._identification.lyrics(request.media, request.identity, refresh=request.refresh)
+                from .listening_cache import lookup_scope
+
+                def current():
+                    with self._condition:
+                        return not self._closed and self._visible and request.generation == self._generation
+
+                with lookup_scope(current, request.refresh and not request.query and not request.selection):
+                    if self._permitted is not None and not self._permitted(request.media):
+                        raise ValueError("Lyrics unavailable for blocked media")
+                    if request.selection is not None:
+                        result = request.selection
+                    elif request.query is not None:
+                        title,artist = request.query
+                        from .lyric_lookup import norm
+                        album = request.identity.album if norm(title) == norm(request.identity.title) else None
+                        manual = TrackIdentity(IdentityStatus.NO_MATCH, title=title, artist=artist or None,
+                                               album=album, duration=request.identity.duration)
+                        result = self._identification.search_lyrics(manual)
+                    else:
+                        result = self._identification.lyrics(request.media, request.identity, refresh=request.refresh)
                 if not isinstance(result, LyricsResult):
                     raise ValueError("Malformed lyrics result")
                 # Never send an over-sized or incorrectly typed provider payload
@@ -394,6 +414,15 @@ class LyricsPresentationService:
                 self._working = False
                 if not self._closed and request.generation == self._generation:
                     self._choices = choices
+                    info = getattr(result, "lookup_info", None) if state != "error" else None
+                    if isinstance(info, dict):
+                        from .lyric_lookup import field
+                        artist = field(info.get("artist"))
+                        if artist and self._query:
+                            self._query = (field(info.get("title")) or self._query[0], artist)
+                        self._lookup_info = {k: field(info.get(k)) for k in ("album", "musicbrainz", "source")}
+                        if type(info.get("requests")) is int:
+                            self._lookup_info.update(requests=info["requests"], records=info.get("records", 0))
                     self._timeline, self._plain = timeline, plain
                     self._provider, self._attribution = provider, attribution
                     self._state, self._reason = state, reason
@@ -401,9 +430,7 @@ class LyricsPresentationService:
                 self._condition.notify_all()
 
     def _can_sample_locked(self) -> bool:
-        return self._snapshot is not None and self._visible and not self._closed and (
-            self._state == "timed" or (self._track is not None and self._state in {"plain", "unavailable", "error"})
-        )
+        return self._snapshot is not None and self._visible and not self._closed
 
     def _sample_source(self, observation: tuple[int, int]) -> None:
         # Never call the source while holding the lyrics condition. A slow or
@@ -446,6 +473,7 @@ class LyricsPresentationService:
             "line_count": len(self._timeline.lines) if self._timeline else 0,
             "matches": [m.summary() for m in self._choices] if self._visible else [],
             "ticket": self._generation,
+            "lookup": dict(self._lookup_info) if self._visible else {},
             "query": [s[:200] if isinstance(s,str) and not (_PRIVATE_REFERENCE.search(s) or _UNSAFE_TEXT.search(s)) else ""
                       for s in self._query] if self._visible and self._query else [],
             "previous": _line(cursor.previous) if cursor else None,

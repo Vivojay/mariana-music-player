@@ -117,10 +117,24 @@ class Match:
 class Options(LyricsResult):
     choices: tuple[Match,...] = ()
     note: str = ""
+    lookup_info: dict | None = None
+
+
+def with_info(result, info):
+    if not info:
+        return result
+    if not isinstance(result, Options):
+        result = Options(**{key: getattr(result, key) for key in LyricsResult.__dataclass_fields__})
+    return replace(result, lookup_info=dict(info))
 
 
 def unavailable(note, status=IdentityStatus.NO_LYRICS):
     return Options(status,note=note)
+
+
+def length_guard(first, second):
+    a, b = seconds(first), seconds(second)
+    return a is not None and b is not None and abs(a - b) <= 3
 
 
 def ranked(client,identity,rows,*,manual=False,exact=False):
@@ -139,6 +153,10 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
         track = norm(name)
         same_title = track == title
         same_artist = bool(artist and artist == norm(credit))
+        credited = identity.metadata.get("lyric_names") or ()
+        if (not same_artist and credited and length_guard(identity.duration, row.get("duration"))
+                and norm(credit) in {norm(item) for item in credited}):
+            same_artist = True
         same_album = bool(album and album == norm(record))
         length = seconds(row.get("duration"))
         difference = abs(length-duration) if length and duration else None
@@ -164,37 +182,90 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
     ambiguous = not artist and any(score[0] and norm(other.artist)!=norm(match.artist)
                                    for score,other in ordered[1:])
     if not manual and best[0] and not ambiguous:
+        info = identity.metadata.get("lyric_info")
+        if isinstance(info, dict) and not identity.artist:
+            info.update(artist=match.artist, album=match.album, source="LRCLIB")
         return match.lyrics
     return Options(IdentityStatus.AMBIGUOUS,choices=tuple(m for _,m in ordered[:6]),
                    note="Choose the recording that matches your track.")
 
 
-def lookup(client,identity,*,manual=False):
+def lookup(client, identity, *, manual=False):
+    """Keep queries sequential, bounded and deduplicated. Count responses separate from usable results."""
+    import requests
     identity = declared(identity)
     if not identity.title:
         return unavailable("No usable song title. Enter the title to search, or add a matching .lrc file.")
-    search = {"track_name":identity.title}
+    info = identity.metadata.get("lyric_info", {})
+    names = identity.metadata.get("lyric_names") or ()
+    if not names and identity.artist:
+        names = tuple(filter(None, (field(n) for n in re.split(r"\s*(?:,|;|\s&\s|\sfeat\.\s)\s*", identity.artist))))
+    primary = names[0] if names else identity.artist
+    queries = []
+
+    def add(endpoint, **params):
+        params = {k: v for k, v in params.items() if v}
+        if (endpoint, params) not in queries:
+            queries.append((endpoint, params))
+
+    length = round(identity.duration or 0)
     if identity.artist:
-        search["artist_name"] = identity.artist
-    if identity.artist and identity.album and identity.duration and not manual:
-        params = {**search,"album_name":identity.album}
-        if identity.duration and 1<=round(identity.duration)<=3600:
-            params["duration"] = round(identity.duration)
-        record = client._get("get",params)
-        if isinstance(record,dict):
-            exact = ranked(client,identity,[record],exact=True)
-            if exact and exact.status==IdentityStatus.IDENTIFIED:
-                return exact
-    records = client._get("search",search)
-    if records is not None and not isinstance(records,list):
-        raise ValueError("Malformed lyrics search")
-    result = ranked(client,identity,records or [],manual=manual)
-    if result:
-        return result
-    if identity.artist and not manual:
-        records = client._get("search",{"track_name":identity.title})
-        if isinstance(records,list):
-            result = ranked(client,identity,records)
-            if result:
-                return result
-    return unavailable("No lyrics found for this title. Try another spelling or add an artist.")
+        for artist in (identity.artist, primary):
+            add("get", track_name=identity.title, artist_name=artist,
+                album_name=identity.album, duration=length if 1 <= length <= 3600 else None)
+        add("search", track_name=identity.title, artist_name=primary)
+    add("search", track_name=identity.title)
+    add("search", q=identity.title)
+
+    seen = set()
+    best = None
+    for endpoint, params in queries[:5]:
+        if best and manual and endpoint == "get":
+            continue
+        try:
+            rows = client._get(endpoint, params)
+        except (requests.RequestException, ValueError):
+            if best:
+                return best
+            raise
+        info["requests"] = info.get("requests", 0) + 1
+        if endpoint == "get":
+            if not isinstance(rows, dict):
+                continue
+            rows = [rows]
+        elif rows is None:
+            rows = []
+        elif not isinstance(rows, list):
+            raise ValueError("Malformed lyrics search")
+        for row in rows[:20]:
+            if isinstance(row, dict):
+                seen.add(tuple(str(row.get(k, ""))[:200] for k in ("id", "trackName", "artistName", "duration")))
+        info["records"] = len(seen)
+        candidate = ranked(client, identity, rows, manual=manual, exact=endpoint == "get")
+        if not candidate:
+            if best and endpoint == "search" and manual:
+                return best
+            continue
+        if candidate.status == IdentityStatus.IDENTIFIED:
+            return candidate
+        if manual and endpoint == "search":
+            # Give the picker the exact version too when the broader search omits it.
+            if best:
+                return merge_options(best, candidate)
+            return candidate
+        best = merge_options(best, candidate) if best else candidate
+        if endpoint == "search":
+            return best
+    if best:
+        return best
+    if seen:
+        return unavailable("LRCLIB returned records, but none contained usable lyrics. You can add a matching .lrc file.")
+    return unavailable("No lyrics records returned by LRCLIB. Try another spelling or add a matching .lrc file.")
+
+
+def merge_options(first, second):
+    entries = {}
+    for item in (*first.choices, *second.choices):
+        key = (norm(item.title), norm(item.artist), norm(item.album), item.duration, bool(item.lyrics.synced))
+        entries.setdefault(key, item)
+    return replace(first, choices=tuple(entries.values())[:6])

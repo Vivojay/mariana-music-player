@@ -1,6 +1,6 @@
 import type { MouseEvent, ReactNode } from 'react'
 import { seekTargetFromPointer } from './playbackSeek'
-import { NowPlayingArtwork, NowPlayingTitle } from './NowPlayingTitle'
+import { CurrentCover, NowPlayingTitle } from './NowPlayingTitle'
 import type { ArtworkStatus, MarianaDesktopApi, PlaybackChapterMarker, PlaybackHotspots, PlaybackStatus } from './shared'
 
 type PlaybackStatusBarProps = {
@@ -241,10 +241,8 @@ export function PlaybackStatusBar({
     <section className={`playback-status playback-status-${status.state || 'unknown'}`} aria-label="Playback status">
       <span className="playback-identity" title={displayTitle}>
         {loadArtwork && status.media_id && (
-          <button type="button" className="art-opener" aria-label="Open artwork" title="Open artwork"
-            onClick={() => window.dispatchEvent(new Event('mariana:open-art'))}>
-            <NowPlayingArtwork key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork} />
-          </button>
+          <CurrentCover key={'art:' + status.media_id} artwork={artwork ?? null} load={loadArtwork}
+            mediaId={status.media_id} local={status.source === 'local'} blocked={Boolean(status.policy?.blocked)} />
         )}
         <NowPlayingTitle key={'title:' + (status.media_id ?? '')} title={displayTitle} animate={animateTitle} />
         {source && <small className="playback-source">{source}</small>}

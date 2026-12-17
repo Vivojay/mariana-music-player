@@ -1052,3 +1052,51 @@ button.favorite-toggle { display: inline-grid; place-items: center; width: 28px;
   .statusbar .dock-actions button { border: 1px solid ButtonText; }
   .statusbar .dock-actions button[aria-expanded=true] { outline: 2px solid Highlight; }
 }
+
+.statusbar .dock-lyrics .lyric-identity {
+  font-size: 14px; line-height: 1.45; color: var(--muted); margin: 0 0 12px;
+}
+.statusbar .dock-lyrics .lyric-identity strong { font-weight: 650; color: var(--text); }
+.statusbar .dock-lyrics .lyric-identity small {
+  display: inline-block; margin: 0 0 0 8px; color: var(--accent); font-size: 12px;
+}
+.statusbar .dock-lyrics .lyric-trace { font-size: 12px; color: var(--muted); margin-top: 10px; }
+.statusbar .dock-lyrics .lyric-trace summary {
+  color: var(--accent); cursor: pointer; line-height: 1.7; width: fit-content;
+}
+.statusbar .dock-lyrics .lyric-trace summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.statusbar .dock-lyrics .lyric-trace div { margin-top: 4px; }
+@media (min-width: 580px) {
+  .statusbar .lyric-picker form.lyric-many-artists {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) auto;
+  }
+}
+
+.statusbar .playback-identity button.art-opener.missing-cover { cursor: pointer; }
+.statusbar .missing-cover .now-playing-cover {
+  color: var(--text); background: var(--panel);
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  .statusbar .missing-cover .now-playing-cover { background: color-mix(in srgb, var(--panel) 86%, var(--accent)); }
+}
+.statusbar .missing-cover:hover:not(:disabled) .now-playing-cover,
+.statusbar .missing-cover:focus:enabled .now-playing-cover { color: #10141a; background: var(--accent, #65d1ff); }
+.statusbar .missing-cover:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.statusbar .missing-cover[aria-busy=true] .now-playing-cover { color: var(--accent); cursor: progress; }
+.statusbar .missing-cover:disabled:not([aria-busy=true]) { opacity: .55; cursor: not-allowed; }
+@media (prefers-reduced-motion: no-preference) {
+  .statusbar .missing-cover .now-playing-cover { transition: color .17s ease, background-color .17s ease; }
+}
+.flow-picture.sleeve-art button.art-opener.missing-cover {
+  left: 50%; top: 50%; bottom: auto; right: auto; transform: translate(-50%, -50%); width: 54px; height: 54px;
+  cursor: pointer; border-radius: 50%; color: white; background: rgb(8 12 21 / .79);
+}
+.flow-picture.sleeve-art button.missing-cover .now-playing-cover {
+  color: inherit; background: none; width: 100%; height: 100%;
+}
+.flow-picture.sleeve-art button.missing-cover svg { width: 45px; height: 45px; }
+.flow-picture.sleeve-art button.missing-cover:hover:enabled,
+.flow-picture.sleeve-art button.missing-cover:focus:enabled {
+  color: #10141a; background: var(--accent);
+}
+.flow-picture.sleeve-art button.missing-cover:disabled { opacity: .6; cursor: default; }

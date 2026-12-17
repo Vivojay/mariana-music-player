@@ -23,7 +23,8 @@ from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
 from .artist_catalogues import catalogue_error
-from . import lyric_lookup
+from . import lyric_lookup, lyric_recording
+from .listening_cache import DAY, MISS, ListeningCache, checkpoint, refreshing
 from .database import MarianaDatabase
 from .models import IdentityStatus, LyricsResult, MediaRef, MediaSource, TrackIdentity
 from .playback import CHANNELS, CREATE_NO_WINDOW, SAMPLE_RATE, SAMPLE_WIDTH, PlaybackError, find_executable
@@ -110,6 +111,21 @@ class AcoustIDClient:
         self.timeout = timeout
 
     def _lookup(self, duration: float, fingerprint: str, meta: str) -> list[dict[str, Any]]:
+        if not self.api_key:
+            return self._fetch_matches(duration, fingerprint, meta)
+        cache = getattr(self, "_listening", None)
+        terms = [meta, round(duration), hashlib.sha256(fingerprint.encode()).hexdigest()]
+        if cache is not None:
+            rows = cache.get("acoustid", terms)
+            if isinstance(rows, list):
+                return rows
+        checkpoint()
+        rows = self._fetch_matches(duration, fingerprint, meta)
+        if cache is not None:
+            cache.put("acoustid", terms, rows, 30 * DAY if rows else 3600)
+        return rows
+
+    def _fetch_matches(self, duration: float, fingerprint: str, meta: str) -> list[dict[str, Any]]:
         if not self.api_key:
             raise IdentificationError("No AcoustID application key. Run media identify key in the native terminal.")
         try:
@@ -205,6 +221,7 @@ class MusicBrainzClient:
         self._last_request = 0.0
         self._lock = threading.Lock()
         self._cache: dict[str, dict[str, Any]] = {}
+        self._lyric_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 
     def _request(
         self,
@@ -215,7 +232,15 @@ class MusicBrainzClient:
         refresh: bool = False,
         report_errors: bool = False,
     ) -> dict[str, Any] | None:
-        if cache_key is not None and not refresh and cache_key in self._cache:
+        checkpoint()
+        cache = getattr(self, "_listening", None)
+        terms = [endpoint, params]
+        refresh = refresh or refreshing()
+        if cache is not None:
+            hit = cache.get("musicbrainz", terms, refresh=refresh)
+            if isinstance(hit, dict):
+                return hit
+        elif cache_key is not None and not refresh and cache_key in self._cache:
             return self._cache[cache_key]
         with self._lock:
             payload = None
@@ -223,6 +248,7 @@ class MusicBrainzClient:
                 delay = self.minimum_interval - (time.monotonic() - self._last_request)
                 if delay > 0:
                     time.sleep(delay)
+                checkpoint()
                 try:
                     response = self.session.get(
                         f"{MUSICBRAINZ_URL}/{endpoint.lstrip('/')}",
@@ -244,9 +270,54 @@ class MusicBrainzClient:
                 return self._cache.get(cache_key) if cache_key is not None else None
         if not isinstance(payload, dict):
             return None
-        if cache_key is not None:
+        if cache is not None:
+            if not payload.get("error"):
+                empty = not payload or any(payload.get(k) == [] for k in ("recordings", "artists", "releases", "release-groups") if k in payload)
+                cache.put("musicbrainz", terms, payload, 1800 if empty else 7 * DAY)
+        elif cache_key is not None:
             self._cache[cache_key] = payload
         return payload
+
+    def lyric_recordings(self, title: str, *, refresh: bool = False) -> list[dict[str, Any]]:
+        """Use the existing paced MusicBrainz client. Compare album and length locally."""
+        title = lyric_lookup.field(title)
+        if not title:
+            return []
+        escaped = re.sub(r'([+\-&|!(){}\[\]^"~*?:\\/])', r'\\\1', title)
+        query = f'recording:"{escaped}"'
+        key = "lyric-recording:" + title.casefold()
+        # Keep only positive results, with a bounded lifetime, including on repeated searches.
+        now = time.monotonic()
+        cached = getattr(self, "_lyric_cache", {}).get(key)
+        if not refresh and not refreshing() and cached and now < cached[0]:
+            return cached[1]
+        if refresh or refreshing():
+            with self._lock:
+                self._lyric_cache.pop(key, None)
+        data = self._request("recording/", params={"query": query, "fmt": "json", "limit": 50},
+                             cache_key=None, refresh=refresh, report_errors=True)
+        if not isinstance(data, dict) or not isinstance(data.get("recordings"), list):
+            raise ValueError("MusicBrainz returned no recording list.")
+        rows = [row for row in data["recordings"][:50] if isinstance(row, dict)]
+        if rows:
+            compact = []
+            for row in rows:
+                albums = row.get("releases")
+                names = row.get("artist-credit")
+                compact.append({
+                    "title": row.get("title"), "length": row.get("length"),
+                    "artist-credit": names[:16] if isinstance(names, list) else [],
+                    "disambiguation": row.get("disambiguation"),
+                    "releases": [{"title": r.get("title"), "id": r.get("id"), "status": r.get("status"),
+                                  "date": r.get("date")} for r in albums[:25] if isinstance(r, dict)]
+                                if isinstance(albums, list) else [],
+                })
+            with self._lock:
+                if len(self._lyric_cache) >= 32:
+                    self._lyric_cache.pop(next(iter(self._lyric_cache)))
+                self._lyric_cache[key] = (now + 1800, compact)
+            return compact
+        return []
 
     def artist_catalogue_search(self, entity: str, query: str) -> list[dict[str, Any]]:
         result_key = {"artist": "artists", "recording": "recordings", "release-group": "release-groups"}[entity]
@@ -431,8 +502,42 @@ class LRCLIBClient:
         self.session = session or requests.Session()
         self.timeout = timeout
         self._retry_at = 0.0
+        self._last_end = 0.0
+        self._lookup_lock = threading.Lock()
 
     def _get(self, endpoint: str, params: dict[str, Any]) -> Any:
+        checkpoint()
+        with self._lookup_lock:
+            cache = getattr(self, "_listening", None)
+            terms = [endpoint, params]
+            if cache is not None:
+                hit = cache.get("lrclib", terms)
+                if hit is not MISS:
+                    return hit
+            remaining = self._last_end + .225 - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            try:
+                checkpoint()
+                result = self._get_one(endpoint, params)
+                if cache is not None:
+                    keys = ("id", "name", "trackName", "artistName", "albumName", "duration",
+                            "instrumental", "syncedLyrics", "plainLyrics")
+                    def public(row):
+                        return {k: row[k] for k in keys if k in row}
+                    if isinstance(result, list) and endpoint == "search":
+                        rows = [public(row) for row in result[:20] if isinstance(row, dict)]
+                        if not result or rows:
+                            cache.put("lrclib", terms, rows, 3 * DAY if rows else 1800)
+                    elif isinstance(result, dict) and endpoint == "get" and ("trackName" in result or "plainLyrics" in result):
+                        cache.put("lrclib", terms, public(result), 7 * DAY)
+                    elif result is None:
+                        cache.put("lrclib", terms, None, 1800)
+                return result
+            finally:
+                self._last_end = time.monotonic()
+
+    def _get_one(self, endpoint: str, params: dict[str, Any]) -> Any:
         if time.monotonic() < self._retry_at:
             raise requests.HTTPError("Lyrics provider is cooling down")
         response = self.session.get(
@@ -442,10 +547,10 @@ class LRCLIBClient:
         try:
             if response.status_code == 404:
                 return None
-            if response.status_code == 429:
+            if response.status_code in (429, 503):
                 from email.utils import parsedate_to_datetime
                 import random
-                raw = str(getattr(response, "headers", {}).get("Retry-After","60"))
+                raw = str(getattr(response, "headers", {}).get("Retry-After", "60" if response.status_code == 429 else "2"))
                 try:
                     delay = int(raw) if raw.isdigit() else parsedate_to_datetime(raw).timestamp()-time.time()
                 except (TypeError,ValueError,OverflowError):
@@ -530,6 +635,10 @@ class IdentificationService:
         self.acoustid = acoustid or AcoustIDClient()
         self.musicbrainz = musicbrainz or MusicBrainzClient()
         self.lrclib = lrclib or LRCLIBClient()
+        self.listening_cache = ListeningCache(database)
+        for client in (self.musicbrainz, self.lrclib, self.acoustid):
+            if isinstance(client, (MusicBrainzClient, LRCLIBClient, AcoustIDClient)):
+                client._listening = self.listening_cache
         self.fpcalc_bin = fpcalc_bin
 
     @staticmethod
@@ -609,6 +718,10 @@ class IdentificationService:
         except IdentificationError as error:
             status = IdentityStatus.INSUFFICIENT_AUDIO if "seconds" in str(error) else IdentityStatus.UNAVAILABLE
             return TrackIdentity(status, metadata={"reason": str(error)})
+        if refresh:
+            from .listening_cache import lookup_scope
+            with lookup_scope(lambda: True, refresh=True):
+                return self.identify_fingerprint(media, duration, fingerprint)
         return self.identify_fingerprint(media, duration, fingerprint)
 
     def identify_fingerprint(self, media: MediaRef, duration: float, fingerprint: str) -> TrackIdentity:
@@ -666,7 +779,8 @@ class IdentificationService:
         return identity
 
     def search_lyrics(self, identity: TrackIdentity) -> LyricsResult:
-        return self.lrclib.find(identity, manual=True)
+        recording, info = lyric_recording.resolve(self.musicbrainz, identity, manual=True)
+        return lyric_lookup.with_info(self.lrclib.find(recording, manual=True), info)
 
     def lyrics(self, media: MediaRef, identity: TrackIdentity, refresh: bool = False) -> LyricsResult:
         local = lyric_lookup.cleaned(local_lyrics(media))
@@ -690,8 +804,16 @@ class IdentificationService:
                     identity_confidence=row["identity_confidence"],
                 ))
                 if cached:
+                    details = self.database.get_state("lyrics-credit:" + cache_key, {})
+                    if isinstance(details, dict) and lyric_lookup.field(details.get("artist")):
+                        return lyric_lookup.with_info(cached, {
+                            "artist": lyric_lookup.field(details["artist"]),
+                            "album": lyric_lookup.field(details.get("album")),
+                            "source": "Saved lyrics match",
+                        })
                     return cached
-        result = self.lrclib.find(identity)
+        recording, info = lyric_recording.resolve(self.musicbrainz, identity, refresh=refresh)
+        result = lyric_lookup.with_info(self.lrclib.find(recording), info)
         if result.status != IdentityStatus.IDENTIFIED:
             return result
         with self.database.transaction() as connection:
@@ -712,4 +834,8 @@ class IdentificationService:
                     result.retrieved_at or time.time(),
                 ),
             )
+        if info.get("artist"):
+            with suppress(Exception):
+                self.database.set_state("lyrics-credit:" + cache_key,
+                                        {"artist": info["artist"], "album": info.get("album", "")})
         return result

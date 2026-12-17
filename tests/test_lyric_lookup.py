@@ -34,7 +34,9 @@ class LookupTest(unittest.TestCase):
         self.client = LRCLIBClient(session=Mock())
         self.get = Mock(return_value=[])
         self.client._get = self.get
-        self.resolver = IdentificationService(self.db, lrclib=self.client)
+        self.brainz = Mock()
+        self.brainz.lyric_recordings.return_value = []
+        self.resolver = IdentificationService(self.db, lrclib=self.client, musicbrainz=self.brainz)
         self.svc = LyricsPresentationService(self.resolver)
         self.addCleanup(self.svc.close)
         self.media = MediaRef(MediaSource.LOCAL, str(self.path), title="Aiyo Ji")
@@ -120,7 +122,7 @@ class LookupTest(unittest.TestCase):
             self.ask(choice=1, ticket=old["ticket"])
 
     def test_no_result_can_retry_and_no_false_credit(self):
-        self.get.side_effect = [requests.Timeout(), [], [record()]]
+        self.get.side_effect = [requests.Timeout(), [], [], [record()]]
         for message in ("reach", "No lyrics"):
             state = self.ask()
             self.assertIn(message, state["unavailable_reason"])
@@ -166,3 +168,141 @@ class LookupTest(unittest.TestCase):
         self.get.return_value = [record(synced=True)]
         self.assertEqual(self.ask()["state"], "timed")
         self.assertEqual(self.get.call_count, 2)
+
+    @staticmethod
+    def recording(artist="Salim Merchant", *, duration=235000, title="Aiyo Ji"):
+        return {
+            "title": title, "length": duration, "artist-credit": [
+                {"name": artist, "joinphrase": " & "}, {"artist": {"name": "Shraddha Pandit"}}],
+            "releases": [{"title": "Satyagraha"}],
+        }
+
+    def test_credit_survives_lyrics_miss(self):
+        self.tags["USLT"] = "Downloaded From iSongsPK.in"
+        self.brainz.lyric_recordings.return_value = [
+            self.recording("Remix performer", duration=277000, title="Aiyo Ji (Remix)"),
+            self.recording("Other", duration=277000),
+            self.recording(),
+        ]
+        state = self.ask()
+        self.assertEqual(state["state"], "unavailable")
+        self.assertEqual(state["query"], ["Aiyo Ji", "Salim Merchant, Shraddha Pandit"])
+        self.assertEqual(state["lookup"]["source"], "MusicBrainz")
+        self.assertEqual(state["lookup"]["album"], "Satyagraha")
+        self.assertEqual(state["lookup"]["records"], 0)
+        self.assertEqual(state["lookup"]["requests"], 5)
+        self.assertIsNone(self.media.artist)
+        self.assertIsNone(state["attribution"])
+        self.assertIsNone(self.db.fetchone("SELECT * FROM track_identities"))
+        self.assertEqual(self.get.call_args_list[0].args, ("get", {
+            "track_name": "Aiyo Ji", "artist_name": "Salim Merchant, Shraddha Pandit",
+            "duration": 235, "album_name": "Satyagraha",
+        }))
+        self.assertEqual(self.get.call_args_list[1].args[1]["artist_name"], "Salim Merchant")
+        self.assertEqual(self.get.call_args_list[-1].args, ("search", {"q": "Aiyo Ji"}))
+
+    def test_single_performer_record_and_offline_reopen(self):
+        self.brainz.lyric_recordings.return_value = [self.recording()]
+        self.get.side_effect = [None, dict(record(artist="Salim Merchant", synced=True), albumName="Satyagraha")]
+        state = self.ask()
+        self.assertEqual(state["state"], "timed", state)
+        self.assertEqual(state["query"][1], "Salim Merchant, Shraddha Pandit")
+        self.snapshot = replace(self.snapshot, session_id="offline")
+        state = self.ask()
+        self.assertEqual(state["state"], "timed")
+        self.assertEqual(state["query"][1], "Salim Merchant, Shraddha Pandit")
+        self.brainz.lyric_recordings.assert_called_once()
+        self.assertEqual(self.get.call_count, 2)
+
+    def test_no_guess_when_distinct_artists_have_matching_times(self):
+        self.brainz.lyric_recordings.return_value = [self.recording(), self.recording("Other")]
+        state = self.ask()
+        self.assertEqual(state["query"][1], "")
+        self.assertIn("Several artists", state["lookup"]["musicbrainz"])
+        self.assertEqual(self.get.call_args_list[0].args, ("search", {"track_name": "Aiyo Ji"}))
+
+    def test_manual_artist_lookup_without_album(self):
+        state = self.ask(query=("Aiyo Ji", "salim merchant"))
+        self.assertEqual(self.get.call_args_list[0].args,
+                         ("get", {"track_name":"Aiyo Ji", "artist_name":"salim merchant", "duration":235}))
+        self.assertEqual(state["query"][1], "salim merchant")
+        self.assertIn("No recordings", state["lookup"]["musicbrainz"])
+
+    def test_manual_name_finds_full_credit_and_offers_selection(self):
+        self.brainz.lyric_recordings.return_value = [self.recording()]
+        self.get.side_effect = [dict(record(artist="Salim Merchant"), albumName="Satyagraha"), []]
+        state = self.ask(query=("Aiyo Ji", "salim merchant"))
+        self.assertEqual(state["query"][1], "Salim Merchant, Shraddha Pandit")
+        self.assertEqual(len(state["matches"]), 1)
+        selected = self.ask(choice=1, ticket=state["ticket"])
+        self.assertEqual(selected["state"], "plain")
+        self.assertEqual(selected["lookup"]["source"], "Selected recording")
+
+    def test_lyrics_still_work_when_musicbrainz_is_offline(self):
+        self.brainz.lyric_recordings.side_effect = requests.Timeout()
+        self.get.side_effect = [[], [record()]]
+        state = self.ask()
+        self.assertEqual(state["state"], "plain")
+        self.assertIn("unavailable", state["lookup"]["musicbrainz"])
+        self.assertEqual(state["query"][1], "Artist A")
+
+    def test_distinguish_instrumental_from_zero_records(self):
+        self.get.return_value = [dict(record(), instrumental=True, id=1234)]
+        state = self.ask()
+        self.assertEqual(state["lookup"]["records"], 1)
+        self.assertIn("none contained usable", state["unavailable_reason"])
+        self.assertIsNone(state["provider"])
+
+    def test_no_external_requests_for_real_tags(self):
+        self.tags["USLT"] = "Test recording"
+        self.assertEqual(self.ask()["provider"], "embedded")
+        self.brainz.lyric_recordings.assert_not_called()
+        self.get.assert_not_called()
+
+    def test_musicbrainz_request_and_bounded_reuse(self):
+        from mariana.identity import MusicBrainzClient
+        session = Mock()
+        session.get.return_value.json.return_value = {"recordings": [self.recording()]}
+        client = MusicBrainzClient(session=session, minimum_interval=0)
+        client.lyric_recordings("Aiyo Ji")
+        client.lyric_recordings("aiyo ji")
+        session.get.assert_called_once()
+        self.assertEqual(session.get.call_args.args[0], "https://musicbrainz.org/ws/2/recording/")
+        self.assertEqual(session.get.call_args.kwargs["params"], {"query": 'recording:"Aiyo Ji"', "limit":50, "fmt":"json"})
+        client.lyric_recordings("Aiyo Ji", refresh=True)
+        self.assertEqual(session.get.call_count, 2)
+        client.lyric_recordings("C:\\Users\\invalid.mp3")
+        self.assertEqual(session.get.call_count, 2)
+
+    def test_unrelated_artist_is_not_overwritten(self):
+        self.brainz.lyric_recordings.return_value = [self.recording()]
+        result = self.ask(query=("Aiyo Ji", "User correction"))
+        self.assertEqual(result["query"][1], "User correction")
+        self.assertNotEqual(result["lookup"]["source"], "MusicBrainz")
+
+    def test_no_misattribution_when_track_changes(self):
+        import threading
+        entered, release = threading.Event(), threading.Event()
+
+        def delayed(*args, **kwargs):
+            entered.set()
+            release.wait(2)
+            return [self.recording()]
+
+        self.brainz.lyric_recordings.side_effect = delayed
+        self.svc.update_playback(self.snapshot)
+        self.svc.request(media_id=self.media.stable_id)
+        try:
+            self.assertTrue(entered.wait(1))
+            next_track = MediaRef(MediaSource.LOCAL, "other.mp3", title="Another song", duration=235)
+            self.svc.update_playback(replace(self.snapshot, session_id="second", media=next_track))
+        finally:
+            release.set()
+        self.assertTrue(self.svc.wait_for_idle(2))
+        state = self.svc.projection()
+        self.assertTrue(state["visible"])
+        self.assertEqual(state["media_id"], next_track.stable_id)
+        self.assertEqual(state["query"][0], "Another song")
+        self.assertEqual(self.brainz.lyric_recordings.call_count, 2)
+        self.assertNotIn("Merchant", str(state))
+

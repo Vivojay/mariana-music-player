@@ -1598,6 +1598,11 @@ function registerIpc() {
     }
     return requestBackendControl('artwork.configure', { enabled }, artworkControlMessages)
   })
+  ipcMain.handle('backend:artwork-download', (event, mediaId: unknown) => {
+    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+      || playbackStatus?.policy?.blocked) return { ok: false, error: 'Current media changed or is unavailable' }
+    return requestBackendControl('artwork.download', { media_id: mediaId }, artworkControlMessages)
+  })
   ipcMain.handle('backend:artwork-show', async (event, mediaId: unknown, fetch: unknown) => {
     if (!validateSender(event) || typeof fetch !== 'boolean') {
       return { ok: false, error: 'Artwork request is invalid' }

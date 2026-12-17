@@ -1,4 +1,5 @@
 import { PlayerIcon } from './PlayerIcon'
+import { CurrentCover } from './NowPlayingTitle'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { ReleaseSelection, type ReleaseSelectionApi } from './ReleaseSelection'
 import { homepageSearch } from './homepageSearch'
@@ -201,7 +202,8 @@ function EditorialTicker({ story, reducedMotion, onOpenLink }: {
   </aside>
 }
 
-function FlowPicture({ preview, cover, reducedMotion }: {
+function FlowPicture({ preview, cover, reducedMotion, missingCover }: {
+  missingCover?: ReactNode
   preview: HomepageVideoPreview | null, cover: string | null, reducedMotion: boolean
 }) {
   const [playing, setPlaying] = useState(false)
@@ -217,6 +219,7 @@ function FlowPicture({ preview, cover, reducedMotion }: {
     <div className="sleeve-print" aria-hidden="true">
       <span className="vinyl-disc" /><span className="vinyl-jacket" />
     </div>
+    {!cover && !visible && missingCover}
     {cover && !visible && <button type="button" className="art-opener" aria-label="Open artwork"
       onClick={() => window.dispatchEvent(new Event('mariana:open-art'))}>
       <img className="flow-cover" src={cover} alt="Current track artwork" />
@@ -403,7 +406,11 @@ export function HomepagePanel({
                 <button type="button" disabled={!backendReady || !playback?.media_id} aria-label="Next track" title="Next track" onClick={() => onTransport('next')}><PlayerIcon name="next" /></button>
               </div>
             </div>
-            <FlowPicture key={preview?.handle || 'artwork'} preview={preview} cover={cover} reducedMotion={reducedMotion} />
+            <FlowPicture key={preview?.handle || 'artwork'} preview={preview} cover={cover} reducedMotion={reducedMotion}
+              missingCover={backendReady && playback?.media_id && artwork?.media_id === playback.media_id && !artwork.available
+                ? <CurrentCover key={playback.media_id} mediaId={playback.media_id} artwork={artwork}
+                    local={playback.source === 'local'} load={loadArtwork} blocked={Boolean(playback.policy?.blocked)} />
+                : null} />
           </section>}
           {boundItem && selectionVisible && selectionApi && (
             <div ref={picker}>
