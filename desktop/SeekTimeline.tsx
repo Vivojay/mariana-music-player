@@ -6,7 +6,7 @@ import {
 } from './playbackSeek'
 import type { PlaybackStatus } from './shared'
 import './seekPanel.css'
-import {AudioWave} from './AudioWave'
+import { useInlineWave } from './AudioWave'
 import { useChapters } from './chapterChoices'
 
 type Props = {
@@ -67,6 +67,8 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
     return () => document.removeEventListener('pointermove', releaseClosedHover, true)
   }, [])
   const [selection, setSelection] = useState<Selection | null>(null)
+  const closePrecision = useCallback(() => setSelection(null), [])
+  const wave = useInlineWave(status, enabled, pending, track, snapChapters, closePrecision)
   const [geometry, setGeometry] = useState<Geometry | null>(null)
   const captionId = useId()
   const hintId = useId()
@@ -162,12 +164,10 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
     ? formatSeekTime(selection.seconds).split('.')[0] + '  ·  ' + hoverChapter : ''
   const reserve = geometry && geometry.viewportHeight >= 340 ? (preview ? 61 : 26) : 0
   const zoom = selection?.range
-  const wave = Boolean(typeof window !== 'undefined' && window.mariana?.backend?.playerStage && status.media_id && !overlayContainer
-    && geometry && geometry.viewportWidth > 480 && geometry.viewportHeight > 385)
   const placement = selection && geometry
     ? previewPlacement(geometry.left + selection.anchor / duration * geometry.width - geometry.boundsLeft,
       geometry.top - geometry.boundsTop - reserve, geometry.bottom - geometry.boundsTop,
-      geometry.viewportWidth, geometry.viewportHeight, wave)
+      geometry.viewportWidth, geometry.viewportHeight)
     : null
 
   const openAt = (seconds: number, keyboard: boolean, measured: Geometry) => {
@@ -230,55 +230,72 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
   }
 
   return <>
-    <button
-      ref={track} type="button"
-      className={`playback-progress-track playback-seek-target ${enabled ? 'is-seekable' : ''} ${expandedHitTarget ? 'has-expanded-hit-target' : ''}`}
-      aria-label="Seek playback position" aria-describedby={hintId}
-      aria-haspopup="dialog" aria-expanded={target !== null}
-      disabled={!enabled || pending}
-      onPointerDown={(event) => { touch.current = event.pointerType === 'touch' }}
-      onPointerEnter={(event) => {
-        if (suppressOpen.current && suppressUntilLeave.current) return
-        suppressOpen.current = false
-        hoverMain(event)
-      }}
-      onPointerMove={hoverMain}
-      onPointerLeave={() => { suppressOpen.current = false; suppressUntilLeave.current = false; leave('main') }}
-      onBlur={() => leave()}
-      onFocus={() => {
-        keepOpen()
-        if (touch.current || suppressOpen.current || selection) return
-        const measured = measure()
-        if (measured) openAt(status.position_seconds, true, measured)
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Tab' && !event.shiftKey && precisionTrack.current) {
-          event.preventDefault()
-          precisionTrack.current.focus()
-        } else adjust(event, false)
-      }}
-      onClick={(event) => {
-        if (!enabled || pending || !status.media_id || event.button !== 0) return
-        const measured = measure()
-        const clicked = event.detail === 0 ? target : measured
-          ? seekTargetFromPointer(status, event.clientX, measured.left, measured.width, snapChapters) : null
-        if (clicked !== null) onSeek(clicked, status.media_id)
-        suppressOpen.current = true
-        suppressUntilLeave.current = true
-        setSelection(null)
-        touch.current = false
-      }}
-    >
-      {children}
-      {target !== null && geometry && selection && preview && reserve > 0 &&
-        <span className="chapter-peek" role="tooltip" style={{
-          width: Math.min(278, geometry.width),
-          left: Math.max(0, Math.min(geometry.width - 278, selection.seconds / duration * geometry.width - 139)),
-        }}>{preview}</span>}
-      {target !== null && <span className="seek-hover-needle" aria-hidden="true" style={{ left: `${target / duration * 100}%` }} />}
-    </button>
+    <span className="wave-rail" ref={wave.rail} data-available={wave.available} data-pinned={wave.pinned}
+      data-showing={wave.showing} onPointerLeave={wave.leave}>
+      <button
+        ref={track} type="button"
+        className={`playback-progress-track playback-seek-target ${enabled ? 'is-seekable' : ''} ${expandedHitTarget ? 'has-expanded-hit-target' : ''}`}
+        aria-label="Seek playback position" aria-describedby={hintId} aria-keyshortcuts={wave.available ? 'W' : undefined}
+        data-wave={wave.ready}
+        aria-haspopup="dialog" aria-expanded={target !== null}
+        disabled={!enabled || pending}
+        onPointerDown={(event) => { touch.current = event.pointerType === 'touch'; wave.down(event) }}
+        onPointerUp={wave.end} onPointerCancel={wave.end} onLostPointerCapture={wave.end}
+        onPointerEnter={(event) => {
+          if (suppressOpen.current && suppressUntilLeave.current) return
+          suppressOpen.current = false
+          if (!wave.enter(event)) hoverMain(event)
+        }}
+        onPointerMove={(event) => { if (!wave.move(event)) hoverMain(event) }}
+        onPointerLeave={() => { wave.pointerOut(); suppressOpen.current = false; suppressUntilLeave.current = false; leave('main') }}
+        onBlur={() => leave()}
+        onFocus={() => {
+          keepOpen()
+          if (wave.showing || touch.current || suppressOpen.current || selection) return
+          const measured = measure()
+          if (measured) openAt(status.position_seconds, true, measured)
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Tab' && !event.shiftKey && precisionTrack.current) {
+            event.preventDefault()
+            precisionTrack.current.focus()
+          } else {
+            if (['ArrowLeft','ArrowRight','ArrowDown','ArrowUp','Home','End','PageUp','PageDown'].includes(event.key)) wave.classic()
+            adjust(event, false)
+          }
+        }}
+        onClick={(event) => {
+          if (!enabled || pending || !status.media_id || event.button !== 0) return
+          if (wave.didDrag()) return
+          if (wave.ready && event.detail !== 0) {
+            const seconds = wave.seekAt(event.clientX)
+            if (seconds !== null) onSeek(seconds, status.media_id)
+            touch.current = false
+            return
+          }
+          const measured = measure()
+          const clicked = event.detail === 0 ? target : measured
+            ? seekTargetFromPointer(status, event.clientX, measured.left, measured.width, snapChapters) : null
+          if (clicked !== null) onSeek(clicked, status.media_id)
+          suppressOpen.current = true
+          suppressUntilLeave.current = true
+          setSelection(null)
+          touch.current = false
+        }}
+      >
+        {children}
+        {wave.drawing}
+        {target !== null && geometry && selection && preview && reserve > 0 &&
+          <span className="chapter-peek" role="tooltip" style={{
+            width: Math.min(278, geometry.width),
+            left: Math.max(0, Math.min(geometry.width - 278, selection.seconds / duration * geometry.width - 139)),
+          }}>{preview}</span>}
+        {target !== null && <span className="seek-hover-needle" aria-hidden="true" style={{ left: `${target / duration * 100}%` }} />}
+      </button>
+      {wave.toolbar}
+    </span>
     <span id={hintId} className="sr-only">
-      {enabled ? 'Click or tap to seek. Hover follows the main timeline; enter the preview to refine its displayed range. Tab enters the panel. Arrow keys adjust by one second; Page keys by ten. Home and End select bounds. Enter or Space seeks. Escape closes the panel.' : 'Seeking is unavailable.'}
+      {enabled ? 'Click or tap to seek. Hover for waveform, W to pin. Scroll to zoom and drag to pan. Shift and hover or use arrows for precision. Tab enters the precision panel. Arrow keys adjust by one second; Page keys by ten. Home and End select bounds. Enter or Space seeks. Escape closes the panel.' : 'Seeking is unavailable.'}
     </span>
     {target !== null && zoom && placement && geometry && createPortal(
       <aside ref={panel} role="dialog" aria-label="Precision seeking" aria-modal="false"
@@ -303,11 +320,6 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
         </div>
         <strong id={captionId} className="seek-panel-caption" title={caption}
           aria-live={selection?.keyboard ? 'polite' : 'off'}>{caption}</strong>
-        {wave && <AudioWave key={status.media_id} status={status} disabled={pending || !enabled}
-          seek={seconds=>{
-            const selected = effectiveSeekTarget(status,seconds,Math.max(1,placement.width),false)
-            if (selected !== null && status.media_id) onSeek(selected,status.media_id)
-          }} />}
         <button ref={precisionTrack} type="button" className="seek-precision-track"
           aria-label="Precision seek position" aria-describedby={`${captionId} ${precisionHintId}`}
           disabled={pending || !enabled}

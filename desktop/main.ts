@@ -1514,8 +1514,8 @@ function registerIpc() {
       return {ok:true,languageText:payload.languageText,pending:payload.pending===true}
     })
   })
-  ipcMain.handle('backend:player-stage', (event, mediaId: unknown, intent: unknown) => {
-    if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
+  const playerStage = (authorized: boolean, mediaId: unknown, intent: unknown) => {
+    if (!authorized || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
         || typeof intent !== 'string' || !['status','wave','prepare','loop'].includes(intent)) {
       return {ok:false, error:'Recording changed.'}
     }
@@ -1531,7 +1531,12 @@ function registerIpc() {
       const {mode, cache, wave, peaks} = data
       return {ok:true, stage:{mode, cache, wave, peaks, download:data.download === true}}
     })
-  })
+  }
+  ipcMain.handle('backend:player-stage', (event, mediaId: unknown, intent: unknown) =>
+    playerStage(validateSender(event), mediaId, intent))
+  // Auxiliary windows may request peaks for this recording only. No loop or general command access.
+  ipcMain.handle('mini:waveform', (event, mediaId: unknown, intent: unknown) =>
+    playerStage(validateMiniPlayerSender(event) && (intent === 'wave' || intent === 'prepare'), mediaId, intent))
   ipcMain.handle('backend:stream-times', (event, mediaId: unknown, offset: unknown) => {
     if (!validateSender(event) || !validControlMediaId(mediaId) || mediaId !== playbackStatus?.media_id
       || typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 || offset > 1e8) {

@@ -72,7 +72,7 @@ export function PlaybackTimeline({
     && validateSeekIntent(status, status.media_id, status.position_seconds, seekEnabled).ok)
   // A confirmed in-flight seek temporarily publishes Seeking. Retain only its
   // existing draft panel; the controls remain disabled until authoritative readiness.
-  const retainPendingPreview = seekPending && status.state === 'seeking'
+  const retainPendingPreview = seekPending && ['seeking','playing','paused'].includes(status.state)
     && validateSeekIntent({ ...status, state: 'paused' }, status.media_id, status.position_seconds, true).ok
   const timelineIdentity = JSON.stringify([status.media_id, duration, status.region, seekInteractive || retainPendingPreview,
     chapterMarkers.map((marker) => [marker.title, marker.start_time, marker.end_time])])

@@ -98,7 +98,7 @@ const bindings = [
   ['Shift + P','Previous track','.desktop-transport button:first-child'],
   ['Shift + N','Next track','.desktop-transport button:last-child'],
   ['R','Cycle repeat','.stage-loop'], ['F','Toggle favourite','.desktop-player-row .favorite-toggle'],
-  ['Y','Show or hide lyrics','button[aria-label="Lyrics"]'], ['W','Open waveform and precision seek','.desktop-player-row .playback-seek-target'],
+  ['Y','Show or hide lyrics','button[aria-label="Lyrics"]'], ['W','Pin or unpin waveform','waveform'],
   ['/','Explore commands','input[aria-label="Explore commands"]'],
 ] as const
 
@@ -109,6 +109,10 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
   function show() { setQuery(''); dialog.current?.showModal(); dialog.current?.querySelector('input')?.focus() }
   function invoke(action:string) {
     if (dialog.current?.open) dialog.current.close()
+    if (action === 'waveform') {
+      window.dispatchEvent(new Event('mariana:toggle-waveform'))
+      return
+    }
     const duration = status?.duration_seconds
     if (/^[-+%]/.test(action)) {
       if (duration && status?.seekable && !status.live) {
@@ -118,7 +122,7 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
       }
     } else {
       const node = document.querySelector<HTMLElement>(action)
-      if (node instanceof HTMLInputElement || action.includes('playback-seek-target')) node?.focus()
+      if (node instanceof HTMLInputElement) node?.focus()
       else node?.click()
     }
   }
@@ -140,7 +144,8 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
       const keyName = e.shiftKey ? 'Shift + '+k.toUpperCase() :
         ({' ':'Space / K', k:'Space / K', arrowleft:'←', arrowright:'→', home:'Home'} as Record<string,string>)[k] || k.toUpperCase()
       const action = !e.shiftKey && /^\d$/.test(k) ? '%'+k : bindings.find(row=>row[0]===keyName)?.[2]
-      if (!action) return
+      // The shared timeline handles W, including when the timeline has focus.
+      if (!action || action === 'waveform') return
       e.preventDefault()
       if (e.repeat && !/^[-+]/.test(action)) return
       current.current(action)

@@ -352,7 +352,9 @@ export default function App() {
       }
       if (event.event === 'desktop-open') {
         const panel = event.payload.panel
-        if (panel === 'console') {
+        if (panel === 'waveform') {
+          window.dispatchEvent(new CustomEvent('mariana:toggle-waveform', {detail: event.payload.media_id}))
+        } else if (panel === 'console') {
           viewChosen.current = true
           setConsoleVisited(true)
           setLibraryOpen(false)

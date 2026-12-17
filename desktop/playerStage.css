@@ -27,7 +27,7 @@
 .app .desktop-player-row button.favorite-toggle.active{background:#ff669b1a;border-color:#ff669b42}
 .app .desktop-player-row .favorite-toggle svg{width:21px;height:21px}
 .app .desktop-player-row .track-tools{grid-area:1/3;justify-self:start;display:flex;align-items:center;gap:7px;position:relative}
-.statusbar .track-tools > button,.statusbar .lyric-tools button,.lyric-tools select,.lyric-tools .language-file,.wave-actions button{
+.statusbar .track-tools > button,.statusbar .lyric-tools button,.lyric-tools select,.lyric-tools .language-file,.wave-tools button{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 9px;min-height:32px;
   font:600 12px/1.25 system-ui,sans-serif; border:1px solid #99afc448; border-radius:9px;background:#96b5ce12;color:inherit;cursor:pointer
 }
@@ -35,7 +35,7 @@
 .track-tools svg,.frame-controls svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .track-tools small{position:absolute;top:calc(100% + 2px);white-space:nowrap;color:var(--muted);font-size:11px}
 .track-tools .stage-loop b{position:absolute;inset:auto -5px -6px auto;color:#061829;background:var(--accent);padding:1px 5px;border-radius:12px}
-.statusbar .track-tools > button[aria-pressed=true],.wave-actions button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.statusbar .track-tools > button[aria-pressed=true],.wave-tools button[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
 .app .desktop-player-row .playback-timing{font:600 14px/1.4 system-ui,sans-serif;font-variant-numeric:tabular-nums;max-width:155px;justify-content:end}
 .app .desktop-player-row .playback-activity{font:500 12px/1.5 system-ui,sans-serif;color:#b5c7d9}
 .app .desktop-player-row .playback-progress-slot{width:min(100%,80rem);inline-size:min(100%,80rem);padding-top:10px}
@@ -43,7 +43,7 @@
 .app .desktop-player-row .desktop-transport{gap:10px}
 .app .statusbar .desktop-player-row button.playback-replay{margin:0 5px 0 0}
 .app .statusbar .track-tools > button:hover:enabled,.app .desktop-player-row button.favorite-toggle:hover:enabled,
-.lyric-tools button:hover:enabled,.wave-actions button:hover:enabled{background:#85c5ff2b}
+.lyric-tools button:hover:enabled,.wave-tools button:hover:enabled{background:#85c5ff2b}
 @media(max-width:1080px){
   .statusbar .track-tools > button span{display:none}
   .app .desktop-player-row .playback-timing{max-width:138px;font-size:13px}
@@ -97,13 +97,6 @@
 .language-file:focus-within{outline:2px solid var(--accent)}
 .lyric-tools details>strong{display:block;margin-block:8px}
 .statusbar .lyric-tools .alternate-text{display:block;max-height:10rem;overflow:auto;white-space:pre-wrap;line-height:1.6}
-.audio-wave{display:grid;gap:5px;flex:none}
-.audio-wave canvas{display:block;width:100%;height:68px;cursor:crosshair;background:#091421;border-radius:7px;touch-action:none}
-.audio-wave canvas:active{cursor:grabbing}
-.wave-actions{display:flex;align-items:center;gap:6px;justify-content:center;font:550 11px system-ui,sans-serif}
-.wave-actions button{min-height:25px;padding:2px 9px}
-.wave-actions time{font-variant-numeric:tabular-nums;color:var(--muted)}
-.wave-actions time:first-child{margin-right:auto}.wave-actions time:last-child{margin-left:auto}
 @media(prefers-reduced-motion:no-preference){
   .frame-controls button,.track-tools>button,.favorite-toggle {transition:color .15s,background .15s,border-color .15s}
   .stage-dialog[open],.terminal-frame.is-output{animation:stage-enter 160ms cubic-bezier(.22,.7,.21,1)}
@@ -111,3 +104,46 @@
 }
 
 .app .desktop-player-view {position:relative}
+
+/* The original seek button is always the hit target, including while decoding. */
+.wave-rail {
+  display:flex; align-items:center; width:100%; min-width:0; position:relative;
+  -webkit-app-region:no-drag;
+}
+.wave-rail .playback-seek-target[data-wave="true"] {
+  cursor:crosshair; touch-action:none; user-select:none;
+}
+.wave-rail .playback-seek-target[data-wave="true"]:active { cursor:grabbing; }
+.wave-rail .playback-seek-target[data-wave="true"] > :not(.inline-wave) { visibility:hidden; }
+.wave-rail .inline-wave {
+  display:block; position:absolute; left:0; width:100%; height:100%; top:0;
+  pointer-events:none; border-radius:5px; background:#080f1c8c;
+}
+.wave-rail .wave-tools {
+  position:absolute; bottom:100%; right:0; z-index:9;
+  display:flex; align-items:center; gap:3px; box-sizing:border-box;
+  width:max-content; max-width:100%; padding:2px 3px 2px 8px; border:1px solid #bedcff38;
+  border-radius:8px; background:#101927f7; box-shadow:0 3px 12px #0005;
+  color:#ecf7ff; font:550 11px/1.15 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+}
+.wave-clock { overflow:hidden; text-overflow:ellipsis; min-width:0; padding-right:5px; }
+.wave-rail .wave-tools button, .local-video-panel .wave-rail .wave-tools button[type=button] {
+  min-height:21px; min-width:22px; height:auto; width:auto; flex:none;
+  border:1px solid #b8d6ff24; padding:2px 5px; background:#aecfff12;
+  color:inherit; border-radius:5px; font:inherit;
+}
+.wave-rail .wave-tools button:disabled { opacity:.42; cursor:default; }
+.wave-rail .wave-tools button[aria-pressed="true"],.local-video-panel .wave-rail .wave-tools button[aria-pressed="true"] {
+  background:#75d9ff28; color:var(--accent); border-color:var(--accent);
+}
+.wave-rail .wave-tools button:focus-visible { outline:2px solid var(--accent); }
+.wave-rail .wave-tools button:enabled:hover { background:#b2d3ff32; }
+.local-video-panel .local-video-bottom .wave-rail { min-height:32px; margin-block:-12px; }
+.local-video-panel .local-video-bottom .wave-rail .playback-seek-target { margin:0; }
+.local-video-panel .local-video-bottom:has(.wave-rail[data-showing="true"]) { opacity:1; pointer-events:auto; }
+.local-video-panel .local-video-bottom:has(.wave-rail[data-showing="true"]) .local-video-time { visibility:hidden; }
+@media (prefers-reduced-motion:no-preference) {
+  .wave-rail .inline-wave { animation:wave-appear 130ms ease-out; }
+  @keyframes wave-appear { from {opacity:.5;transform:scaleY(.6)} to {opacity:1;transform:scaleY(1)} }
+}

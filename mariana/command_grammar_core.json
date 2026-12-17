@@ -378,6 +378,7 @@
     {"path": "library status", "description": "Inspect indexed media", "surface": "native"},
     {"path": "library verify", "description": "Inspect indexed media", "surface": "native"},
     {"path": "like", "description": "like", "surface": "native"},
+    {"path": "waveform", "aliases": ["w"], "description": "Toggle the waveform on the desktop seek bar", "surface": "native"},
     {"path": "loop", "description": "Loop current finite media once or indefinitely", "surface": "native"},
     {"path": "loop 1", "description": "Loop current finite media once or indefinitely", "surface": "native"},
     {"path": "loop forever", "description": "Loop current finite media once or indefinitely", "surface": "native"},

@@ -450,6 +450,7 @@ export type MarianaDesktopApi = {
 }
 
 export type MarianaMiniPlayerApi = Required<DesktopVideoControls> & {
+  waveform?(mediaId: string, intent: 'wave' | 'prepare'): Promise<DesktopControlResult>
   downloadCurrent(mediaId: string, format: 'mp3' | 'mp4'): Promise<DesktopControlResult>
   downloadStatus(): Promise<DesktopControlResult>
   snapshot(): Promise<MiniPlayerSnapshot>

@@ -177,3 +177,19 @@ def test_queue_repeat_replaces_loop_override_only_after_validation(monkeypatch):
     status = main._loop_status()
     assert status["mode"] == "off"
     assert status["queue_repeat"] == "all"
+
+
+def test_waveform_command_uses_current_desktop_recording(monkeypatch):
+    from mariana.commands import normalize_command
+    assert normalize_command("w") == normalize_command("W") == "waveform"
+    projection = SimpleNamespace(media_id="current", seekable=True, finite=True, live=False, duration_seconds=120)
+    events = []
+    channel = SimpleNamespace(enabled=True, emit=lambda event, data: events.append((event, data)) or True)
+    monkeypatch.setattr(main, "DESKTOP_CONTROL", channel)
+    monkeypatch.setattr(main, "_playback_status_projection", lambda: projection)
+    monkeypatch.setattr(main, "IPrint", lambda *args, **kwargs: None)
+    main.waveform_command([])
+    projection.live = True
+    with pytest.raises(ValueError):
+        main.waveform_command([])
+    assert events == [("desktop-open", {"panel": "waveform", "media_id": "current"})]

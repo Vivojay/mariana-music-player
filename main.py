@@ -6687,6 +6687,20 @@ def hotspots_command(arguments):
     )
 
 
+def waveform_command(arguments):
+    """Toggle the same inline waveform as the desktop shortcut."""
+    if arguments:
+        raise ValueError("Usage: waveform (or w)")
+    if not DESKTOP_CONTROL.enabled:
+        raise ValueError("Waveform view requires the Mariana desktop player.")
+    state = _playback_status_projection()
+    if not state.media_id or not state.seekable or state.live or not state.finite or not state.duration_seconds:
+        raise ValueError("Play a seekable recording to view its waveform.")
+    if not DESKTOP_CONTROL.emit("desktop-open", {"panel": "waveform", "media_id": state.media_id}):
+        raise ValueError("The Mariana desktop control channel is unavailable.")
+    IPrint("Requested a waveform toggle on the playback bar.", visible=visible)
+
+
 def loop_command(arguments, *, announce=True, expected_id=None):
     """Inspect or configure finite current-media looping."""
     operation = arguments[0].casefold() if arguments else 'status'
@@ -12311,6 +12325,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             'autonext': autoplay_command,
             'catalog': catalog_command,
             'loop': loop_command,
+            'waveform': waveform_command,
             'restart': restart_command,
             '..': lambda values: restart_command(values, start_playing=True),
             'discord': discord_command,

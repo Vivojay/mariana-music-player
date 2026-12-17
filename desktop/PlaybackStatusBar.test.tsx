@@ -1,5 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LyricsDock } from './LyricsDock'
+import { PlaybackTimeline } from './PlaybackTimeline'
+import type { BackendEvent } from './shared'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
 import { formatChapterLabel, type PlaybackStatus } from './shared'
 
@@ -210,5 +213,48 @@ describe('PlaybackStatusBar', () => {
     render(<PlaybackStatusBar status={status({ percent: null })} />)
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
     expect(screen.queryByText(/%/)).not.toBeInTheDocument()
+  })
+})
+
+describe('Inline playback controls', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('keeps one translation panel and picker through consecutive lyric results', () => {
+    let receive!: (event: BackendEvent) => void
+    vi.stubGlobal('mariana', { backend: {
+      onEvent: (callback: typeof receive) => { receive = callback; return () => {} },
+      lyricsStatus: async () => ({ ok: true }),
+    } })
+    render(<LyricsDock status={status()} ready />)
+    for (let ticket = 1; ticket <= 15; ticket++) {
+      act(() => receive({ event: 'lyrics', timestamp: ticket, payload: {
+        media_id: 'track-1', ticket, revision: ticket, state: 'unavailable', visible: true,
+        query: ['Title ' + ticket, ''], unavailable_reason: 'No usable song title.',
+      } }))
+      expect(screen.getAllByText('Translation & romanization')).toHaveLength(1)
+      expect(screen.getByLabelText('Song title')).toHaveValue('Title ' + ticket)
+    }
+  })
+
+  it.each(['main', 'mini'])('pins the original %s bar on W and leaves editing alone', async surface => {
+    const wave = vi.fn(async () => ({ok:true, stage:{wave:'ready', peaks:[0,25,210,7]}}))
+    vi.stubGlobal('mariana', surface === 'main' ? {backend:{playerStage:wave}} : undefined)
+    vi.stubGlobal('marianaMini', surface === 'mini' ? {waveform:wave} : undefined)
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
+    render(<><input aria-label="Edit" /><PlaybackTimeline status={status({state:'paused'})}
+      seekEnabled onSeek={vi.fn()} /></>)
+    const track = screen.getByRole('button', {name:'Seek playback position'})
+    fireEvent.keyDown(screen.getByLabelText('Edit'), {key:'w'})
+    expect(screen.queryByLabelText('Waveform controls')).toBeNull()
+    fireEvent.keyDown(window, {key:'w'})
+    await waitFor(() => expect(track.querySelector('canvas.inline-wave')).not.toBeNull())
+    expect(screen.queryByRole('dialog', {name:'Precision seeking'})).toBeNull()
+    expect(wave).toHaveBeenCalledWith('track-1','wave')
+    fireEvent.keyDown(track, {key:'w'})
+    expect(track.querySelector('canvas')).toBeNull()
+    expect(track.querySelector('progress')).not.toBeNull()
   })
 })

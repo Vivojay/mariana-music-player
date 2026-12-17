@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type { MarianaMiniPlayerApi, MiniPlayerSnapshot } from './shared.js'
 
 const api: MarianaMiniPlayerApi = {
+  waveform: (mediaId, intent) => ipcRenderer.invoke('mini:waveform', mediaId, intent),
   videoStatus: () => ipcRenderer.invoke('mini:video-status'),
   videoConfigure: (mediaId, mode) => ipcRenderer.invoke('mini:video-configure', mediaId, mode),
   videoFilter: (mediaId, preset, threshold) => ipcRenderer.invoke('mini:video-filter', mediaId, preset, threshold),

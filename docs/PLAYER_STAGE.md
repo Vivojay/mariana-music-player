@@ -2,9 +2,11 @@
 
 ## On desktop
 
-Hover over the seek bar or press W with focus outside the console and text fields. The wider desktop view shows an audio waveform in the precision panel. FFmpeg decodes the recording into mono audio and measures up to 8,192 peak levels. The trace and the existing seek hotspots measure different things. The first represents sound amplitude. The second records where listeners sought.
+Hover over the main, video or Mini seek bar to replace the bar in place with the audio waveform. Move away to restore normal progress. Press W or choose **Pin or unpin waveform** in the keyboard palette to keep it visible. W again or Escape restores the normal bar. When typing in Console or Explore, submit w or waveform with Enter. The typing area keeps its usual keyboard behaviour.
 
-Use the wheel or + and − to zoom between 1× and 64×. Drag the waveform to pan, click it to seek, then use Follow to keep the playhead in view. The original chapter preview and fine seek controls remain available. The waveform needs a seekable file and a known duration up to six hours. The last 16 peak sets stay in memory. A change to file size or modification time triggers a new scan.
+The full track fits the original bar at 1× so your first click keeps the same destination. Scroll to zoom under the pointer up to 64×, drag to pan and click to seek. Follow moves the zoomed view with playback. Select the zoom number to return to the full track. The time label previews the seek target and chapter. Shift-hover or focus the bar and press an arrow key for the original precision controls.
+
+FFmpeg measures up to 8,192 audio peaks from a seekable recording of known duration up to six hours. Seek hotspots on the ordinary bar reflect listener actions. They stay separate from audio peaks. The renderer keeps the current recording's waveform while the timeline remains mounted. The decoder keeps up to 16 peak sets in memory and checks file size and modification time for new requests.
 
 For uncached online audio, hovering alone does not start a download. Choose **Cache audio to see waveform** or enable repeat. R cycles through **Off → Once → Continuous → Off**. A complete cached file supplies the next replay even when predictive prefetch is off. The current repeat item has priority over speculative queue entries. The default cache holds up to four tracks and 512 MiB in total, with a 250 MiB limit per file. The initial fill can request a second copy of an already streaming track. The completion worker allows a pending fill up to three seconds to finish before falling back to streaming. Live, segmented, unavailable, oversized and expired entries cannot promise offline playback.
 

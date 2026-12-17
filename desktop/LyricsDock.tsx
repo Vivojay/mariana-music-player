@@ -242,7 +242,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
               ? <LyricSweep lanes={current.lanes} voices={current.voices} mode={mode} position={current.position}
                   playing={status?.state === 'playing' || status?.state === 'crossfading'} rate={status?.playback_rate || 1} />
               : current.voices.length ? <span className="lyric-sweep">{current.active.split('\n').map((text, i) =>
-                  <span className="lyric-lane" key={current.voices[i]} data-lyric-voice={current.voices[i]} dir="auto">{text}</span>
+                  <span className="lyric-lane" key={i} data-lyric-voice={current.voices[i]} dir="auto">{text}</span>
                 )}</span> : current.active || '♪'}</p>
             <p>{current.following}</p>
           </div>
@@ -251,7 +251,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
           ? 'Still checking for lyrics. You can keep listening while the search finishes.'
           : !id ? 'Waiting for the next track…' : current?.text || 'Looking for lyrics…'}</p>}
       {current && ['plain','timed','unavailable','error'].includes(current.state) &&
-        <LyricTools item={current} key={current.id + ':' + current.ticket} />}
+        <LyricTools item={current} key={'tools:' + current.id + ':' + current.ticket} />}
       {current?.state === 'timed' && current.wordTimed && (
         <div className="lyric-modes" role="group" aria-label="Highlight style">
           {(['line', 'word', 'sweep'] as const).map(kind => <button type="button" key={kind}
@@ -277,7 +277,7 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         <span>Try Better Lyrics while open
           <small>Shares title, artist, album and duration when more timing is needed.</small></span>
       </label>}
-      {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={current.id + ':' + current.ticket}
+      {current && current.state !== 'loading' && current.state !== 'idle' && <VersionPicker key={'picker:' + current.id + ':' + current.ticket}
         item={current} title={(status?.title || '').slice(0, 200)} disabled={!enabled || pending}
         search={(song, artist) => void load(true, { song, artist })}
         pick={choice => void load(true, { choice, ticket: current.ticket })} />}

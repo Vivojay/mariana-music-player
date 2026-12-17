@@ -18,6 +18,7 @@ class AliasCompatibility:
 
 
 ALIAS_COMPATIBILITY = (
+    AliasCompatibility(("w",), "waveform", "exact", "native"),
     AliasCompatibility(("rate",), "rating", "token", "native"),
     AliasCompatibility(("chapter", ".chapter", ".chapters"), "chapters", "token", "native"),
     AliasCompatibility(("caption",), "captions", "token", "native"),
