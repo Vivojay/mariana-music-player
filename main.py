@@ -12235,6 +12235,15 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
         )
         return None
 
+    if commandslist and commandslist[0].casefold() == "recall":
+        if not native_terminal or not visible:
+            IPrint("Manage command recall from your own console.", visible=visible)
+            return None
+        from mariana.terminal_history import SessionHistory
+        action = " ".join(commandslist[1:]).casefold() or "status"
+        IPrint(SessionHistory().manage(action), visible=visible)
+        return None
+
     presentation = None
     try:
         commandslist = _expand_relative_library_target(commandslist)

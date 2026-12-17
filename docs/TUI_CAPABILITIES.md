@@ -15,7 +15,7 @@ Commands run in the open workspace. The output view updates during execution. Wh
 | F6 Commands | Search the native command catalog and completion grammar by name, description, alias or argument. Select a form to see its syntax, choices and flags. Enter places an editable command prefix in the editor. |
 | F7 Keys | Show keyboard controls. Tab and Shift+Tab switch views while browsing. |
 | F8 DJ | View both playheads, load local tracks, play, pause, seek, set hotcues, loop, adjust deck gain/rate and the crossfader, record, export and share. |
-| F1 or `:` | Enter any command accepted by the Mariana prompt. Tab completes the word under the cursor, including known options and locally available values. On a suspected typo, Enter offers an edit. Use Shift+Tab to cycle alternatives. Press Tab to accept an edit, then Enter to run. Esc keeps the original text. Up/Down recall commands submitted in this workspace. |
+| F1 or `:` | Enter any command accepted by the Mariana prompt. Tab completes the word under the cursor, including known options and locally available values. On a suspected typo, Enter offers an edit. Use Shift+Tab to cycle alternatives. Press Tab to accept an edit, then Enter to run. Esc keeps the original text. Up/Down recall commands in this listener profile and workspace. |
 | Ctrl+K | Open the command palette from the workspace, output or editor. Type to search forms, aliases and descriptions. Arrow keys or Page Up/Down select a match. Enter or a click copies it into the command editor. Esc restores the previous view and draft. |
 | Ctrl+R | Search command history, most recent first. Enter edits the selected line. Up/Down in the command editor also recalls prior entries and restores the unfinished draft. |
 | Ctrl+O | Read the output transcript. Ctrl+Up/Down jumps between command blocks. The heading shows running or elapsed time and queued command count. Up/Down and Page Up/Page Down scroll, Home/End jump to its boundaries, and Escape returns to browsing. The newest 524,288 characters are retained for this TUI session. Exiting `tui` discards its transcript. |
@@ -34,7 +34,21 @@ Press `:` and enter `karaoke demo` for the singing view. Karaoke, the lyrics rea
 
 `lyrics edit` opens the loaded local track’s adjacent LRC file. If lyrics are available and the sidecar is missing, Mariana asks before creating it. `open lyrics` opens the generated lyrics text, and `open library` opens the library file. Edit either in the terminal, press **Ctrl+S** to save and return, or press **Esc** twice to discard changes. The editor accepts UTF-8 files up to 512 KiB, retains an existing byte-order mark and existing line endings, and reports a conflict if another program changes the file while you edit. Reopen the file to edit the newer version.
 
-Input recall defaults to 100 distinct printable commands in memory per interactive reader. In the TUI history palette use **Ctrl+S** (or **F9**) to enable or disable saving for the active listener profile. While enabled the CLI and TUI share recent safe playback commands such as `seek +10s` or `video open`. Free-text searches, paths, URLs, credentials, and other unrecognized command forms stay out of persistent recall. Setup answers, PINs and hidden prompts bypass the command editor. Disabling saving erases saved rows. Press **Ctrl+X** twice in history to clear this reader’s recall and the profile’s saved rows. In the ordinary interactive CLI, use Up/Down or Ctrl+R to recall inputs. In the portable web Console, FLOW command bar, and paired web session, select **History**, or focus the command field and press **Ctrl+R**, to filter this tab’s submitted lines. Enter puts a result in the field. Use Up/Down when suggestions are closed, or Alt+Up/Down while suggestions are open, to recall lines and restore an unfinished draft. Reloading or disconnecting clears browser recall.
+### Remembering commands
+
+Focus the console input. In the full-screen player press **:** or **F1** first. **Up** recalls an older command. **Down** moves forward and restores the draft and cursor when you reach the newest entry. Edit the line or press **Enter** to run it. **Ctrl+R** searches history. In the web console you can also select **History**. **Tab** completes a command. Once you select a suggestion, the arrows navigate the list until you dismiss it with **Esc**.
+
+Mariana remembers up to 100 distinct recent commands, newest first. The Electron console, interactive CLI and full-screen TUI share a local database for the current listener profile and workspace. Saving starts automatically unless you previously turned it off. Commands such as `..`, `lyrics`, `play 41` and `seek +10s` survive a restart. Other free text normally stays in the session. Setup answers and hidden prompts bypass the command editor. URLs, paths, credentials and arbitrary text are excluded from saved recall.
+
+| Command | Effect |
+| --- | --- |
+| `recall status` | Show the saving mode and number of saved entries. |
+| `recall on` | Save ordinary commands. Remove saved searches. |
+| `recall searches` | Also save plain music searches such as `find Aiyo Ji` in the native or portable console. |
+| `recall off` | Erase saved entries and keep subsequent commands in memory only. |
+| `recall clear` | Clear recall and retain the current saving mode. |
+
+In the TUI history palette **Ctrl+S** or **F9** toggles saving. **Ctrl+X** twice clears recall. The portable web Console and Flow command bar share local storage for that browser origin and listener. If storage is blocked, recall works for the tab. A paired tab has a separate history of safe browser commands on the host, available only with session approval, shared output and library access. Other paired tabs use temporary recall. Ending approval removes the shared list from the tab. Native terminal commands and typed searches are never included in the paired store.
 
 Use `open history` to read the newest 512 KiB of Mariana’s playback activity log. Press **Q** or **Esc** to return. The ordinary CLI continues to use the configured editor or the operating system’s registered file handler.
 

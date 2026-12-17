@@ -98,7 +98,7 @@
     const guide = doc.createElement('div');
     guide.className = 'native-terminal-guide';
     const keys = doc.createElement('p');
-    keys.textContent = 'Tab complete · Ctrl+R history · Ctrl+L clear screen';
+    keys.textContent = '↑ ↓ recall · Tab complete · Ctrl+R history · Ctrl+L clear screen';
     guide.append(keys);
     panel.append(viewport,guide);
     editor.setAttribute('enterkeyhint','send');

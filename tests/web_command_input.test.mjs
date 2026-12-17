@@ -20,11 +20,11 @@ class Node {
     await this.listeners.get(name)?.(event); return event;
   }
 }
-function setup(suggest) {
- const ctx={document:{createElement:()=>new Node()},setTimeout}; vm.runInNewContext(source,ctx);
+function setup(suggest,localStorage,historyKey) {
+ const ctx={localStorage,document:{createElement:()=>new Node()},setTimeout}; vm.runInNewContext(source,ctx);
  const input=new Node(),list=new Node(),status=new Node();list.id='test';
  const historyButton=new Node();
- const api=ctx.MarianaCommandInput.mount({input,list,status,suggest,historyButton});
+ const api=ctx.MarianaCommandInput.mount({input,list,status,suggest,historyButton,historyKey});
  return {input,list,status,api,historyButton};
 }
 const picks=(line,correction=false)=>['pause','play'].map(label=>({start:0,end:line.trim().length,label,value:label,appendSpace:true,correction}));
@@ -77,4 +77,46 @@ test('submitted commands support draft recall and searchable history without sen
   await list.emit('click',{target:list.children[0]});assert.equal(input.value,'play');
   api.forget();input.value='';
   assert(!(await input.emit('keydown',{key:'ArrowUp'})).prevented);
+});
+
+function storage() {
+  const data=new Map();
+  return {getItem:key=>data.get(key), setItem:(k,v)=>data.set(k,v)};
+}
+test('portable history survives a reload, handles autocomplete, and restores a caret',async()=>{
+  const db=storage();
+  const a=setup(()=>[],db,'a');
+  for (const text of ['play 2','lyrics','..','lyrics','/yl https://example','find Aiyo Ji','accounts login private']) a.api.remember(text);
+  const b=setup(({line})=>picks(line),db,'a');
+  b.input.value='pl'; b.input.setSelectionRange(1,1); await b.api.refresh();
+  const move=key=>b.input.emit('keydown',{key});
+  await move('ArrowUp'); assert.equal(b.input.value,'lyrics');
+  await move('ArrowUp'); assert.equal(b.input.value,'..');
+  await move('ArrowUp'); await move('ArrowUp'); assert.equal(b.input.value,'play 2');
+  await move('ArrowDown');await move('ArrowDown');await move('ArrowDown');
+  assert.equal(b.input.value,'pl'); assert.equal(b.input.selectionStart,1);
+  const c=setup(()=>[],db,'other');
+  assert(!(await c.input.emit('keydown',{key:'ArrowUp'})).prevented);
+  assert.deepEqual(JSON.parse(db.getItem('a')).lines,['play 2','..','lyrics']);
+});
+test('portable recall respects opt-out, optional music searches, clearing and blocked storage',async()=>{
+  const db=storage();
+  const {api}=setup(()=>[],db,'a');
+  api.manage('searches'); api.remember('find ज़िंदगी'); api.remember('find --token private');
+  assert.deepEqual(JSON.parse(db.getItem('a')).lines,['find ज़िंदगी']);
+  api.manage('clear'); assert.deepEqual(JSON.parse(db.getItem('a')).lines,[]);
+  api.manage('off'); setup(()=>[],db,'a').api.remember('..');
+  assert.equal(JSON.parse(db.getItem('a')).mode,'off');
+  assert.deepEqual(JSON.parse(db.getItem('a')).lines,[]);
+  const b=setup(()=>[],{getItem(){throw Error();},setItem(){throw Error();}},'a');
+  b.api.remember('pause'); await b.input.emit('keydown',{key:'ArrowUp'}); assert.equal(b.input.value,'pause');
+  assert.match(b.api.manage('status'),/unavailable/);
+});
+test('approved paired recall is held in memory and can be revoked',async()=>{
+  const db=storage();
+  const {input,api}=setup(()=>[],db);
+  api.restore(['lyrics','..']); await input.emit('keydown',{key:'ArrowUp'});
+  assert.equal(input.value,'..'); api.forget(); input.value='';
+  assert(!(await input.emit('keydown',{key:'ArrowUp'})).prevented);
+  assert.equal(db.getItem(undefined),undefined);
 });

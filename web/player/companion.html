@@ -41,7 +41,7 @@
         <h1 id="pair-title">Connect to<br>Mariana<span aria-hidden="true">.</span></h1>
         <p>Control the player from this tab. Your Mariana terminal handles playback and command approval.</p>
         <label class="native-library-optin">
-          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. Allow lyric mirroring when command output is shared.
+          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. Allow lyric mirroring and separate paired command history when command output is shared.
         </label>
         <button id="pair" class="primary">Connect native session</button>
       </div>
@@ -211,7 +211,7 @@
           <form id="native-command">
             <label for="native-text">Command</label>
             <input type="text" id="native-text" required maxlength="2048" placeholder="e.g. find nancy" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><kbd aria-hidden="true">/</kbd>
-            <button class="primary">Run</button><button type="button" id="native-history" aria-controls="native-suggestions">History</button>
+            <button class="primary">Run</button><button type="button" id="native-history" title="↑ ↓ recall · Ctrl+R searches history" aria-controls="native-suggestions">History</button>
           </form>
           <ul id="native-suggestions" role="listbox" aria-label="Command suggestions" hidden></ul>
           <span id="native-assist-status" class="sr" role="status"></span>

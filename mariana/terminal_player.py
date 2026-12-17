@@ -33,7 +33,7 @@ from prompt_toolkit.widgets import TextArea
 
 from .terminal_io import TerminalIO, current_session
 from .terminal_palette import CommandPalette
-from .terminal_prompt import COMMAND_COMPLETION_STYLE, CommandCompleter, SessionHistory, _windows_word_erase_key
+from .terminal_prompt import COMMAND_COMPLETION_STYLE, CommandCompleter, CommandRecall, SessionHistory, _windows_word_erase_key
 from .terminal_workspace import TerminalWorkspace
 from .theme_palette import PRESETS, active_theme, resolved_theme
 
@@ -214,8 +214,7 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     transcript = TextArea(read_only=True, scrollbar=True, focus_on_click=True, wrap_lines=True)
     completer = CommandCompleter(value_provider)
     history = SessionHistory()
-    history_offset = 0
-    draft = ""
+    navigation = CommandRecall()
     editor = TextArea(multiline=False, height=1, wrap_lines=False, prompt=[("class:key", "  › ")],
                       history=history, completer=completer, style="class:panel")
     answer = TextArea(multiline=False, height=1)
@@ -256,8 +255,7 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     answering = Condition(lambda: shown is not None and shown.kind == "prompt" and shown is io.dialog)
 
     def edit(command=None):
-        nonlocal history_offset
-        history_offset = 0
+        navigation.reset()
         if command is not None:
             editor.buffer.document = Document(command, len(command))
         app.layout.focus(editor)
@@ -443,14 +441,8 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     @bindings.add("up", filter=editing)
     @bindings.add("down", filter=editing)
     def recall(event):
-        nonlocal history_offset, draft
-        entries = history.get_strings()
-        if not history_offset:
-            draft = editor.text
-        step = 1 if event.key_sequence[-1].key == "up" else -1
-        history_offset = max(0, min(len(entries), history_offset + step))
-        value = entries[-history_offset] if history_offset else draft
-        editor.buffer.document = Document(value, len(value))
+        if navigation.move(editor.buffer, event.key_sequence[-1].key == "up"):
+            completer.offered_for = completer.declined_for = None
 
     @bindings.add("tab", filter=editing)
     def complete(event):
@@ -578,7 +570,7 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     prior_focus = None
     def sync(app):
         nonlocal may_display, restricted, workspace, body, input_view, prompt_log, generation, startup_notices
-        nonlocal shown, prior_focus, revision, future, closing, history, history_offset, draft, elapsed
+        nonlocal shown, prior_focus, revision, future, closing, history, elapsed
         nonlocal palette, palette_origin, launched_at
         if app.is_done:
             return
@@ -594,7 +586,7 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
                 io.cancel()
                 shown = prior_focus = palette = palette_origin = None
                 launched_at = elapsed = 0.0
-                draft, history_offset = "", 0
+                navigation.reset()
                 history = SessionHistory()
                 editor.buffer.history = history
                 completer.offered_for = completer.declined_for = None

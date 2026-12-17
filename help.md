@@ -43,7 +43,9 @@ run `library scan changed` after correcting them.
 
 ## Studio shortcuts
 
-Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-opal 330`, `fx presets`, `profile list`, or `accounts setup`. **Ctrl+R** opens command recall in the standalone TUI. [Full studio command guide](docs/STUDIO_WORKBENCH.md)
+Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-opal 330`, `fx presets`, `profile list`, or `accounts setup`. **Ctrl+R** searches command history. [Full studio command guide](docs/STUDIO_WORKBENCH.md)
+
+**Command history.** Press **↑** or **↓** in the console to recall and edit commands. Down past the newest command restores your draft. Use `recall status`, `recall on`, `recall searches`, `recall off` or `recall clear`. [Saving and privacy](docs/TUI_CAPABILITIES.md#remembering-commands)
 
 ## Playback
 

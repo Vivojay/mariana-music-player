@@ -11,6 +11,7 @@ from prompt_toolkit.application import get_app
 from prompt_toolkit.buffer import Buffer
 from prompt_toolkit.completion import CompleteEvent, Completer, Completion
 from prompt_toolkit.document import Document
+from prompt_toolkit.filters import is_searching
 from prompt_toolkit.input import Input
 from prompt_toolkit.key_binding import KeyBindings, KeyPressEvent
 from prompt_toolkit.key_binding.bindings.named_commands import get_by_name
@@ -144,8 +145,57 @@ class CommandCompleter(Completer):
         return ""
 
 
+class CommandRecall:
+    """Walk one snapshot per excursion so other windows cannot shift the cursor."""
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.entries = ()
+        self.offset = 0
+        self.draft = None
+        self.owner = None
+
+    def move(self, buffer, older):
+        if self.offset and (buffer is not self.owner or buffer.text != self.entries[-self.offset]):
+            # Treat an edited result as the next draft, leaving stored text unchanged.
+            self.reset()
+        if not self.offset:
+            if not older:
+                return False
+            self.entries = tuple(buffer.history.get_strings())
+            if not self.entries:
+                return False
+            self.draft, self.owner = buffer.document, buffer
+        buffer.cancel_completion()
+        self.offset = min(len(self.entries), self.offset + (1 if older else -1))
+        if self.offset:
+            text = self.entries[-self.offset]
+            buffer.document = Document(text, len(text))
+        else:
+            buffer.document = self.draft
+            self.reset()
+        return True
+
+
 def command_key_bindings(completer: CommandCompleter) -> KeyBindings:
     bindings = KeyBindings()
+    recall = CommandRecall()
+
+    @bindings.add("up", filter=~is_searching)
+    @bindings.add("down", filter=~is_searching)
+    def navigate(event: KeyPressEvent) -> None:
+        buffer = event.current_buffer
+        older = event.key_sequence[-1].key == "up"
+        # Leave an explicitly selected completion or correction menu navigable.
+        menu = buffer.complete_state
+        if menu and (menu.current_completion or completer.offered_for == buffer.text):
+            (buffer.complete_previous if older else buffer.complete_next)()
+        elif recall.move(buffer, older):
+            completer.offered_for = completer.declined_for = None
+        elif menu and not older:
+            buffer.complete_next()
 
     if sys.platform == "win32":
         @bindings.add("backspace")
@@ -165,6 +215,7 @@ def command_key_bindings(completer: CommandCompleter) -> KeyBindings:
     @bindings.add("enter")
     def submit(event: KeyPressEvent) -> None:
         if os.environ.get("MARIANA_DESKTOP") == "1" or not completer.offer(event.current_buffer):
+            recall.reset()
             event.current_buffer.validate_and_handle()
 
     @bindings.add("escape")

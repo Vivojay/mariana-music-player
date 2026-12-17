@@ -695,6 +695,7 @@ async function command(text) {
     workspace.open(target || area);
   }
   switch (cmd.toLowerCase()) {
+    case 'recall': return commandInput.manage(arg.toLowerCase() || 'status');
     case 'find': case 'f':
       if (document.body.dataset.mode !== 'flow') mode('flow', false);
       workspace.search(arg, true);
@@ -722,7 +723,7 @@ async function command(text) {
       return rows.slice(0,Math.max(1,Number(args[0]) || 20)).map((r,i) =>
         (i+1)+'. '+r.item.title+' · '+new Date(r.at).toLocaleString()).join('\n') || 'No saved plays yet.';
     }
-    case 'help': return 'karaoke help · podbean help · librivox help · add URL · feed URL · native · files · library · forward help · queue · play [#|@name] · pause · stop · next · previous · seek SECONDS · speed RATE · bookmark · fx help · dj help · speech help · clip help · sources [query] · accounts · voice · jam help · wall · strudel help · tone help · theme [NAME] · flow · console';
+    case 'help': return '↑ ↓ recall · recall status · karaoke help · podbean help · librivox help · add URL · feed URL · native · files · library · forward help · queue · play [#|@name] · pause · stop · next · previous · seek SECONDS · speed RATE · bookmark · fx help · dj help · speech help · clip help · sources [query] · accounts · voice · jam help · wall · strudel help · tone help · theme [NAME] · flow · console';
     case 'librivox': case 'lv': case 'libri': return window.MarianaLibrivox.command(args);
     case 'podbean': return window.MarianaPodbean.command(args);
     case 'jam': return window.MarianaJams.command(args);
@@ -842,7 +843,7 @@ async function command(text) {
   }
 }
 const commandInput = globalThis.MarianaCommandInput.mount({
-  input:el('cmd'), list:el('cmd-suggestions'), status:el('cmd-announcement'), historyButton:el('cmd-history'),
+  historyKey:prefsKey+'.command-history', input:el('cmd'), list:el('cmd-suggestions'), status:el('cmd-announcement'), historyButton:el('cmd-history'),
   suggest:({line,cursor,correctionsOnly}) => globalThis.MarianaCommandMatch.suggest(line,cursor,globalThis.MarianaPortableGrammar,{
     correctionsOnly, dynamic:(tokens,prefix) => globalThis.MarianaPortableValues.suggest(tokens,prefix,{queue,current,el,themes:window.MARIANA_THEMES,library:library.rows,routeNames:forwarding.names})
   })

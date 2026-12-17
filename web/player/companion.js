@@ -111,6 +111,7 @@
   };
   function finish(message) {
     lyricView?.allow(false);
+    historyAllowed=false; historyRequest++;
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
@@ -154,6 +155,31 @@
     for (const control of byId('native-library-results').querySelectorAll('button')) control.disabled = locked;
     byId('native-find-similar').disabled = locked || byId('native-find-similar').hidden;
   }
+  let historyAllowed=false, historyRequest=0;
+  async function pairedHistory(action, quiet=false) {
+    const auth=token, id=++historyRequest;
+    if (!historyAllowed) {
+      if (action==='clear') assist.forget();
+      showPending(action==='clear' ? 'Tab history cleared.' :
+        'Session recall only. Saving needs session approval with library and output sharing.');
+      return;
+    }
+    try {
+      const result=await api('recall',auth,{action});
+      if (id!==historyRequest || token!==auth || !historyAllowed) return;
+      if (action==='clear' || action==='off') assist.forget();
+      assist.restore(result.lines);
+      if (!quiet) showPending(result.message);
+    } catch (error) {
+      if (!quiet && id===historyRequest && auth===token) showPending(error.message);
+    }
+  }
+  function allowHistory(allowed) {
+    if (historyAllowed===allowed) return;
+    historyAllowed=allowed;
+    if (allowed) void pairedHistory('status',true);
+    else { historyRequest++; assist.forget(); editor.value=''; }
+  }
   function drawSession(state) {
     const status = state?.mode === 'session' ?
       (state.shareOutput ? 'Approved for this session · Command output shared' : 'Approved for this session · Command output stays in Mariana') :
@@ -161,6 +187,7 @@
     if (approval.textContent !== status) approval.textContent = status;
     sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : '';
     revoke.hidden = state?.mode !== 'session';
+    allowHistory(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
     lyricView?.allow(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
   }
   function applyBrowserAction(action, value) {
@@ -341,10 +368,10 @@
     } catch (error) { lock(false); throw error; }
     finally { submitting = false; }
   }
-  async function send(command, remember=false, libraryKey, collectionAction) {
+  async function send(command, remember=false, libraryKey, collectionAction, typed=false) {
     if (!token || busy || !command.trim()) return;
     try {
-      await submitJob('command', {command, libraryKey, collectionAction});
+      await submitJob('command', {command, libraryKey, collectionAction, remember:typed && historyAllowed});
       if (remember) assist.remember(command);
       if (editor.value.trim() === command) editor.value = '';
     } catch (error) { showPending(error.message); }
@@ -370,6 +397,11 @@
     event.preventDefault();
     const line = editor.value, auth = token;
     if (!auth || busy) return;
+    if (/^recall(?:\s|$)/i.test(line.trim())) {
+      assist.dismiss(); editor.value='';
+      await pairedHistory(line.trim().slice(6).trim().toLowerCase() || 'status');
+      return;
+    }
     const query = globalThis.MarianaLibraryView.findQuery(line);
     if (query !== null && capabilities.library) {
       assist.dismiss();
@@ -382,7 +414,7 @@
       return;
     }
     if (await assist.review()) return;
-    if (auth === token && line === editor.value) await send(line.trim(), true);
+    if (auth === token && line === editor.value) await send(line.trim(), true, undefined, undefined, true);
   };
   const service = byId('paired-service');
   if (service) {
@@ -500,6 +532,7 @@
     const auth = token;
     policyVersion++;
     revoking = true;
+    allowHistory(false);
     lyricView?.allow(false);
     revoke.disabled = true;
     try {

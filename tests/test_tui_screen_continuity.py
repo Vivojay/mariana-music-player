@@ -298,6 +298,34 @@ def test_cancel_pending_question_and_return_to_caller_only_on_explicit_close(ter
     terminal.exit("None")
 
 
+def test_restart_recalls_commands_and_restores_draft_before_submission(tmp_path, monkeypatch):
+    monkeypatch.setenv("MARIANA_DATA_DIR", str(tmp_path / "profile"))
+    for n in range(2):
+        folder = tmp_path / str(n)
+        folder.mkdir()
+        terminal = _Terminal(folder, (30, 100))
+        try:
+            terminal.start()
+            if n == 0:
+                for line in ("help", "lyrics"):
+                    terminal.run_command(line)
+                    terminal.seen_event("end " + line)
+            else:
+                terminal.send(":play 12")
+                terminal.sees("› play 12")
+                terminal.send("\x1b[A")
+                terminal.sees("› lyrics")
+                terminal.send("\x1b[A")
+                terminal.sees("› help")
+                terminal.send("\x1b[B\x1b[B")
+                terminal.sees("› play 12")
+                assert not (folder / "events").exists()
+                terminal.send("\x1b[A\r")
+                terminal.seen_event("end lyrics")
+        finally:
+            terminal.close()
+
+
 def test_palette_finds_and_recalls_without_submitting_or_losing_drafts(terminal):
     terminal.send(":seek +12s")
     terminal.sees("seek +12s")

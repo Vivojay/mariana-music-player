@@ -141,6 +141,7 @@ class NativeSession:
         self.current_cover = None
         self.stream_page = None
         self.history_page = None
+        self.recall_requested = False
         self.share_library = False
         self.library: Callable[[], Iterable[tuple[str, str, object, object]]] | None = None
         self.library_path = None
@@ -161,6 +162,23 @@ class NativeSession:
         self.browser_result = ""
         self.action_deadline = 0.0
 
+    @staticmethod
+    def _browser_history():
+        # A different file from the native prompt. A fresh reader never exposes
+        # any session-only text, even when a later invitation uses the same port.
+        from .paths import runtime_paths
+        from .terminal_history import SessionHistory
+        return SessionHistory(runtime_paths().state("terminal", "paired-history.sqlite3"))
+
+    def _recall_allowed(self):
+        return bool(self.token and self.trusted and self.share_output and self.share_library and not self.expired())
+
+    def remember_completed(self):
+        with self.lock:
+            if self.recall_requested and self._recall_allowed() and self.job and self.job["state"] == "running":
+                self._browser_history().append_string(self.job["command"])
+            self.recall_requested = False
+
     def expired(self):
         now = self.clock()
         return (self.closed or now - self.started >= SESSION_LIMIT or
@@ -172,6 +190,8 @@ class NativeSession:
                 "expirySeconds": max(0, math.ceil(SESSION_LIMIT - (self.clock() - self.started)))}
 
     def _change_policy(self, trusted, share_output=False):
+        if not (trusted and share_output):
+            self.recall_requested = False
         if not trusted:
             self.install_revocations += 1
         self.trusted = trusted
@@ -334,6 +354,15 @@ class NativeSession:
                         "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes", "voice_slots",
                         "word_timed", "state", "attribution", "plain")}
                 return 200, reply
+            if route == "recall":
+                if not self._recall_allowed():
+                    return 403, {"error": "Paired history requires session approval, shared output and library access."}
+                action = data.get("action", "status")
+                if action not in ("status", "clear", "on", "off"):
+                    return 400, {"error": "Use recall status, on, off or clear."}
+                history = self._browser_history()
+                message = history.manage(action, paired=True)
+                return 200, {"lines": history.get_strings(), "message": message}
             if route == "revoke":
                 return 200, {"session": self._change_policy(False)}
             if route == "browser-ack":
@@ -424,6 +453,8 @@ class NativeSession:
             self.library_request = request
             self.collection_request = binding
             self.control_request = intent
+            self.recall_requested = (data.get("remember") is True and self._recall_allowed()
+                                     and not intent and request is None and binding is None)
             self.job = {"id": secrets.token_hex(8), "state": "queued", "command": cmd, "output": ""}
             self.wake.set()
             return 202, {"id": self.job["id"]}
@@ -553,7 +584,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
                 self.reply(403, {})
                 return
-            if self.path not in {"/api/pair", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
+            if self.path not in {"/api/pair", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
                                  "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
                                  "/api/similarity", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
                 self.reply(404, {})
@@ -819,6 +850,8 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         try:
             write("Open this private invitation in a browser on this computer, then choose Connect.")
             write(url)
+            write("Approved tabs with library and output sharing can recall previous safe browser commands. "
+                  "Your terminal history stays private.")
             write("Type native commands normally here. Use web help for browser controls, web close to disconnect.")
             if trusted:
                 write("The invited tab may dispatch commands until you revoke approval or this session ends."
@@ -933,6 +966,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                 if intent is not None:
                     session.finish(result if isinstance(result, str) else "Control applied.", ok=not isinstance(result, str))
                 else:
+                    session.remember_completed()
                     styled = styled_console_output(output.text()).strip() if publish and text else ""
                     session.finish((text or "Command finished.") if publish else "Command finished in the terminal.",
                                    styled=styled if "\x1b[" in styled else "")
