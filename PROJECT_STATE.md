@@ -3,6 +3,8 @@
 
 # Mariana project state
 
+The [dev-7 integration plan](docs/DEV_7_INTEGRATION.md) tracks the proposed development target, source history and promotion checks.
+
 The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) records the subsequent PR #88 source, accepted Windows playback scenarios, new source changes and pending release qualifications. The dated release record below refers to the published Windows preview.
 
 ## Document purpose
