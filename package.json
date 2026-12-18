@@ -60,6 +60,17 @@
     "vitest": "4.1.12",
     "wait-on": "latest"
   },
+  "overrides": {
+    "@electron/rebuild@4.2.0": {
+      "node-gyp": "13.2.0"
+    },
+    "node-gyp@13.2.0": {
+      "tar": "8.1.9"
+    },
+    "app-builder-lib@26.15.3": {
+      "tar": "8.1.9"
+    }
+  },
   "build": {
     "appId": "io.github.vivojay.mariana",
     "productName": "Mariana",
