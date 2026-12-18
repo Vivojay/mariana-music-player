@@ -171,7 +171,7 @@ def test_catalogue_mapping_uses_existing_services_without_auto_play(monkeypatch)
     assert episode.resolver_data["catalogue_id"] == "circle-round"
     station = main._catalogue_choices("groove-salad", cancelled)[0]
     assert station.resolver_data == {
-        "station_id": "station-id", "endpoints": radio.endpoints.return_value, "catalogue_id": "groove-salad",
+        "station_id": "somafm-groove-salad", "endpoints": radio.endpoints.return_value, "catalogue_id": "groove-salad",
     }
     assert station.source == MediaSource.RADIO and station.capabilities.live
     assert not station.capabilities.finite and not station.capabilities.downloadable
@@ -185,8 +185,20 @@ def test_malformed_catalogue_identity_is_unavailable(monkeypatch, catalogue_id):
     assert main._discovery_unavailable(media) == "Unverified catalogue source"
 
 
-def test_station_without_station_identity_never_calls_radio(monkeypatch):
+def test_bundled_endpoint_needs_no_station_lookup(monkeypatch):
     entry = replace(main.ENTERTAINMENT_ENTRIES["groove-salad"], station_id=None, endpoint="https://radio.example/live")
+    radio = Mock()
+    monkeypatch.setattr(main, "ENTERTAINMENT_ENTRIES", {entry.id: entry})
+    monkeypatch.setattr(main, "RADIO", radio)
+    station, = main._catalogue_choices(entry.id, lambda: False)
+    assert station.original_uri == entry.endpoint
+    assert station.resolver_data["endpoints"] == [entry.endpoint]
+    assert station.capabilities.live
+    radio.get.assert_not_called()
+
+
+def test_station_without_station_identity_never_calls_radio(monkeypatch):
+    entry = replace(main.ENTERTAINMENT_ENTRIES["groove-salad"], station_id=None, endpoint=None)
     radio = Mock()
     monkeypatch.setattr(main, "ENTERTAINMENT_ENTRIES", {entry.id: entry})
     monkeypatch.setattr(main, "RADIO", radio)

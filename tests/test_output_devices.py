@@ -426,3 +426,24 @@ def test_output_factory_failure_before_stream_creation_and_close_finally():
     with pytest.raises(OSError, match="stop failed"):
         controller._close_output_stream(StopFailure())
     assert calls == ["stop", "close"]
+
+
+def test_required_host_rejects_absent_or_ambiguous_output(monkeypatch):
+    audio = AudioBackend([*DEVICES, DEVICES[2].copy()], ["MME", "Windows WASAPI"])
+    monkeypatch.setattr(output_devices, "_windows_default_endpoint", lambda: ("endpoint", "JBL FLIP 5 Stereo"))
+    with pytest.raises(OutputDeviceError, match="through ASIO"):
+        default_output_device(audio, required_hostapi="ASIO")
+    with pytest.raises(OutputDeviceError, match="no confirmed playback route"):
+        default_output_device(audio, required_hostapi="Windows WASAPI", prefer_system_mapper=True)
+
+
+def test_required_host_uses_its_own_default_and_refuses_inputs(monkeypatch):
+    audio = AudioBackend(DEVICES, ["MME", "Windows WASAPI"], default_index=1)
+    apis = [{"name": "MME", "default_output_device": 1}, {"name": "Windows WASAPI", "default_output_device": 2}]
+    monkeypatch.setattr(output_devices, "_windows_default_endpoint", lambda: None)
+    monkeypatch.setattr(audio, "query_hostapis", lambda index=None: apis if index is None else apis[index])
+    route = default_output_device(audio, required_hostapi="windows wasapi")
+    assert (route.index, route.name, route.hostapi) == (2, "JBL FLIP 5 Stereo", "Windows WASAPI")
+    apis[1]["default_output_device"] = 3
+    with pytest.raises(OutputDeviceError, match="default output for Windows WASAPI is unavailable"):
+        default_output_device(audio, required_hostapi="Windows WASAPI")

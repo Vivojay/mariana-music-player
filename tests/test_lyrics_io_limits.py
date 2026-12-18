@@ -130,7 +130,7 @@ def test_declared_oversize_is_rejected_without_reading_body(monkeypatch):
 
 def test_404_still_falls_back_to_search_and_closes_both_streams():
     missing = StreamResponse([], status=404)
-    found = StreamResponse([b'[{"id":2,"syncedLyrics":"[00:01]Words"}]'])
+    found = StreamResponse([b'[{"id":2,"trackName":"Song","artistName":"Artist","syncedLyrics":"[00:01]Words"}]'])
     result = LRCLIBClient(session=Session(missing, found)).find(
         TrackIdentity(IdentityStatus.IDENTIFIED, title="Song", artist="Artist"),
     )
@@ -156,7 +156,7 @@ def test_stream_read_deadline_limits_slow_chunked_payloads(monkeypatch):
     monkeypatch.setattr("mariana.identity.time.monotonic", lambda: next(times))
     response = StreamResponse([b"{", b"}"])
     with pytest.raises(requests.Timeout, match="time limit"):
-        LRCLIBClient(session=Session(response), timeout=2)._get("get", {})
+        LRCLIBClient(session=Session(response), timeout=2)._get_one("get", {})
     assert response.closed
 
 

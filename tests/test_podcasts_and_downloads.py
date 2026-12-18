@@ -358,7 +358,7 @@ def test_media_download_redacts_provider_logs_before_legacy_reporting(monkeypatc
     [
         (OSError("CERTIFICATE_VERIFY_FAILED: self-signed certificate"), None, "trusted root certificate"),
         (RuntimeError("Sign in to confirm you're not a bot"), None, "youtube auth set firefox"),
-        (RuntimeError("Sign in to confirm you're not a bot"), "edge:Default", "edge:Default"),
+        (RuntimeError("Sign in to confirm you're not a bot"), "edge:Default", "youtube auth test"),
     ],
 )
 def test_media_download_classifies_actionable_failures(error, profile, expected):

@@ -254,7 +254,7 @@ def test_browser_profile_and_runtime_options(monkeypatch):
     ("detail", "profile", "expected"),
     [
         ("Sign in to confirm you're not a bot", None, "youtube auth set firefox"),
-        ("cookies-from-browser failed", "edge:Default", 'rejected browser profile "edge:Default"'),
+        ("cookies-from-browser failed", "edge:Default", "youtube auth test"),
         ("HTTP Error 429: Too Many Requests", None, "rate-limited"),
         ("CERTIFICATE_VERIFY_FAILED", None, "certificate is not trusted"),
     ],

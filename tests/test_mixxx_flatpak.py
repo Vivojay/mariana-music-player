@@ -24,6 +24,25 @@ class MixxxFlatpakTests(unittest.TestCase):
                                                  "@@", str(a.resolve()), str(b.resolve()), "@@"])
         self.assertEqual(provider.command([]), [str(self.binary), "run", flatpak.STABLE])
 
+    def test_external_launcher_failure_preserves_playback_until_retry(self):
+        session = dj.DJSession(self.root)
+        provider = flatpak.FlatpakMixxx(self.binary)
+        with (
+            patch.object(dj, "find_external_app", return_value=provider),
+            patch.object(dj.subprocess, "Popen") as launch,
+            patch.object(session, "_transport") as transport,
+            patch.object(session, "_close_output") as close,
+        ):
+            launch.return_value.wait.side_effect = [2, subprocess.TimeoutExpired("flatpak", 0.4)]
+            with self.assertRaisesRegex(ValueError, "Flatpak could not open Mixxx"):
+                session.command(["mixxx", "external"])
+            transport.assert_not_called()
+            close.assert_not_called()
+            self.assertIn("Opened Mixxx", session.command(["mixxx", "external"]))
+            self.assertEqual(launch.call_args.args[0], provider.command([]))
+            transport.assert_called_once_with("pause", "ALL")
+            close.assert_called_once_with()
+
     def test_autoconnect_rejects_stock_without_interrupting_mariana_decks(self):
         session = dj.DJSession(self.root)
         with (patch.object(dj.subprocess, "Popen") as launch,

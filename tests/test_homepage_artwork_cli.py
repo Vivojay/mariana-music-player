@@ -238,7 +238,7 @@ def test_home_commands_keep_startup_visibility_and_network_consent_independent(m
 
     assert saved[0]["homepage"] == {"show on startup": False, "online content": False}
     assert saved[1]["homepage"] == {"show on startup": False, "online content": True}
-    assert "Mariana Home" in "\n".join(printed)
+    assert "Home · Online discovery off" in "\n".join(printed)
 
 
 def test_discovery_setting_writes_roll_back_live_and_persisted_state(monkeypatch, tmp_path):

@@ -37,7 +37,7 @@ def test_packaged_app_contains_both_media_tool_manifests():
     assert 'tools" / "manifest.json' in spec
     assert 'tools" / "bootstrap-manifest.json' in spec
     assert {"tools/manifest.json", "tools/bootstrap-manifest.json", "tray-icon.png"} <= resources
-    assert {"from": "res/welcome_banner.png", "to": "tray-icon.png"} in resource_entries
+    assert {"from": "res/mariana-wave.png", "to": "tray-icon.png"} in resource_entries
 
 
 def test_packaged_app_contains_public_discord_presence_contract():

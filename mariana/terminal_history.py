@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+import threading
 import time
 import unicodedata
 from collections import deque
@@ -15,6 +16,7 @@ from prompt_toolkit.history import History
 from .paths import runtime_paths
 
 _LIMIT = 100
+_WRITE_LOCK = threading.Lock()
 # Persist only known commands with non-sensitive, closed/numeric operands.
 # Saving plain music searches requires a separate opt-in.
 _SAVEABLE = re.compile(
@@ -86,7 +88,7 @@ class SessionHistory(History):
         if create:
             self.path.parent.mkdir(parents=True, exist_ok=True)
         uri = self.path.resolve().as_uri() + ("?mode=rwc" if create else "?mode=rw")
-        return sqlite3.connect(uri, uri=True, timeout=.25)
+        return sqlite3.connect(uri, uri=True, timeout=2.0 if create else .25)
 
     @staticmethod
     def _prepare(db):
@@ -126,7 +128,7 @@ class SessionHistory(History):
     def _configure(self, enabled=None, searches=False):
         self.error = ""
         try:
-            with closing(self._connect(create=True)) as db, db:
+            with _WRITE_LOCK, closing(self._connect(create=True)) as db, db:
                 self._prepare(db)
                 if enabled is not None:
                     db.execute("UPDATE preference SET enabled=? WHERE id=1", (int(enabled),))
@@ -183,7 +185,8 @@ class SessionHistory(History):
         if not ordinary and not _search(line):
             return
         try:
-            with closing(self._connect(create=True)) as db, db:
+            with _WRITE_LOCK, closing(self._connect(create=True)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
                 self._prepare(db)
                 db.execute("INSERT OR REPLACE INTO recent (line, entered) SELECT ?, ? "
                            "FROM preference p JOIN recall_options o ON o.id=p.id "

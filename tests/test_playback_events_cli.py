@@ -38,7 +38,8 @@ class PlaybackEventsStub:
         self.clear_calls += 1
         return True
 
-    def aggregate(self, stable_id, *, bin_seconds, scaling):
+    def aggregate(self, stable_id, *, bin_seconds, scaling, seeks_only):
+        assert seeks_only is True
         self.aggregate_calls.append((stable_id, bin_seconds, scaling))
         return [
             {

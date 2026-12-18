@@ -215,3 +215,31 @@ def test_installed_rsgain_scans_real_album_without_mutating_media(tmp_path):
     assert loud["track_peak"] == pytest.approx(.20, abs=.006)
     assert quiet["album_gain_db"] is not None and quiet["album_gain_db"] == loud["album_gain_db"]
     assert before == [(path.stat().st_mtime_ns, path.read_bytes()) for path in tracks]
+
+
+def test_malformed_scan_rows_do_not_replace_valid_gain(tmp_path):
+    track = tmp_path / "song.wav"
+    tsv = "File\tTrack Gain\tTrack Peak\nsong.wav\t-3.5\t0.6\n\t-5\t0.8\nsong.wav\t-8\n"
+    results = parse_rsgain_output(tsv, [track])
+    assert results == {str(track.resolve()): {
+        "track_gain_db": -3.5, "track_peak": 0.6, "album_gain_db": None, "album_peak": None,
+    }}
+    quiet = profile_from_tags("song", {"replaygain_track_gain": "-3.5 dB"})
+    assert effective_gain_db(quiet, ReplayGainMode.TRACK) == -3.5
+
+
+def test_duplicate_names_cannot_share_gain_when_only_one_rescan_succeeds(tmp_path, monkeypatch):
+    first, second = ((tmp_path / folder / "song.wav").resolve() for folder in ("first", "second"))
+    analyzer = RSGainAnalyzer()
+    calls = []
+
+    def scan(_exe, paths, album):
+        calls.append((paths, album))
+        if paths == [second]:
+            return {str(second): {"track_gain_db": -4.0}}, None
+        return {}, None
+
+    monkeypatch.setattr(analyzer, "resolve", lambda: "fixture")
+    monkeypatch.setattr(analyzer, "_scan", scan)
+    assert analyzer.analyze([first, second, first]) == {str(second): {"track_gain_db": -4.0}}
+    assert calls == [([first, second], False), ([first], False), ([second], False)]

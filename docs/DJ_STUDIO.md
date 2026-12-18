@@ -58,11 +58,12 @@ dj close
 | `dj crossfade 50`, `dj crossfade 100 4` | Sets the equal-power crossfader immediately or ramps to its new position over the specified seconds. Full left is A, full right is B. Reduce deck gain if the sum clips. |
 | `dj record start [FILE.wav]`, `dj record stop` | Records the two-deck master after gains and crossfading, including audible silence, to 48 kHz 16-bit stereo PCM. Choose a new filename or use the suggested destination in Mariana's data directory. Stop before the WAV approaches 4 GiB, about six hours. |
 | `dj status` | Shows source, play state, position, duration, gain, rate, loop, cues, crossfade, master peak in dBFS, clipped sample frames, recording and output timing warnings. |
-| `dj mixxx` | Opens Mixxx with the loaded files in A/B order. When Mixxx is missing, the host offers to install it and continues the same command after setup. Mariana pauses its decks and releases their output once Mixxx launches. Finish an active DJ recording before switching. |
+| `dj mixxx` | Connects to the Mariana Decks companion. Use `dj mixxx external` to launch standalone Mixxx. |
+| `dj mixxx external` | Opens Mixxx with the loaded files in A/B order. When Mixxx is missing, the host offers to install it and continues the same command after setup. Mariana pauses its decks and releases their output once Mixxx launches. Finish an active DJ recording before switching. |
 
 ### First use of Mixxx
 
-Enter `dj mixxx` at the Mariana prompt. If Mixxx is already installed, Mariana opens it with the loaded deck files. If setup is needed, the host shows the installer and offers the following choices.
+For standalone Mixxx, enter `dj mixxx external` at the Mariana prompt. If Mixxx is already installed, Mariana opens it with the loaded deck files. If setup is needed, the host shows the installer and offers the following choices.
 
 - Enter **y** to use the default locations.
 - Paste a full path directly, with or without quotation marks. If both locations are supported, choose **download**, **install**, or **both** to say how to use it. Review the locations and answer **y** before installation starts.
@@ -96,7 +97,7 @@ A native install needs a configured source that supplies Mixxx and permission to
 
 When the direct MSI request returns HTTP 403, Mariana asks an available WinGet client to download the same Mixxx 2.5.6 x64 package. WinGet can reach the same publisher server, so a server-side refusal can affect both downloads. Mariana checks the pinned SHA-256 before running Windows Installer and keeps the folders you approved.
 
-If the automatic download still fails, leave the Mariana prompt open. On a supported x64 host, the default WinGet install can also offer a verified local MSI when it returns an HTTP download error such as 403. Visit the official Mixxx download page in your browser and save `mixxx-2.5.6-win64.msi`. If you saved it in the package folder you selected, press Enter at the recovery prompt. If you saved it elsewhere, paste the full path to the MSI on the host. Mariana verifies the file and resumes the original `dj mixxx` command. Enter `cancel` to return to Mariana. [Mixxx downloads](https://mixxx.org/download/) · [WinGet download command](https://learn.microsoft.com/en-us/windows/package-manager/winget/download)
+If the automatic download still fails, leave the Mariana prompt open. On a supported x64 host, the default WinGet install can also offer a verified local MSI when it returns an HTTP download error such as 403. Visit the official Mixxx download page in your browser and save `mixxx-2.5.6-win64.msi`. If you saved it in the package folder you selected, press Enter at the recovery prompt. If you saved it elsewhere, paste the full path to the MSI on the host. Mariana verifies the file and resumes the original `dj mixxx external` command. Enter `cancel` to return to Mariana. [Mixxx downloads](https://mixxx.org/download/) · [WinGet download command](https://learn.microsoft.com/en-us/windows/package-manager/winget/download)
 
 [Mixxx downloads](https://mixxx.org/download/) · [Windows package manifest](https://github.com/microsoft/winget-pkgs/blob/master/manifests/m/Mixxx/Mixxx/2.5.6/Mixxx.Mixxx.installer.yaml) · [Homebrew cask](https://formulae.brew.sh/cask/mixxx)
 

@@ -51,6 +51,9 @@ def run_release_picker(
     operation = arguments[0].casefold()
     if operation == "picks":
         snapshot = home.snapshot()
+        if not snapshot.get("online_enabled"):
+            write("Use home online enable before looking up online releases.")
+            return []
         terms = [term.casefold() for term in arguments[1:]]
         cards = [
             item for section in snapshot["sections"]

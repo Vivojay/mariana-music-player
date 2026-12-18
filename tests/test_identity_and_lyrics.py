@@ -1,3 +1,4 @@
+import time
 from array import array
 from pathlib import Path
 
@@ -212,7 +213,7 @@ def test_identification_and_lyrics_are_persistently_cached(tmp_path: Path, monke
                 plain="words",
                 provider="LRCLIB",
                 provider_id="1",
-                retrieved_at=10,
+                retrieved_at=int(time.time()),
                 identity_confidence=0.91,
             )
 

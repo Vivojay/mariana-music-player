@@ -505,7 +505,7 @@ or `clip export "my clip.wav"` to save audio. For YouTube or YouTube Music, `cli
 
 ### DJ studio
 
-`dj mixxx` opens Mixxx and offers guided installation if it is missing. On the native host, enter **y** for the defaults, enter **folders** to choose directories, or paste an absolute folder path directly. When both locations are available, select **download**, **install**, or **both** for the pasted path. After confirmation, Mariana continues the original command in the current session. If the Windows x64 MSI download fails, the host can supply a verified installer from the official Mixxx download page and continue with the same folders.
+`dj mixxx` connects to Mariana Decks. Use `dj mixxx external` to send the loaded local tracks to standalone Mixxx in deck order. Mariana offers guided installation if standalone Mixxx is missing. On the native host, enter **y** for the defaults, enter **folders** to choose directories, or paste an absolute folder path directly. When both locations are available, select **download**, **install**, or **both** for the pasted path. After confirmation, Mariana continues the original command in the current session. If the Windows x64 MSI download fails, the host can supply a verified installer from the official Mixxx download page and continue with the same folders.
 
 On a Mac, the wizard supports Homebrew and a verified publisher disk image. On Linux, a system package manager controls its package cache and installation paths. In the standalone browser or phone Console, `dj mixxx` opens Mariana’s portable mixer. Apple Watch and Wear OS offer stream playback. See the [installation and device matrix](docs/DJ_STUDIO.md#first-use-of-mixxx).
 

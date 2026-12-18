@@ -43,7 +43,8 @@ def test_http_retry_option_detection_is_version_aware(monkeypatch):
         lambda *_args, **_kwargs: type(
             "Result",
             (),
-            {"stdout": "reconnect_max_retries respect_retry_after", "stderr": "reconnect_delay_total_max"},
+            {"stdout": "  -reconnect_max_retries <int>\n  -respect_retry_after <bool>",
+             "stderr": "  -reconnect_delay_total_max <int>\nrequest_size mentioned in prose"},
         )(),
     )
     assert playback._ffmpeg_http_options("new-ffmpeg") == {

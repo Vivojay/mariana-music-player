@@ -406,3 +406,33 @@ def test_library_loudness_album_cache_no_results_and_schedule_modes(tmp_path):
         assert catalog.process_jobs("loudness", owner="coverage") == 1
     finally:
         database.close()
+
+
+def test_recording_credit_and_performed_work_credits_stay_separate():
+    recording = {
+        "artist-credit": [{"name": "One", "joinphrase": " & "}, {"artist": {"name": "Two"}}],
+        "genres": [{"name": "Folk"}, {"name": "Folk"}, {"name": "Rock", "count": -1}, {}],
+        "relations": [
+            {"type": "performance", "work": {"title": "Intro", "relations": [
+                {"type": "composer", "artist": {"name": "A"}},
+                {"type": "composer", "artist": {"name": "A"}},
+                {"type": "lyricist", "target-credit": "B", "artist": {"name": "Other"}},
+                {"type": "writer"}, {"type": "unknown", "target-credit": "Ignored"},
+            ]}},
+            {"type": "performance", "work": {"title": "Finale", "relations": [
+                {"type": "composer", "target-credit": "A"}, {"type": "writer", "target-credit": "C"},
+            ]}},
+            {"type": "cover", "work": {"title": "Elsewhere"}},
+            {"type": "performance"},
+        ],
+    }
+    identity = {"status": "identified", "metadata": {"musicbrainz": recording}}
+    assert library_module._musicbrainz_details(identity) == {
+        "musicbrainz_recording_artist": "One & Two", "musicbrainz_genres": "Folk",
+        "musicbrainz_composer": "A (Intro), A (Finale)", "musicbrainz_lyricist": "B (Intro)",
+        "musicbrainz_songwriter": "C (Finale)",
+    }
+    assert library_module._musicbrainz_details({**identity, "status": "unidentified"}) == {}
+    assert library_module._musicbrainz_details({"status": "identified"}) == {}
+    recording["relations"] = recording["relations"][:1]
+    assert library_module._musicbrainz_details(identity)["musicbrainz_composer"] == "A"

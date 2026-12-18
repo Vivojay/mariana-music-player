@@ -190,8 +190,8 @@ class FacadeController:
     def seek(self, value, *, origin="system"):
         self.calls.append(("seek", value, origin))
 
-    def set_volume(self, value):
-        self.calls.append(("volume", value))
+    def set_volume(self, value, *, percent=False):
+        self.calls.append(("volume", value, percent))
 
     def set_muted(self, value):
         self.calls.append(("mute", value))
@@ -218,6 +218,7 @@ def test_player_adapter_and_action_errors(monkeypatch):
     assert facade.player.is_playing()
     facade.player.set_time(1250)
     facade.player.audio_set_volume(35)
+    assert ("volume", 35, True) in controller.calls
     facade.player.audio_set_mute(1)
     facade.current_media = None
     with pytest.raises(PlaybackError, match="No media"):

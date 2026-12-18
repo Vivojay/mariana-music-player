@@ -441,9 +441,10 @@ def test_queue_action_only_appends_and_play_does_not_replace_queue(monkeypatch):
     assert queue.mock_calls == [("add", (media,), {})]
     supervisor.play.assert_not_called()
     queue.reset_mock()
+    queue.state.return_value = {"repeat_mode": "off"}
     main._apply_discovery_selection(media, "play")
     supervisor.play.assert_called_once_with(media, origin="desktop")
-    assert not queue.mock_calls
+    assert queue.mock_calls == [("state", (), {})]
 
 
 @pytest.mark.parametrize("intent", ["queue", "play"])

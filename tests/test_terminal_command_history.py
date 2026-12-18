@@ -158,3 +158,17 @@ def test_paired_recall_is_distinct_and_requires_all_grants(tmp_path):
         assert restored()[1]["lines"] == ["play 4"]
         assert restored("clear")[1]["lines"] == []
         assert host.get_strings() == ["lyrics"]
+
+
+def test_simultaneous_readers_preserve_each_saved_command(tmp_path):
+    path = tmp_path / "shared.sqlite3"
+
+    def save(start):
+        history = SessionHistory(path)
+        for index in range(start, start + 10):
+            history.append_string(f"seek {index}s")
+            assert not history.error
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(save, (1, 11, 21, 31)))
+    assert set(SessionHistory(path).get_strings()) == {f"seek {index}s" for index in range(1, 41)}

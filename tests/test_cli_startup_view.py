@@ -35,7 +35,8 @@ def test_direct_launch_owns_the_terminal_until_shutdown(monkeypatch, direct):
     monkeypatch.setattr(main, "prompt_text", lambda: "")
     monkeypatch.setattr(command_prompt, "read_command", lambda _prompt, **_options: events.append("prompt") or "quit")
 
-    def process(command):
+    def process(command, *, native_terminal):
+        assert native_terminal is True
         assert main.COMMAND_BUSY.is_set()
         events.append(command)
         return False

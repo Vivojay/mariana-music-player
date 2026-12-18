@@ -161,6 +161,7 @@ def test_runtime_reconfiguration_rebinds_artwork_and_applies_independent_setting
     monkeypatch.setattr(main, "load_user_settings", lambda: settings)
     monkeypatch.setattr(main, "HOMEPAGE", homepage)
     monkeypatch.setattr(main, "ARTWORK", artwork)
+    monkeypatch.setattr(main.ONLINE_LOUDNESS, "observe", lambda media, _resolved: deliveries.append(("loudness", media)))
     monkeypatch.setattr(main, "_ARTWORK_SINK_REMOVE", lambda: order.append("detached"))
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_REMOVERS", [])
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_GENERATION", None)
@@ -175,14 +176,16 @@ def test_runtime_reconfiguration_rebinds_artwork_and_applies_independent_setting
     monkeypatch.setattr(main.vas, "configure", lambda **_kwargs: setattr(main.vas, "controller", replacement))
     monkeypatch.setattr(main.YT_query, "configure", lambda **_kwargs: None)
     monkeypatch.setattr(main, "IDENTITY", SimpleNamespace(fpcalc_bin=None))
-    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(ffmpeg_bin=None, fpcalc_bin=None, rsgain=None))
+    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(ffmpeg_bin=None, fpcalc_bin=None, rsgain=None, loudness=object()))
     monkeypatch.setattr(main, "check_runtime", lambda *_args: SimpleNamespace(errors=[]))
     for name in ("MEDIA_TOOLS", "RUNTIME_REPORT", "FATAL_ERROR_INFO", "AUTOPLAY_ENABLED", "visible", "loglevel", "DEFAULT_EDITOR"):
         monkeypatch.setattr(main, name, getattr(main, name))
 
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_REMOVE", None)
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_GENERATION", None)
     main.refresh_runtime_configuration()
-    assert order == ["equalizer", "attached", "attached", "detached", "attached"]
-    assert len(active_callbacks) == 3
+    assert order == ["attached", "equalizer", "attached", "attached", "detached", "attached"]
+    assert len(active_callbacks) == 4
     assert artwork.clear_calls == 1 and artwork.enabled_calls == [True]
     assert homepage.configure_calls == [(False, True)]
     assert homepage.refresh_calls == 0
@@ -191,19 +194,26 @@ def test_runtime_reconfiguration_rebinds_artwork_and_applies_independent_setting
     order.clear()
     main.refresh_runtime_configuration()
     assert order == [
-        "equalizer", "detached", "detached", "attached", "attached", "detached", "attached",
+        "detached", "attached", "equalizer", "detached", "detached", "attached", "attached", "detached", "attached",
     ]
-    assert len(active_callbacks) == 3 and len(all_callbacks) == 6
+    assert len(active_callbacks) == 4 and len(all_callbacks) == 8
     media = MediaRef(MediaSource.LOCAL, "C:/fixture/movie.mp4")
     for callback in previous_callbacks:
         callback(media, None)
     assert deliveries == []
     for callback in active_callbacks:
         callback(media, None)
-    assert sorted(deliveries) == [("artwork", media), ("resume", media), ("video", media)]
+    assert sorted(deliveries) == [("artwork", media), ("loudness", media), ("resume", media), ("video", media)]
 
     # Detaching video/resume must not tear down the independent artwork observer.
     main._disconnect_video_controller()
+    assert len(active_callbacks) == 2
+    deliveries.clear()
+    for callback in all_callbacks:
+        callback(media, None)
+    assert deliveries == [("loudness", media), ("artwork", media)]
+    main._disconnect_online_audio()
+    main._disconnect_online_audio()
     assert len(active_callbacks) == 1
     deliveries.clear()
     for callback in all_callbacks:
@@ -238,12 +248,12 @@ def test_startup_visibility_never_implies_network_consent(monkeypatch, startup, 
     monkeypatch.setattr(main, "LIBRARY_SERVICE", SimpleNamespace(start=lambda **_kwargs: None))
     monkeypatch.setattr(main, "save_user_data", lambda: None)
     monkeypatch.setattr(main, "mainprompt", lambda: None)
-    monkeypatch.setattr(main, "showbanner", lambda: None)
-    monkeypatch.setattr(main, "_print_homepage", printed.append)
+    monkeypatch.setattr(main, "showbanner", lambda *, compact: None)
+    monkeypatch.setattr(main, "_print_home_summary", lambda value, *, startup: printed.append((value, startup)))
     monkeypatch.setattr(main, "USER_DATA", {"default_user_data": {"stats": {"log_ins": 0}}})
 
     main.run()
     assert homepage.refresh_calls == int(online)
-    assert len(printed) == int(startup and visible and not desktop_enabled)
+    assert printed == ([(homepage.snapshot(), True)] if startup and visible and not desktop_enabled else [])
     assert ("homepage", homepage.snapshot()) in emitted
     assert ("artwork", projection.to_dict()) in emitted

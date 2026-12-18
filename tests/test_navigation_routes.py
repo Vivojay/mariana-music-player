@@ -138,6 +138,9 @@ def test_blocked_find_selection_does_not_replace_the_active_context(monkeypatch,
         NavigationEntry(scene.media[2], scene.media[2].stable_id, 3, "Current", NavigationScope.LIBRARY),
     ), 0, "previous results")
     monkeypatch.setattr(main, "_NAVIGATION_CONTEXT", previous)
+    paths = list(main._sound_files)
+    paths[3] = "Blocked result.mp3"
+    monkeypatch.setattr(main, "_sound_files", paths)
     monkeypatch.setattr(main, "_sound_files_names_enumerated", [(4, "Blocked result")])
 
     def refuse(_media):

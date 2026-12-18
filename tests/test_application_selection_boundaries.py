@@ -210,6 +210,7 @@ def test_result_playback_preserves_selection_identity_and_rejects_missing_media(
         from pathlib import Path
 
         Path(media.original_uri).unlink()
+    monkeypatch.setattr(main.vas.controller, "crossfade_seconds", 0)
     local, indexed, supervisor, stop = Mock(), Mock(), Mock(), Mock()
     monkeypatch.setattr(main, "_library_song_index", lambda _: 7 if kind == "indexed" else None)
     monkeypatch.setattr(main, "local_play_commands", indexed)

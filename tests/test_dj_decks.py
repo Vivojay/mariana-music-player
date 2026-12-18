@@ -161,6 +161,27 @@ def test_device_failure_keeps_decks_paused_and_creates_no_empty_file(session, tm
 
 
 
+def test_companion_handoff_keeps_local_audio_on_failure_and_retries_in_order(session, monkeypatch):
+    seen = []
+
+    def connect(sources):
+        seen.append(sources)
+        if len(seen) == 1:
+            raise ValueError("Bridge unavailable")
+        return "Connected"
+
+    monkeypatch.setattr("mariana.mixxx_companion.connect", connect)
+    monkeypatch.setattr("mariana.dj.find_external_app", lambda _: pytest.fail("implicit stock fallback"))
+    session.command(["play", "A"])
+    stream = session.output
+    with pytest.raises(ValueError, match="Bridge unavailable"):
+        session.command(["mixxx"])
+    assert session.output is stream and not stream.closed and session.decks["A"].playing
+    assert session.command(["mixxx"]) == "Connected"
+    assert seen == [[session.decks["A"].source, session.decks["B"].source]] * 2
+    assert stream.closed and session.output is None
+
+
 def test_mixxx_handoff_passes_audio_in_deck_order_and_releases_output(session, tmp_path, monkeypatch):
     executable = tmp_path / "mixxx"
     executable.touch()
@@ -169,7 +190,7 @@ def test_mixxx_handoff_passes_audio_in_deck_order_and_releases_output(session, t
     monkeypatch.setattr("mariana.dj.subprocess.Popen", lambda args, **kw: seen.extend(args))
     session.command(["play", "A"])
     stream = session.output
-    session.command(["mixxx"])
+    session.open_external_mixxx()
     assert seen == [str(executable), str(session.decks["A"].source), str(session.decks["B"].source)]
     assert stream.closed and session.output is None
     assert not any(deck.playing for deck in session.decks.values())

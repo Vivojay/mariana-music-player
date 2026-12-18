@@ -410,7 +410,7 @@ def test_play_vas_media_handles_invalid_type(monkeypatch):
 def test_progress_length_seek_and_volume_transition(monkeypatch):
     player = PlaybackPlayer(length=90_000)
     volumes = []
-    player.audio_set_volume = lambda value: volumes.append(value)
+    monkeypatch.setattr(main.vas.controller, "set_volume", volumes.append)
     monkeypatch.setattr(main.vas, "player", player)
     monkeypatch.setattr(main, "currentsong", "track.mp3")
     monkeypatch.setattr(main, "currentsong_length", None)
@@ -422,16 +422,18 @@ def test_progress_length_seek_and_volume_transition(monkeypatch):
     monkeypatch.setattr(main, "ismuted", False)
     monkeypatch.setattr(main.time, "sleep", lambda _seconds: None)
     main.voltransition(initial=0, final=1, transition_time=0)
-    assert volumes[0] == 0
-    assert volumes[-1] == 100
+    assert volumes == [1.0]
 
 
 def test_volume_transition_helper_does_not_spawn_a_frozen_app(monkeypatch):
     captured = []
-    monkeypatch.setattr(main, "cached_volume", 0.75)
-    monkeypatch.setattr(main, "voltransition", lambda **kwargs: captured.append(kwargs))
-    main.vol_trans_process_spawn()
-    assert captured == [{"initial": 0.75, "final": 0, "disablecaching": True}]
+    monkeypatch.setattr(main.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(main.sp, "Popen", lambda *_a, **_k: pytest.fail("unexpected child process"))
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: SimpleNamespace(session_id="playing"))
+    monkeypatch.setattr(main.vas.controller, "fade_pause", lambda pause, **opts: captured.append((pause, opts)))
+    main.voltransition(initial=0.75, final=0, pause_at_end=True)
+    assert captured == [(True, {"seconds": 0.2, "session_id": "playing", "origin": "cli",
+                               "progress": None, "start_volume": 0.75})]
 
 
 def test_play_pause_stop_and_fade_transitions(monkeypatch):
@@ -444,7 +446,7 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(
         PlaybackState.PLAYING if main.isplaying else PlaybackState.PAUSED, media=media,
     ))
-    monkeypatch.setattr(main, "voltransition", lambda **kwargs: transitions.append(kwargs))
+    monkeypatch.setattr(main.vas.controller, "fade_pause", lambda pause, **kwargs: transitions.append(pause))
     monkeypatch.setattr(main, "purge_old_lyrics_if_exist", lambda: actions.append("purge"))
     monkeypatch.setattr(main, "IPrint", lambda *_a, **_k: None)
     monkeypatch.setattr(main, "currentsong", "track.mp3")
@@ -460,7 +462,7 @@ def test_play_pause_stop_and_fade_transitions(monkeypatch):
     main.stopsong()
     assert main.currentsong is None
     assert actions[-2:] == ["stop", "purge"]
-    assert transitions
+    assert transitions == [True, False, True]
 
 
 def test_failed_pause_and_reset_name_the_loaded_track(monkeypatch):
@@ -702,7 +704,7 @@ def test_clear_terminal_erases_screen_scrollback_and_homes_cursor(monkeypatch, c
 
     calls = []
     monkeypatch.setattr(main, "clear_terminal", lambda: calls.append("clear"))
-    monkeypatch.setattr(main, "showbanner", lambda: calls.append("banner"))
+    monkeypatch.setattr(main, "showbanner", lambda *, compact: calls.append("banner" if compact else "full"))
     monkeypatch.setattr(main, "visible", True)
     main.process("cls")
     assert calls == ["clear", "banner"]
@@ -798,7 +800,7 @@ def test_mainprompt_clears_busy_state_after_interrupt_and_exit(monkeypatch):
 
     monkeypatch.setattr("builtins.input", prompt)
     monkeypatch.setattr(main, "visible", True)
-    monkeypatch.setattr(main, "process", lambda command: False if command == "quit" else None)
+    monkeypatch.setattr(main, "process", lambda command, *, native_terminal: False if command == "quit" and native_terminal else None)
     monkeypatch.setattr(main, "exitplayer", lambda: printed.append("exit"))
     monkeypatch.setattr(main, "IPrint", lambda value="", **_kwargs: printed.append(value))
     main.mainprompt()
@@ -888,9 +890,9 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
     monkeypatch.setattr(main.vas, "set_media", lambda **kwargs: events.append(("set-media", kwargs)))
     monkeypatch.setattr(main.vas, "media_player", lambda **kwargs: events.append(("play", kwargs)))
     monkeypatch.setattr(main, "notify", lambda **kwargs: events.append(("notify", kwargs)))
-    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(profile_id="test-profile", workspace_id="a" * 32, resource=lambda *_parts: startup_sound))
+    monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(data=startup_sound.parent, profile_id="test-profile", workspace_id="a" * 32, resource=lambda *_parts: startup_sound))
     monkeypatch.setattr(main, "save_user_data", lambda: events.append("save"))
-    monkeypatch.setattr(main, "showbanner", lambda: events.append("banner"))
+    monkeypatch.setattr(main, "showbanner", lambda *, compact: events.append("banner" if compact else "full"))
     monkeypatch.setattr(main, "mainprompt", lambda: events.append("prompt"))
     monkeypatch.setattr(main, "FIRST_BOOT", True)
     monkeypatch.setattr(main, "visible", True)
@@ -915,6 +917,7 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
         {
             "listener_profile_id": "test-profile",
             "workspace_id": "a" * 32,
+            "runtime_directory": str(startup_sound.parent),
             "version": main.__version__,
             "theme": "aurora",
             "theme_colors": {},
@@ -1424,7 +1427,8 @@ def test_media_commands_cover_saved_and_live_identity_paths(monkeypatch, tmp_pat
     assert "15 characters" in printed[-1]
     assert main.media_command(["identify", "1"]) is ambiguous
     assert identity_calls[-1][0] == "pcm"
-    assert "No confident identity" in printed[-1]
+    assert any("No confident identity" in line for line in printed)
+    assert "--candidates" in printed[-1]
     with pytest.raises(ValueError, match="Usage: media"):
         main.media_command(["unknown", "1"])
     with pytest.raises(ValueError, match="was not found"):

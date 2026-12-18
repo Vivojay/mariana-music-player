@@ -45,6 +45,7 @@ def test_find_matches_a_title_containing_literal_quotes(monkeypatch):
     title = 'The "Quoted" Song'
     printed = []
     media = MediaRef(MediaSource.LOCAL, "quoted.mp3", stable_id="quoted-id", title=title)
+    monkeypatch.setattr(main, "_sound_files", [title + ".mp3"])
     monkeypatch.setattr(main, "_sound_files_names_enumerated", [(1, title)])
     monkeypatch.setattr(main, "_library_media", lambda _index: media)
     monkeypatch.setattr(main.PREFERENCES, "rating", lambda _media: 0)

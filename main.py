@@ -1344,10 +1344,31 @@ ONLINE_PREFETCH = OnlinePrefetch(
 )
 
 
+_ONLINE_AUDIO_REMOVE = None
+_ONLINE_AUDIO_GENERATION = None
+
+
+def _disconnect_online_audio():
+    global _ONLINE_AUDIO_REMOVE, _ONLINE_AUDIO_GENERATION
+    _ONLINE_AUDIO_GENERATION = None
+    remove, _ONLINE_AUDIO_REMOVE = _ONLINE_AUDIO_REMOVE, None
+    if remove is not None:
+        remove()
+
+
 def _connect_online_audio():
+    global _ONLINE_AUDIO_REMOVE, _ONLINE_AUDIO_GENERATION
+    _disconnect_online_audio()
     controller = vas.controller
     controller.loudness_repository = LIBRARY.loudness
-    controller.add_active_media_sink(ONLINE_LOUDNESS.observe)
+    generation = _ONLINE_AUDIO_GENERATION = object()
+
+    def observe(media, resolved):
+        if vas.controller is controller and _ONLINE_AUDIO_GENERATION is generation:
+            ONLINE_LOUDNESS.observe(media, resolved)
+
+    _ONLINE_AUDIO_REMOVE = controller.add_active_media_sink(observe)
+
     def cached_recording(media):
         # The look-ahead switch controls speculation, not reuse of complete recordings.
         if threading.current_thread().name == 'mariana-playback-complete':
@@ -6856,7 +6877,10 @@ def _install_and_resume(app, label, resume):
 
 def dj_command(arguments):
     global _DJ_SESSION
-    if len(arguments) > 1 and arguments[0].casefold() == 'mixxx':
+    external = [word.casefold() for word in arguments[:2]] == ['mixxx', 'external']
+    if external and len(arguments) != 2:
+        raise ValueError('Use dj mixxx external with no additional arguments.')
+    if not external and len(arguments) > 1 and arguments[0].casefold() == 'mixxx':
         from mariana.mixxx_companion import connect, require_companion
         from mariana.mixxx_control import command as mixxx_control
 
@@ -6923,7 +6947,14 @@ def dj_command(arguments):
             raise ValueError('Choose a local audio file, loaded local track or local library index.')
         _ensure_media_playable(media)
         arguments = [*arguments[:2], media.original_uri]
-    if len(arguments) == 1 and arguments[0].casefold() == 'mixxx':
+    if external:
+        from mariana.external_app_setup import MissingExternalApp
+
+        try:
+            result = _DJ_SESSION.open_external_mixxx()
+        except MissingExternalApp as missing:
+            result = _install_and_resume(missing.app, 'Mixxx', _DJ_SESSION.open_external_mixxx)
+    elif len(arguments) == 1 and arguments[0].casefold() == 'mixxx':
         result = _DJ_SESSION.open_mixxx()
     else:
         result = _DJ_SESSION.command(arguments)
@@ -10234,6 +10265,7 @@ def exitplayer(sys_exit=False):
     DESKTOP_CONTROL.emit('shutdown-ack')
     snapshot = vas.controller.snapshot()
     _disconnect_video_controller()
+    _disconnect_online_audio()
     if snapshot.media:
         RECOMMENDER.record_event(
             snapshot.media,

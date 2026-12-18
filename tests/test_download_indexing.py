@@ -74,6 +74,7 @@ class DownloadIndexingTests(unittest.TestCase):
             self.assertEqual(self.catalog.scan().changed, 0)
             self.assertEqual(self.catalog.process_jobs("probe"), 0)
             self.assertEqual(self.catalog.status()["metadata_readers"], {"mutagen": 1, "ffprobe": 0})
+            original_size = path.stat().st_size
             audio = File(path)
             audio.tags.add(TIT2(encoding=3, text=["Retagged"]))
             audio.save()
@@ -81,9 +82,16 @@ class DownloadIndexingTests(unittest.TestCase):
         full = self.index("full")
         self.assertEqual((full["metadata_reader"], full["title"]), ("ffprobe", "Retagged"))
         self.assertEqual(self.catalog.status()["metadata_readers"], {"mutagen": 2, "ffprobe": 1})
-        for key in ("format", "codec", "sample_rate", "channels", "bit_rate", "artist", "album", "artwork_embedded"):
+        for key in ("format", "codec", "sample_rate", "channels", "artist", "album", "artwork_embedded"):
             self.assertEqual(row[key], full[key], key)
-        self.assertAlmostEqual(row["duration"], full["duration"], places=5)
+        # FFprobe versions differ on gapless padding. The Xing header counts encoded frames,
+        # while the playable duration excludes delay and padding. Validate both representations.
+        frame_seconds = 1152 / int(row["sample_rate"])
+        self.assertAlmostEqual(row["duration"] / frame_seconds, round(row["duration"] / frame_seconds), places=5)
+        self.assertTrue(any(abs(full["duration"] - duration) < 1e-5 for duration in (2, row["duration"])))
+        self.assertLessEqual(abs(row["duration"] - full["duration"]), 2 * frame_seconds)
+        for item, size in ((row, original_size), (full, path.stat().st_size)):
+            self.assertAlmostEqual(int(item["bit_rate"]), int(size * 8 / item["duration"]), delta=1)
 
     def test_flac_picture_block_and_full_probe(self):
         path = self.make(self.music / "b.flac")

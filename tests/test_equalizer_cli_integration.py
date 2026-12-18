@@ -133,11 +133,13 @@ def test_runtime_refresh_reapplies_eq_without_artwork_service(eq_runtime, monkey
     monkeypatch.setattr(main.YT_query, "configure", lambda **_kwargs: None)
     monkeypatch.setattr(main.vas, "configure", lambda **_kwargs: setattr(main.vas, "controller", replacement))
     monkeypatch.setattr(main, "IDENTITY", SimpleNamespace(fpcalc_bin=None))
-    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(ffmpeg_bin=None, fpcalc_bin=None, rsgain=None))
+    monkeypatch.setattr(main, "LIBRARY", SimpleNamespace(ffmpeg_bin=None, fpcalc_bin=None, rsgain=None, loudness=object()))
     monkeypatch.setattr(main, "check_runtime", lambda *_args: SimpleNamespace(errors=[]))
     for name in ("MEDIA_TOOLS", "RUNTIME_REPORT", "FATAL_ERROR_INFO", "AUTOPLAY_ENABLED", "visible", "loglevel", "DEFAULT_EDITOR"):
         monkeypatch.setattr(main, name, getattr(main, name))
 
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_REMOVE", None)
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_GENERATION", None)
     main.refresh_runtime_configuration()
 
     assert main.vas.controller is replacement and replacement is not original

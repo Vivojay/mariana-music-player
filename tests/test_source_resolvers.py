@@ -180,7 +180,8 @@ def test_youtube_auth_failure_and_registry_profile_update_are_actionable():
     assert anonymous.code == FailureCode.AUTH_REQUIRED
     assert "youtube auth set firefox" in str(anonymous)
     assert configured.code == FailureCode.AUTH_REQUIRED
-    assert "edge:Default" in str(configured)
+    assert "edge:Default" not in str(configured)
+    assert "youtube auth test" in str(configured)
 
     registry = ResolverRegistry()
     registry.set_youtube_browser_profile("firefox:default-release")

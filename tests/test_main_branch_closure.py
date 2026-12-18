@@ -319,7 +319,8 @@ def test_process_open_podcast_recent_history_and_reload_branches(cli_fixture, mo
 
     monkeypatch.setattr(main, "reveal_path", lambda _path: (_ for _ in ()).throw(OSError("history")))
     main.process("history count")
-    main.process("history invalid")
+    with pytest.raises(ValueError, match="Use history"):
+        main.process("history invalid")
     main.process("include invalid")
     main.process("reload invalid")
 
@@ -658,7 +659,7 @@ def test_queue_item_failure_retry_skip_and_online_play(monkeypatch):
     monkeypatch.setattr(main.LIBRARY.loudness, "get", lambda _stable_id: None)
     monkeypatch.setattr(main, "_prefetch_after", lambda item: events.append(("prefetch", item)))
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *args, **_kwargs: events.append(args))
-    monkeypatch.setattr(main, "QUEUE", SimpleNamespace(items=lambda: [online]))
+    monkeypatch.setattr(main, "QUEUE", SimpleNamespace(items=lambda: [online], state=lambda: {"repeat_mode": "off"}))
     monkeypatch.setattr(main.vas.supervisor, "play", lambda media, **_kwargs: events.append(("online", media)))
     main._play_queue_item(online)
     assert ("online", online_media) in events

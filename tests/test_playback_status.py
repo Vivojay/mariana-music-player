@@ -159,7 +159,9 @@ def test_serialized_projection_matches_the_desktop_allowlist_contract():
     ).to_dict()
 
     assert payload["schema_version"] == 8
+    assert payload["playback_rate"] == 1.0
     assert set(payload) == {
+        "playback_rate",
         "schema_version",
         "state",
         "display_state",
@@ -208,6 +210,7 @@ def test_serialized_projection_matches_the_desktop_allowlist_contract():
             "index",
             "count",
             "current",
+            "liked",
         }
         for marker in payload["chapter_markers"]
     )

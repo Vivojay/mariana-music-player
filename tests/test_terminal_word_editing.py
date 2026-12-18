@@ -34,7 +34,9 @@ def test_windows_virtual_terminal_word_and_character_erasure(entered, expected):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows terminal key encoding")
-def test_word_erasure_does_not_submit_and_preserves_yank():
+def test_word_erasure_does_not_submit_and_preserves_yank(tmp_path, monkeypatch):
+    history = terminal_prompt.SessionHistory(tmp_path / "recall.sqlite3")
+    monkeypatch.setattr(terminal_prompt, "SessionHistory", lambda: history)
     async def scenario():
         with create_pipe_input() as source:
             reader = TerminalCommandReader(input=source, output=DummyOutput())

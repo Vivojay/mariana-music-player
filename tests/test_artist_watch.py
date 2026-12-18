@@ -89,8 +89,8 @@ def test_new_destinations_are_unique_and_open_on_desktop():
     root = Path(__file__).resolve().parents[1]
     rows = json.loads((root / "desktop/culture_sources.json").read_bytes())
     links = [row["url"] for row in rows]
-    assert len(links) == len(set(links)) == 78
-    assert {row["id"] for row in rows} >= {"panic-room", "sxsw", "comic-con", "sigil-radio"}
+    assert len(links) == len(set(links)) == 79
+    assert {row["id"] for row in rows} >= {"panic-room", "sxsw", "comic-con", "sigil-radio", "pitchfork"}
 
 
 def test_artist_inbox_survives_restarts_partial_failure_and_refreshes(tmp_path, monkeypatch):
@@ -133,12 +133,17 @@ def test_live_news_partial_provider_failure_keeps_other_matches(monkeypatch):
     from mariana.artwork import ArtworkFetchError
     xml = b'<rss version="2.0"><channel><item><title>Arc plays live</title><link>https://www.brooklynvegan.com/arc/</link></item></channel></rss>'
     fetcher = Mock()
-    fetcher.fetch.side_effect = [SimpleNamespace(data=xml), ArtworkFetchError("missing"), SimpleNamespace(data=b"invalid")]
+    fetcher.fetch.side_effect = [
+        ArtworkFetchError("missing"), SimpleNamespace(data=xml), ArtworkFetchError("missing"),
+        SimpleNamespace(data=b"invalid"),
+    ]
     monkeypatch.setattr("mariana.artwork.SafeArtworkFetcher", lambda **_: fetcher)
     messages = []
     hits = _news({B: "Arc"}, messages)
     assert [hit.url for hit in hits] == ["https://www.brooklynvegan.com/arc/"]
-    assert messages == ["Louder Than War · Feed unavailable.", "GoldFlakePaint · Feed unavailable."]
+    assert messages == [
+        "Pitchfork · Feed unavailable.", "Louder Than War · Feed unavailable.", "GoldFlakePaint · Feed unavailable.",
+    ]
     assert all(call.kwargs["max_bytes"] == 2_000_000 for call in fetcher.fetch.call_args_list)
     fetcher.close.assert_called_once()
 
