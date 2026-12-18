@@ -50,14 +50,18 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Install desktop environment
         run: npm ci --ignore-scripts
-      - name: Verify versions and dependencies
-        run: |
-          python tools/check_version.py
-          python tools/verify_repository.py
-          python tools/verify_text_integrity.py
-          python tools/verify_docs.py
-          python -m pip check
-          npm audit --audit-level=high
+      - name: Check release versions
+        run: python tools/check_version.py
+      - name: Check tracked files
+        run: python tools/verify_repository.py
+      - name: Verify text integrity
+        run: python tools/verify_text_integrity.py
+      - name: Verify documentation and aliases
+        run: python tools/verify_docs.py
+      - name: Check installed Python dependencies
+        run: python -m pip check
+      - name: Audit npm dependencies
+        run: npm audit --audit-level=high
       - name: Compile and lint Python
         run: |
           python -m compileall -q main.py mariana beta lyrics_provider recommendation_engine tools

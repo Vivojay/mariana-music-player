@@ -132,6 +132,7 @@ seekable. Live radio and other non-seekable streams reject seek requests.
 
 | Command | Purpose |
 | --- | --- |
+| `waveform`, `w` | Pin or unpin the waveform on the desktop seek bar. In Console or Explore, press Enter to run the command. |
 | `seek 90` | Seek to 90 seconds |
 | `seek :30`, `seek 01:20`, `seek 01:20:30` | Seek using clock notation |
 | `seek 1:02:03:04` | Seek using `DD:HH:MM:SS` |
