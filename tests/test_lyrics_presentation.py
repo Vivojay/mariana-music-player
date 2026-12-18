@@ -180,8 +180,12 @@ def test_same_media_new_session_invalidates_pending_result():
         instance.update_playback(snapshot(), session_id="second-play")
         resolver.release.set()
         assert instance.wait_for_idle()
-        assert instance.projection()["state"] == "idle"
-        assert instance.projection()["session_revision"] > first_session
+        projection = instance.projection()
+        assert projection["session_revision"] > first_session
+        assert projection["state"] == "timed" and projection["visible"]
+        assert projection["following"]["text"] == "track-a"
+        assert "Stale result" not in json.dumps(projection)
+        assert len(resolver.calls) == 2
     finally:
         resolver.release.set()
         instance.close()
@@ -192,21 +196,27 @@ def test_authoritative_snapshot_session_token_is_used_by_default(service):
     instance.update_playback(PlaybackSnapshot(PlaybackState.PLAYING, media=media(), session_id="first"))
     instance.request(media_id="track-a")
     assert instance.wait_for_idle()
-    instance.update_playback(PlaybackSnapshot(PlaybackState.PLAYING, media=media(), session_id="second"))
-    assert instance.projection()["state"] == "idle"
+    previous = instance.projection()
+    changed = instance.update_playback(PlaybackSnapshot(PlaybackState.PLAYING, media=media(), session_id="second"))
+    assert changed["state"] == "loading" and changed["active"] is None
+    assert changed["session_revision"] > previous["session_revision"]
+    assert instance.wait_for_idle()
+    assert instance.projection()["state"] == "timed"
 
 
-def test_identity_change_drops_ready_lyrics_without_new_io(service):
+def test_visible_identity_change_replaces_ready_lyrics_for_the_new_recording(service):
     instance, resolver = service
     first = TrackIdentity(IdentityStatus.IDENTIFIED, recording_mbid="first")
     second = TrackIdentity(IdentityStatus.IDENTIFIED, recording_mbid="second")
     instance.update_playback(snapshot(), identity=first)
     instance.request(media_id="track-a")
     assert instance.wait_for_idle()
-    instance.update_playback(snapshot(), identity=second)
-    assert instance.projection()["state"] == "idle"
-    assert instance.projection()["active"] is None
-    assert len(resolver.calls) == 1
+    resolver.result = timed("Replacement")
+    changed = instance.update_playback(snapshot(), identity=second)
+    assert changed["state"] == "loading" and changed["following"] is None
+    assert instance.wait_for_idle()
+    assert instance.projection()["following"]["text"] == "Replacement"
+    assert [call[1].recording_mbid for call in resolver.calls] == ["first", "second"]
 
 
 def test_one_running_and_one_latest_pending_request_bounds_work():
@@ -409,7 +419,8 @@ def observe_worker_waits(instance, monkeypatch):
     def wait(timeout=None):
         if threading.current_thread() is instance._worker:
             (indefinite if timeout is None else sampling).set()
-            assert timeout is None or timeout == 0.1
+            if timeout is not None:
+                assert timeout == (0.1 if instance._state == "timed" else 0.7)
         return original(timeout)
 
     monkeypatch.setattr(instance._condition, "wait", wait)
@@ -457,16 +468,24 @@ def test_visible_timed_lyrics_sample_source_pause_and_seek_without_refetch(monke
     LyricsResult(IdentityStatus.IDENTIFIED, plain="Plain"),
     LyricsResult(IdentityStatus.NO_LYRICS),
 ])
-def test_plain_and_unavailable_lyrics_do_not_start_timed_source_polling(result, monkeypatch):
-    reads = []
-    instance = LyricsPresentationService(Resolver(result), snapshot=lambda: reads.append(True))
+def test_plain_and_unavailable_lyrics_follow_playback_without_refetching(result, monkeypatch):
+    sampled = threading.Event()
+    resolver = Resolver(result)
+
+    def source():
+        sampled.set()
+        return snapshot(position=2)
+
+    instance = LyricsPresentationService(resolver, snapshot=source)
     indefinite, sampling = observe_worker_waits(instance, monkeypatch)
     try:
         instance.update_playback(snapshot())
         instance.request(media_id="track-a")
+        assert sampling.wait(1)
+        assert sampled.wait(2)
+        instance.hide()
         assert indefinite.wait(1)
-        assert not sampling.is_set()
-        assert reads == []
+        assert len(resolver.calls) == 1
     finally:
         instance.close()
 
@@ -546,7 +565,7 @@ def test_source_read_is_outside_lock_and_late_sample_cannot_publish_after_hide_o
 
 
 @pytest.mark.parametrize("stable_id,session_id", [("track-b", "first"), ("track-a", "second")])
-def test_sampled_media_or_same_media_session_change_invalidates_lyrics_and_stops_sampling(stable_id, session_id, monkeypatch):
+def test_sampled_track_or_session_change_reloads_once_while_open(stable_id, session_id, monkeypatch):
     reads = []
     resolver = Resolver()
     next_snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media(stable_id), session_id=session_id)
@@ -555,16 +574,23 @@ def test_sampled_media_or_same_media_session_change_invalidates_lyrics_and_stops
         reads.append(True)
         return next_snapshot
 
-    instance = LyricsPresentationService(resolver, snapshot=source)
+    refreshed = threading.Event()
+
+    def changed(value):
+        if value["state"] == "timed" and value["session_revision"] >= 2:
+            refreshed.set()
+
+    instance = LyricsPresentationService(resolver, snapshot=source, on_change=changed)
     indefinite, _ = observe_worker_waits(instance, monkeypatch)
     try:
         instance.update_playback(PlaybackSnapshot(PlaybackState.PLAYING, media=media(), session_id="first"))
         instance.request(media_id="track-a")
-        assert indefinite.wait(1)
-        assert instance.projection()["state"] == "idle"
-        assert instance.projection()["active"] is None
+        assert refreshed.wait(2)
+        assert instance.projection()["visible"]
         assert instance.projection()["media_id"] == stable_id
-        assert len(reads) == len(resolver.calls) == 1
+        assert reads and [call[0].stable_id for call in resolver.calls] == ["track-a", stable_id]
+        instance.hide()
+        assert indefinite.wait(1)
     finally:
         instance.close()
 

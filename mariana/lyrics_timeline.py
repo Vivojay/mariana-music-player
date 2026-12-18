@@ -7,7 +7,7 @@ import re
 from bisect import bisect_right
 from dataclasses import dataclass, field
 
-from .lyric_timing import expanded_lines, enhanced_line
+from .lyric_timing import enhanced_line, expanded_lines
 from .models import IdentityStatus, LyricsResult
 
 MAX_SYNCED_LYRICS_CHARACTERS = 1_000_000

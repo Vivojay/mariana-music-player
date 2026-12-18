@@ -5,10 +5,10 @@ import json
 import re
 import threading
 import time
-from xml.etree import ElementTree
 from concurrent.futures import ThreadPoolExecutor, wait
 from html.parser import HTMLParser
 from urllib.parse import parse_qs, urlencode, urljoin, urlsplit
+from xml.etree import ElementTree
 
 from .artwork import SafeArtworkFetcher
 from .homepage import _official_bandcamp_link, official_news_link
@@ -43,14 +43,14 @@ def _url(value, base=""):
 
 def player_id(value):
     u = _url(value)
-    if not u:
+    if not u or not u.hostname:
         return None
     host, path = u.hostname.removeprefix("www."), u.path.strip("/")
     q = parse_qs(u.query)
     if host in YT_HOSTS:
         if path == "oembed" and q.get("url"):
             target = _url(q["url"][0])
-            if (target and target.hostname.removeprefix("www.") in YT_HOSTS
+            if (target and target.hostname and target.hostname.removeprefix("www.") in YT_HOSTS
                     and target.path.strip("/") != "oembed"):
                 return player_id(target.geturl())
         if path == "watch":
@@ -64,12 +64,11 @@ def player_id(value):
         playlist = q.get("list", [""])[0]
         if path in {"playlist", "embed/videoseries", "watch"} and re.fullmatch(r"(?:PL|UU|OLAK5uy_)[A-Za-z0-9_-]{10,64}", playlist):
             return "ytlist:" + playlist
-    if host == "bandcamp.com" or BC_HOST.fullmatch(host):
-        if path.lower().startswith("embeddedplayer/"):
-            ids = dict(re.findall(r"/(track|album)=([1-9][0-9]{0,13})(?=/|$)", path))
-            for kind in ("track", "album"):
-                if kind in ids:
-                    return f"bandcamp:{kind}:{ids[kind]}"
+    if (host == "bandcamp.com" or BC_HOST.fullmatch(host)) and path.lower().startswith("embeddedplayer/"):
+        ids = dict(re.findall(r"/(track|album)=([1-9][0-9]{0,13})(?=/|$)", path))
+        for kind in ("track", "album"):
+            if kind in ids:
+                return f"bandcamp:{kind}:{ids[kind]}"
     if host == "open.spotify.com":
         m = re.fullmatch(r"(?:intl-[a-z-]+/)?(?:embed/)?(album|track|playlist|episode|show)/([a-zA-Z0-9]{22})", path)
         if m:
@@ -85,7 +84,7 @@ def player_id(value):
                 return f"apple:{country}:{kind}:{key}"
     if host == "w.soundcloud.com" and path == "player":
         u = _url(q.get("url", [""])[0].replace("http://api.soundcloud.com/", "https://api.soundcloud.com/"))
-        if not u:
+        if not u or not u.hostname:
             return None
         host, path, q = u.hostname.removeprefix("www."), u.path.strip("/"), parse_qs(u.query)
     if "secret_token" in q:
@@ -125,10 +124,11 @@ def _child(u, parent, performance):
         return "bandcamp"
     if SMART.fullmatch(host) and re.fullmatch(r"/[a-zA-Z0-9_-]{1,128}/?", u.path):
         return "release"
-    if performance and host == urlsplit(parent).hostname and u.path.rstrip("/") != urlsplit(parent).path.rstrip("/"):
-        if (re.fullmatch(r"/[A-Za-z0-9_/-]{4,250}", u.path)
-                and re.search(r"/(?:shows?|videos?|performances?|episodes?|sessions?|sets?|recording|broadcasts?|events?|concerts?|live|20[0-9]{2}|triplej)/.+|/[^/]*tiny-desk[^/]*", u.path, re.I)):
-            return "performance"
+    if (performance and host == urlsplit(parent).hostname
+            and u.path.rstrip("/") != urlsplit(parent).path.rstrip("/")
+            and re.fullmatch(r"/[A-Za-z0-9_/-]{4,250}", u.path)
+            and re.search(r"/(?:shows?|videos?|performances?|episodes?|sessions?|sets?|recording|broadcasts?|events?|concerts?|live|20[0-9]{2}|triplej)/.+|/[^/]*tiny-desk[^/]*", u.path, re.I)):
+        return "performance"
     if performance and host.removeprefix("www.") == "youtube.com" and re.fullmatch(r"/(?:@[A-Za-z0-9_.-]{2,50}|channel/UC[A-Za-z0-9_-]{22})(?:/videos)?/?", u.path):
         return "channel"
     return None
@@ -203,10 +203,10 @@ class PublicPlayers(HTMLParser):
                 try:
                     info = json.loads(raw)
                     cur = info.get("current") or {}
-                    kind = {"t": "track", "a": "album", "track": "track", "album": "album"}.get(cur.get("type"))
+                    kind = {"t": "track", "a": "album", "track": "track", "album": "album"}.get(str(cur.get("type") or ""))
                     ident = str(cur.get("id") or "")
                     if kind and NUMBER.fullmatch(ident):
-                        self.add(f"bandcamp:{kind}:{ident}", cur.get("title"))
+                        self.add(f"bandcamp:{kind}:{ident}", _label(cur.get("title")))
                 except (ValueError, TypeError, AttributeError, RecursionError):
                     pass
             if tag == "meta" and a.get("name") == "bc-page-properties":
@@ -283,7 +283,7 @@ class _ScopedFetcher(SafeArtworkFetcher):
 
     def _validate_public_target(self, value):
         u = _url(value)
-        if not u:
+        if not u or not u.hostname or not self.origin:
             raise _Problem("redirect")
         if value != self.current and (key := player_id(value)):
             raise _PlayerRedirect(key)
@@ -328,7 +328,7 @@ def _read(page, performance=False, child=False):
                 for entry in ElementTree.fromstring(feed.decode("utf-8")).findall("{*}entry")[:10]:
                     video = entry.findtext("{*}videoId") or ""
                     if VIDEO.fullmatch(video):
-                        parser.add("youtube:" + video, entry.findtext("{*}title"))
+                        parser.add("youtube:" + video, entry.findtext("{*}title") or "")
         except (_Problem, _PlayerRedirect, ElementTree.ParseError, UnicodeError, ValueError):
             pass
         parser.add("ytlist:UU" + channel[1], "Channel uploads")
@@ -391,13 +391,13 @@ def _discover(url, performance):
 def _search_terms(title):
     """Use only public card metadata and never a renderer-supplied search string."""
     text = _label(title)
-    quoted = re.search(r'[“"‘]([^”"’]{2,75})[”"’]', text)
+    quoted = re.search(r'[“"\u2018]([^”"’]{2,75})[”"’]', text)
     artist = text[:quoted.start()] if quoted else text
     artist = re.split(r"\s+(?:announc(?:e|es|ed)|share[s]?|release[s]?|drop[s]?|cover[s]?|debut[s]?|"
                       r"return[s]?|unveil[s]?|perform[s]?|play[s]?|reveal[s]?|premiere[s]?|sign[s]?|"
-                      r"line up|add[s]?|to tour|to release|tour dates|on tour|with|feat\.?|ft\.?)\s", artist, 1, re.I)[0]
+                      r"line up|add[s]?|to tour|to release|tour dates|on tour|with|feat\.?|ft\.?)\s", artist, maxsplit=1, flags=re.I)[0]
     artist = re.sub(r"^(?:watch|listen to|listen|stream|premiere|video)[: ]+", "", artist, flags=re.I)
-    artist = re.split(r"\s+[–—-]\s+|[,|:]", artist, 1)[0].strip(" .")
+    artist = re.split(r"\s+[–—-]\s+|[,|:]", artist, maxsplit=1)[0].strip(" .")
     artist = re.sub(r"(?:['’]s)?\s*(?:new (?:song|video|single|album)|new)$", "", artist, flags=re.I)
     artist = re.sub(r"['’]s$", "", artist).strip()
     if not artist or len(artist.split()) > 7 or re.match(r"^(?:(?:the )?best |top \d|how |why |our |new music|these |what |this week)", artist, re.I):

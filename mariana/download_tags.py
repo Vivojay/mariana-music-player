@@ -21,7 +21,7 @@ from mutagen.oggopus import OggOpus
 from mutagen.wave import WAVE
 
 from .chapters import normalize_chapters
-from .cover_files import covers, tag_copy
+from .cover_files import covers, save_id3, tag_copy
 from .media_details import trusted_metadata_text
 from .models import MediaRef, MediaSource
 
@@ -80,12 +80,15 @@ def _fill(audio, fields, chapters) -> None:
             audio[_MP4[name]] = [(int(value), 0)] if name in ("tracknumber", "discnumber") else [value]
         else:
             audio[name] = [value]
-    for number, chapter in enumerate(chapters, 1):
-        audio.tags.add(CHAP(element_id=f"ch{number}", start_time=round(1000 * chapter["start_time"]),
-                            end_time=round(1000 * chapter["end_time"]), start_offset=0xffffffff,
-                            end_offset=0xffffffff, sub_frames=[TIT2(encoding=3, text=[chapter["title"]])]))
-    if isinstance(audio.tags, ID3):
-        audio.save(v2_version=3 if audio.tags.version[1] == 3 else 4)
+    tags = audio.tags
+    if isinstance(tags, ID3):
+        for number, chapter in enumerate(chapters, 1):
+            tags.add(CHAP(element_id=f"ch{number}", start_time=round(1000 * chapter["start_time"]),
+                          end_time=round(1000 * chapter["end_time"]), start_offset=0xffffffff,
+                          end_offset=0xffffffff, sub_frames=[TIT2(encoding=3, text=[chapter["title"]])]))
+        save_id3(audio, tags)
+    elif chapters:
+        raise ValueError("Chapters require ID3 tags")
     else:
         audio.save()
 
@@ -114,7 +117,7 @@ def finish_tags(path: Path, media: MediaRef | None, extracted: Any = None,
         if media is None and not source:
             return
         audio = File(path, easy=False)
-        if not isinstance(audio, (MP3, MP4, FLAC, OggOpus, WAVE)):
+        if not isinstance(audio, (MP3, MP4, FLAC, OggOpus, WAVE)) or audio.info is None:
             return
         length = float(audio.info.length)
         if not math.isfinite(length) or length <= 0:
@@ -136,9 +139,12 @@ def finish_tags(path: Path, media: MediaRef | None, extracted: Any = None,
         if art:
             tag_copy(pending, art)
         final = File(pending, easy=False)
-        if type(final) is not type(audio) or abs(final.info.length - length) > .05:
+        if (final is None or type(final) is not type(audio) or final.info is None
+                or not math.isfinite(final.info.length) or abs(final.info.length - length) > .05):
             raise ValueError("Tagging changed the audio stream")
-        if _missing(final, media, source) or (chapters and len(final.tags.getall("CHAP")) != len(chapters)):
+        if chapters and (not isinstance(final.tags, ID3) or len(final.tags.getall("CHAP")) != len(chapters)):
+            raise ValueError("Incomplete chapter write")
+        if _missing(final, media, source):
             raise ValueError("Incomplete tag write")
         if covers(audio) and covers(audio) != covers(final):
             raise ValueError("Existing artwork changed")

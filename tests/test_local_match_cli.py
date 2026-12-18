@@ -77,7 +77,7 @@ def test_local_copy_never_prints_an_index_from_a_different_library_view(monkeypa
     monkeypatch.setattr(main, "_LOCAL_COPY_HINTED_MEDIA_IDS", set())
     monkeypatch.setattr(main, "LOCAL_MATCHER", SimpleNamespace(match=lambda _media: match))
     files = main._sound_files
-    monkeypatch.setattr(main, "_sound_files", files[:-1] + ["/library/unrelated-track.mp3"])
+    monkeypatch.setattr(main, "_sound_files", [*files[:-1], "/library/unrelated-track.mp3"])
 
     result = main._show_local_copy_hint(media)
     assert result is not None and result.library_index is None

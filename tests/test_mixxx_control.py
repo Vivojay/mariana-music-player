@@ -1,8 +1,9 @@
-import pytest
 import sys
 from collections import deque
 from types import SimpleNamespace
 from xml.etree import ElementTree
+
+import pytest
 
 from mariana import mixxx_control
 
@@ -23,8 +24,8 @@ def test_midi_exchange_reads_hardware_state(monkeypatch):
         else:
             values[number] = value
 
-    port = dict(get_ports=lambda: ["Mariana Mixxx 4"], open_port=lambda _index: None,
-                close_port=lambda: closed.append(True))
+    port = {"get_ports": lambda: ["Mariana Mixxx 4"], "open_port": lambda _index: None,
+                "close_port": lambda: closed.append(True)}
     midi_in = SimpleNamespace(**port, get_message=lambda: events.popleft() if events else None)
     midi_out = SimpleNamespace(**port, send_message=send)
     monkeypatch.setitem(sys.modules, "rtmidi", SimpleNamespace(MidiIn=lambda: midi_in, MidiOut=lambda: midi_out))

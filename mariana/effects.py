@@ -7,7 +7,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from .fx_presets import CHOICES, CHOICE_ALIASES, CONTROLS, PRESET_GROUPS, SCALES
+from .fx_presets import CHOICE_ALIASES, CHOICES, CONTROLS, PRESET_GROUPS, SCALES
 from .vocal_fx import VOICE_FRAME, VOICE_HOP, FormantShifter, scale_target
 from .vocal_fx import voice_pitch as _voice_pitch
 
@@ -417,7 +417,7 @@ class EffectProcessor:
         x = x * 10**(rack.gain / 20)
         if rack.mix == 100:
             return x
-        if self.formant_dry is not None:
+        if self.formant_dry is not None and self.formants is not None:
             size = len(self.formant_dry)
             self.formant_dry[stamp % size] = block
             block = self.formant_dry[(stamp - self.formants.size) % size]

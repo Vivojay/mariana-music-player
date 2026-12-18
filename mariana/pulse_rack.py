@@ -86,7 +86,7 @@ class PulseRack:
         self.dirty = False
         self.warning = ""
         self._processor = None
-        self.bank = None
+        self.bank: dict[str, list[dict]] | None = None
 
     def _init(self):
         if self.bank is not None:
@@ -107,6 +107,11 @@ class PulseRack:
         self.knobs = library()["knobs"].copy()
         self.bank = {lane: list(presets(lane))[:36] for lane in LANES}
 
+    def _active_bank(self) -> dict[str, list[dict]]:
+        if self.bank is None:
+            raise ValueError("Pulse bank has not been initialized.")
+        return self.bank
+
     def processor(self):
         current = getattr(self.engine(), "pulse", None)
         if current is None:
@@ -119,14 +124,14 @@ class PulseRack:
         return current
 
     def snapshot(self):
-        return dict(version=1, enabled=self.processor().status()["enabled"], bank=self.bank, knobs=self.knobs)
+        return {"version": 1, "enabled": self.processor().status()["enabled"], "bank": self.bank, "knobs": self.knobs}
 
     def persist(self):
         if not self.dirty:
             return
         try:
             # Cold starts always bypass audio. Only an explicit rack load restores enablement.
-            data = dict(version=1, enabled=False, bank=self.bank, knobs=self.knobs)
+            data = {"version": 1, "enabled": False, "bank": self.bank, "knobs": self.knobs}
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=self.path.parent) as tmp:
                 stage = Path(tmp) / "state.json"
@@ -202,13 +207,13 @@ class PulseRack:
 
     def status(self, *, details=False):
         m = self.processor().status()
-        k = self.knobs
+        k, bank = self.knobs, self._active_bank()
         state = "faulted" if m["fault"] else "on" if m["enabled"] else "off"
         parts = [f"Pulse FX {state}" + (" (queued)" if m["pending"] else ""),
                  f"{k['bpm']:g} BPM", f"{k['beats']} beats", f"sync {k['sync']}"]
         for lane in LANES:
             i = k[lane + "Slot"]
-            parts.append(f"{lane} {i+1} {self.bank[lane][i]['name']} {k[lane+'Mix']:.0%}")
+            parts.append(f"{lane} {i+1} {bank[lane][i]['name']} {k[lane+'Mix']:.0%}")
         if "input" in m:
             parts.append(f"peaks {m['input']:.2f} → {m['output']:.2f}")
         if details:
@@ -225,7 +230,7 @@ class PulseRack:
         rows = []
         for lane in lanes:
             if action == "pads":
-                rows.append(lane + ": " + " · ".join(f"{i}. {slot['name']}" for i, slot in enumerate(self.bank[lane], 1)))
+                rows.append(lane + ": " + " · ".join(f"{i}. {slot['name']}" for i, slot in enumerate(self._active_bank()[lane], 1)))
             else:
                 for group in library()["sections"][lane]:
                     names = [slug(slot["name"]) for slot in group["slots"]
@@ -247,7 +252,7 @@ class PulseRack:
         processor = self.processor()
         if action in ("status", "meters") and not args:
             return self.status(details=action == "status")
-        if action == "pads" and (not args or len(args) == 1 and args[0] in LANES):
+        if action == "pads" and (not args or (len(args) == 1 and args[0] in LANES)):
             return self._list(action, args)
         if action in ("off", "bypass") and not args:
             self.off()
@@ -258,7 +263,7 @@ class PulseRack:
             self._changed()
             return self.status()
         enabled = processor.status()["enabled"]
-        k, bank = self.knobs.copy(), self.bank
+        k, bank = self.knobs.copy(), self._active_bank()
         if action in ("on", "toggle") and not args:
             enabled = action == "on" or not enabled
         elif action in LANES and len(args) == 1:
@@ -269,7 +274,7 @@ class PulseRack:
             preset = next((s for s in presets(lane) if slug(s["name"]) == key), None)
             if preset is None:
                 raise ValueError(f"Unknown preset. Use fx pulse presets {lane}.")
-            bank = dict(bank)
+            bank = bank.copy()
             bank[lane] = bank[lane].copy()
             bank[lane][index] = preset
             k[lane + "Slot"] = index

@@ -127,7 +127,8 @@ def prepare(data, playback):
             raise ValueError("Choose a finite seek position.")
         return BrowserControl(action, f"seek {value:.3f}s", target, value, True)
     if action == "speed":
-        if type(value) not in (int, float) or not 0.5 <= value <= 2 or playback.get("live") or not playback.get("seekable"):
+        if (not isinstance(value, (int, float)) or isinstance(value, bool) or not 0.5 <= value <= 2
+                or playback.get("live") or not playback.get("seekable")):
             raise ValueError("Playback speed requires a finite seekable recording and a rate from 0.5 to 2.")
         return BrowserControl(action, f"speed {value:g}", target, value, True)
     if action == "favorite" and value is None:

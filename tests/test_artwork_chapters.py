@@ -1,16 +1,23 @@
 """Regression checks for a chaptered album, session isolation and a stale lyrics response."""
-from dataclasses import replace
-from pathlib import Path
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
+from pathlib import Path
 from unittest.mock import Mock
 
 from mariana.chapter_likes import ChapterLikes
 from mariana.database import MarianaDatabase
 from mariana.lyrics_presentation import LyricsPresentationService
-from mariana.models import (IdentityStatus, LyricsResult, MediaChapter, MediaRef, MediaSource,
-                            PlaybackSnapshot, PlaybackState)
+from mariana.models import (
+    IdentityStatus,
+    LyricsResult,
+    MediaChapter,
+    MediaRef,
+    MediaSource,
+    PlaybackSnapshot,
+    PlaybackState,
+)
 from mariana.playback_status import project_playback_status
 
 

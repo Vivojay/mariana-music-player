@@ -95,7 +95,7 @@ class FollowedShows:
         if not isinstance(cached, dict):
             return 0, ()
         stamp, rows = cached.get("checked"), cached.get("rows")
-        if (type(stamp) not in (int, float) or not math.isfinite(stamp) or not 0 <= now - stamp <= _CACHE_AGE
+        if (not isinstance(stamp, (int, float)) or isinstance(stamp, bool) or not math.isfinite(stamp) or not 0 <= now - stamp <= _CACHE_AGE
                 or not isinstance(rows, list)):
             return 0, ()
         return stamp, rows[:20]

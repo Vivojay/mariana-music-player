@@ -28,6 +28,8 @@ cryptography==50.0.1
     # via -r requirements.in
 feedparser==6.0.12
     # via -r requirements.in
+holidays==0.103
+    # via -r requirements.in
 idna==3.18
     # via requests
 jaraco-classes==3.4.0
@@ -68,6 +70,8 @@ pycryptodomex==3.23.0
     # via yt-dlp
 pypresence==4.6.2
     # via -r requirements.in
+python-dateutil==2.9.0.post0
+    # via holidays
 python-rtmidi==1.5.8 ; sys_platform == "win32"
     # via -r requirements.in
 pywin32==312 ; sys_platform == "win32"
@@ -90,6 +94,8 @@ send2trash==2.1.0
     # via -r requirements.in
 sgmllib3k==1.0.0
     # via feedparser
+six==1.17.0
+    # via python-dateutil
 sounddevice==0.5.5
     # via -r requirements.in
 tabulate==0.10.0

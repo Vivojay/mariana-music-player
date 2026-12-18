@@ -2,14 +2,14 @@
 from __future__ import annotations
 
 import base64
-from contextlib import suppress
 import hashlib
 import io
 import os
-from pathlib import Path
 import shutil
 import stat
 import tempfile
+from contextlib import suppress
+from pathlib import Path
 
 from mutagen import File
 from mutagen.flac import FLAC, Picture
@@ -61,6 +61,11 @@ def covers(audio):
     return []
 
 
+def save_id3(audio, tags: ID3) -> None:
+    # Save through the container so WAV/AIFF chunk boundaries are updated too.
+    audio.save(v2_version=3 if tags.version[1] == 3 else 4)
+
+
 def tag_copy(target, art):
     audio = File(target, easy=False)
     if audio is None or covers(audio):
@@ -71,10 +76,11 @@ def tag_copy(target, art):
     data, mime, width, height = convert_image(art)
     duration = float(audio.info.length)
     if isinstance(audio.tags, ID3):
-        version = 3 if audio.tags.version[1] == 3 else 4
         audio.tags.add(APIC(encoding=0, mime=mime, type=3, desc="Front cover", data=data))
-        audio.save(v2_version=version)
+        save_id3(audio, audio.tags)
     elif isinstance(audio, MP4):
+        if audio.tags is None:
+            raise ValueError("Missing MP4 tags")
         fmt = MP4Cover.FORMAT_JPEG if mime == "image/jpeg" else MP4Cover.FORMAT_PNG
         audio.tags["covr"] = [MP4Cover(data, imageformat=fmt)]
         audio.save()

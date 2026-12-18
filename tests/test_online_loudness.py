@@ -2,8 +2,6 @@
 
 from types import SimpleNamespace
 
-import pytest
-
 from mariana.loudness import LoudnessProfile
 from mariana.models import MediaCapabilities, MediaRef, MediaSource
 from mariana.online_loudness import OnlineLoudnessAnalyzer, _online_content_signature
@@ -144,7 +142,6 @@ def test_failure_records_negative_cache_and_never_raises():
     assert service.ensure_for(media) is True  # job ran synchronously, failed inside
     assert repo.saved == []
     # Second attempt within TTL is skipped without touching backends.
-    calls = []
     service._resolvers_provider = lambda: (_ for _ in ()).throw(AssertionError("must not retry"))
     assert service.ensure_for(media) is False
     assert service.observe(None) is False

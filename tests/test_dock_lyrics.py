@@ -39,10 +39,10 @@ class DockLyrics(unittest.TestCase):
         self.desktop = Mock(enabled=True)
 
     def run_command(self, line):
-        env = dict(visible=True, raw_command=line, re=re, commandslist=line.split(), TIMED_LYRICS=self.service,
-                   _ensure_media_playable=lambda media: None, vas=SimpleNamespace(controller=self.controller),
-                   IPrint=lambda msg, **kw: self.output.append(msg), DESKTOP_CONTROL=self.desktop,
-                   PlaybackBlockedError=ValueError, _command_rejection=lambda raw, msg: msg)
+        env = {"visible": True, "raw_command": line, "re": re, "commandslist": line.split(), "TIMED_LYRICS": self.service,
+                   "_ensure_media_playable": lambda media: None, "vas": SimpleNamespace(controller=self.controller),
+                   "IPrint": lambda msg, **kw: self.output.append(msg), "DESKTOP_CONTROL": self.desktop,
+                   "PlaybackBlockedError": ValueError, "_command_rejection": lambda raw, msg: msg}
         exec(self.handler, env)
         self.assertTrue(self.service.wait_for_idle(1))
         return self.service.projection()

@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 from typing import Any
 
-from mutagen.flac import FLAC
+from mutagen.flac import FLAC, VCFLACDict
 from mutagen.mp3 import MP3
 
 # Only materialize textual fields the library actually uses. In particular, never
@@ -63,8 +63,11 @@ def audio_header_payload(path: Path, media: Any) -> dict[str, Any] | None:
         return None
     try:
         info = media.info
-        if not (math.isfinite(info.length) and info.length > 0 and info.bitrate > 0
-                and 1 <= info.channels <= 8 and 0 < info.sample_rate <= 655350):
+        # FileType describes only the common duration. Both codecs expose more stream fields.
+        channels = getattr(info, "channels", 0)
+        sample_rate = getattr(info, "sample_rate", 0)
+        if not (math.isfinite(info.length) and info.length > 0 and getattr(info, "bitrate", 0) > 0
+                and 1 <= channels <= 8 and 0 < sample_rate <= 655350):
             return None
         fields = {}
         size = path.stat().st_size
@@ -82,7 +85,8 @@ def audio_header_payload(path: Path, media: Any) -> dict[str, Any] | None:
                     if tag in TEXT_KEYS:
                         fields.setdefault(tag, value)
             elif isinstance(media, FLAC) and path.suffix.lower() == ".flac":
-                if stream.read(4) != b"fLaC" or media.cuesheet is not None or info.total_samples <= 0:
+                samples = getattr(info, "total_samples", 0)
+                if stream.read(4) != b"fLaC" or media.cuesheet is not None or samples <= 0:
                     return None
                 # Require actual audio following the metadata blocks.
                 for _ in range(256):
@@ -94,10 +98,14 @@ def audio_header_payload(path: Path, media: Any) -> dict[str, Any] | None:
                         break
                 else:
                     return None
-                if size - stream.tell() < max(6, info.min_framesize) or stream.read(2) not in (b"\xff\xf8", b"\xff\xf9"):
+                minimum = getattr(info, "min_framesize", None)
+                if minimum is None or size - stream.tell() < max(6, minimum) or stream.read(2) not in (b"\xff\xf8", b"\xff\xf9"):
                     return None
-                kind, seconds = "flac", info.total_samples / info.sample_rate
-                for key, value in (media.tags or {}).items():
+                kind, seconds = "flac", samples / sample_rate
+                tags = media.tags
+                if tags is not None and not isinstance(tags, VCFLACDict):
+                    return None
+                for key, value in (tags or {}).items():
                     key = key.casefold()
                     if key.startswith(("chapter", "cuesheet")):
                         return None
@@ -108,8 +116,8 @@ def audio_header_payload(path: Path, media: Any) -> dict[str, Any] | None:
         return {
             "format": {"format_name": kind, "duration": seconds,
                        "bit_rate": str(int(size * 8 / seconds)), "tags": fields},
-            "streams": [{"codec_type": "audio", "codec_name": kind, "channels": info.channels,
-                         "sample_rate": str(info.sample_rate)}],
+            "streams": [{"codec_type": "audio", "codec_name": kind, "channels": channels,
+                         "sample_rate": str(sample_rate)}],
         }
     except (OSError, AttributeError, ValueError, TypeError, OverflowError, ZeroDivisionError):
         return None

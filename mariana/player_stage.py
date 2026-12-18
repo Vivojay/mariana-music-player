@@ -1,13 +1,13 @@
 """Bounded waveform extraction. Only the playback backend chooses input files."""
 from __future__ import annotations
 
-from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
+import math
 import subprocess
 import threading
 import time
-import math
+from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 from .models import MediaSource
 
@@ -16,6 +16,7 @@ BINS = 8192
 
 def decode(path, seconds, ffmpeg_bin=None):
     import numpy as np
+
     from .playback import find_executable
     if not (0 < seconds <= 6 * 3600):
         raise ValueError("Duration outside waveform range")
@@ -33,6 +34,8 @@ def decode(path, seconds, ffmpeg_bin=None):
         timer.daemon = True
         timer.start()
         try:
+            if proc.stdout is None:
+                raise ValueError("No audio output pipe")
             while chunk := proc.stdout.read(step * 64 * 2):
                 pcm = np.frombuffer(chunk, dtype="<i2").astype(np.int32)
                 if pcm.size % step:

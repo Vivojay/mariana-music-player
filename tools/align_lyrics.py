@@ -5,9 +5,10 @@ import argparse
 import hashlib
 import json
 import math
-from pathlib import Path
 import sys
 import time
+from importlib import import_module
+from pathlib import Path
 
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -28,13 +29,13 @@ def convert(segments):
         raise ValueError("Expected up to 3000 WhisperX segments")
     rows = []
     for segment in segments:
-        row = dict(start_ms=_milliseconds(segment["start"]), end_ms=_milliseconds(segment["end"]),
-                   text=segment["text"].strip(), words=[])
+        row = {"start_ms": _milliseconds(segment["start"]), "end_ms": _milliseconds(segment["end"]),
+                   "text": segment["text"].strip(), "words": []}
         if not row["text"]:
             continue
         try:
-            row["words"] = [dict(text=w["word"], start_ms=_milliseconds(w["start"]),
-                                 end_ms=_milliseconds(w["end"])) for w in segment.get("words", [])]
+            row["words"] = [{"text": w["word"], "start_ms": _milliseconds(w["start"]),
+                                 "end_ms": _milliseconds(w["end"])} for w in segment.get("words", [])]
             normalize([row])
         except (KeyError, TypeError, AttributeError, ValueError):
             row["words"] = []
@@ -60,15 +61,17 @@ def _read(path, limit=MAX_BYTES):
 def segments_from_lrc(path, duration):
     timeline = parse_lrc(_read(path), stable_id="alignment")
     starts = [max(0, (line.start_ms + timeline.source_offset_ms) / 1000) for line in timeline.lines]
+    if not starts:
+        return []
     return [{"text": line.text, "start": start, "end": min(end, duration)}
-            for line, start, end in zip(timeline.lines, starts, starts[1:] + [duration])
+            for line, start, end in zip(timeline.lines, starts, [*starts[1:], duration], strict=True)
             if line.text.strip() and start < min(end, duration)]
 
 
 def align(args):
     if args.transcript:
         return json.loads(_read(args.transcript, 8 * 1024 * 1024))["segments"]
-    import whisperx
+    whisperx = import_module("whisperx")
     audio = whisperx.load_audio(str(args.audio))
     language = args.language
     if args.lrc:

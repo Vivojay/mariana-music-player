@@ -79,7 +79,7 @@ class OtherLyrics:
         if not (title and artist and duration):
             info["other"] = "Extra sources need a title, performer and duration."
             return None
-        params = dict(s=title, a=artist, d=round(duration))
+        params = {"s": title, "a": artist, "d": round(duration)}
         if album:
             params["al"] = album
         messages = []

@@ -40,13 +40,13 @@ def _ensure_backend(read, progress) -> bool:
         importlib.import_module("rtmidi")
     except ImportError:
         if getattr(sys, "frozen", False):
-            raise ValueError("This Mariana build is missing its MIDI backend. Use a build with MIDI support.")
+            raise ValueError("This Mariana build is missing its MIDI backend. Use a build with MIDI support.") from None
         if not _ask(read, f"Install {_MIDI_BACKEND} into this Mariana Python environment?"):
             return False
         progress("Installing the Mariana MIDI backend…")
         result = _run([sys.executable, "-m", "pip", "install", _MIDI_BACKEND], timeout=240)
         if result.returncode:
-            raise ValueError("MIDI backend installation failed. Review the installer output and rerun setup.")
+            raise ValueError("MIDI backend installation failed. Review the installer output and rerun setup.") from None
         importlib.invalidate_caches()
         try:
             importlib.import_module("rtmidi")
@@ -58,7 +58,7 @@ def _ensure_backend(read, progress) -> bool:
 
 
 def _ports() -> str | None:
-    import rtmidi
+    rtmidi = importlib.import_module("rtmidi")
 
     incoming = rtmidi.MidiIn().get_ports()
     outgoing = rtmidi.MidiOut().get_ports()
@@ -99,14 +99,14 @@ def _ensure_port(read, progress) -> str | None:
         return name
     if midi := shutil.which("midi.exe"):
         help_result = _run([midi, "basic-loopback", "create", "--help"], timeout=10, capture=True)
-        if help_result.returncode == 0 and "--save-to-config" in help_result.stdout:
-            if _ask(read, f"Create the persistent '{bridge.PORT_NAME}' port using Windows MIDI Services?"):
-                progress("Creating the Windows MIDI loopback…")
-                _run([midi, "basic-loopback", "create", "--name", bridge.PORT_NAME,
-                      "--unique-identifier", _LOOPBACK_ID, "--save-to-config"], timeout=25)
-                if name := _wait_for(_ports, 5):
-                    return name
-                progress("Windows MIDI Services did not expose the bridge port.")
+        if (help_result.returncode == 0 and "--save-to-config" in help_result.stdout
+                and _ask(read, f"Create the persistent '{bridge.PORT_NAME}' port using Windows MIDI Services?")):
+            progress("Creating the Windows MIDI loopback…")
+            _run([midi, "basic-loopback", "create", "--name", bridge.PORT_NAME,
+                  "--unique-identifier", _LOOPBACK_ID, "--save-to-config"], timeout=25)
+            if name := _wait_for(_ports, 5):
+                return name
+            progress("Windows MIDI Services did not expose the bridge port.")
     executable = _loopmidi_executable()
     if not executable:
         winget = shutil.which("winget.exe")
@@ -138,7 +138,7 @@ def _ensure_port(read, progress) -> str | None:
 
 
 def _mixxx_running(executable: Path) -> bool:
-    tasklist = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "tasklist.exe"
+    tasklist = Path(os.environ.get("SYSTEMROOT", r"C:\Windows")) / "System32" / "tasklist.exe"
     result = _run([str(tasklist), "/FI", f"IMAGENAME eq {executable.name}", "/FO", "CSV", "/NH"],
                   timeout=10, capture=True)
     if result.returncode:
@@ -228,10 +228,9 @@ def setup(executable, read, progress) -> str:
             return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
         subprocess.Popen([str(executable)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         running = True
-    if running:
-        if not _ask(read, "Finish any first-run Mixxx prompts, save your work, and close Mixxx. "
-                          "Continue after it has closed?"):
-            return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
+    if running and not _ask(read, "Finish any first-run Mixxx prompts, save your work, and close Mixxx. "
+                                  "Continue after it has closed?"):
+        return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
     if _mixxx_running(executable) or not config.is_file():
         raise ValueError(f"Mixxx must be closed and have settings in {config.parent}. "
                          "If you use a custom settings folder, load Mariana Mixxx Bridge in that instance manually.")

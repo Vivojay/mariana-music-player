@@ -1,15 +1,15 @@
 """Clean lyric sources and rank LRCLIB records for the active song."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from difflib import SequenceMatcher
 import json
 import math
 import re
 import unicodedata
+from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 
-from .lyric_timing import word_sync
 from .lyric_aliases import aliases
+from .lyric_timing import word_sync
 from .models import IdentityStatus, LyricsResult, MediaSource, TrackIdentity
 
 _TIME = re.compile(r"^(?:\[\d{1,4}:[0-9.:]+\]\s*)+")
@@ -31,7 +31,7 @@ def clean_text(value):
     for raw in value.replace("\x00","\n").splitlines():
         line = _TIME.sub("",raw.strip()).strip(" \t•*-=|~<>_#\"'")
         if line and not _META.fullmatch(line):
-            if (_SITE.search(line) and (_AD.search(line) or len(line.split()) <= 3)
+            if ((_SITE.search(line) and (_AD.search(line) or len(line.split()) <= 3))
                     or re.match(r"^(?:https?://|www\.)\S+$",line,re.I)
                     or re.fullmatch(r"(?:no lyrics(?: available)?|lyrics (?:not found|unavailable))\.?",line,re.I)):
                 continue
@@ -112,8 +112,8 @@ class Match:
     lyrics: LyricsResult
 
     def summary(self):
-        return dict(title=self.title,artist=self.artist,album=self.album,duration=self.duration,
-                    wordTimed=word_sync(self.lyrics), timed=bool(re.search(r"(?m)^\s*\[\d{1,4}:\d{2}", self.lyrics.synced or "")))
+        return {"title": self.title, "artist": self.artist, "album": self.album, "duration": self.duration,
+                    "wordTimed": word_sync(self.lyrics), "timed": bool(re.search(r"(?m)^\s*\[\d{1,4}:\d{2}", self.lyrics.synced or ""))}
 
 
 @dataclass(slots=True)
@@ -228,8 +228,10 @@ def ranked(client,identity,rows,*,manual=False,exact=False):
             continue
         seen.add(token)
         # Never silently accept a different artist, a cover, a remix, or a weak title-only match.
-        safe = (same_title and (same_artist and (difference is None or difference<=5)
-                or not artist and difference is not None and difference<=3))
+        safe = same_title and (
+            (same_artist and (difference is None or difference <= 5))
+            or (not artist and difference is not None and difference <= 3)
+        )
         quality = (int(safe), int(same_title), int(same_artist),
                    int(difference is not None), -(difference if difference is not None else 100000),
                    int(word_sync(text)), int(bool(text.synced)), int(same_album),

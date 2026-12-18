@@ -10,6 +10,7 @@ from mariana.models import MediaRef, MediaSource, PlaybackState
 from mariana.playback import PlaybackController
 from mariana.pulse import Pulse
 
+
 def line(a,b):
     return [[0,a,"line"], [1,b,"line"]]
 
@@ -93,7 +94,8 @@ class PulseTests(unittest.TestCase):
         original=self.fx.target
         for invalid in ({"bpm":0},{"timeSlot":36},{"volume":line(1,2)},{"time":line(1,float("nan"))},
                         {"dc":2},{"phase":True},{"time":[[0,0,"bad"],[1,0,"line"]]}):
-            with self.assertRaises(ValueError): self.start(**invalid)
+            with self.assertRaises(ValueError):
+                self.start(**invalid)
             self.assertIs(original,self.fx.target)
 
     def test_midi_only_on_request(self):

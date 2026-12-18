@@ -139,8 +139,9 @@ def command(arguments: list[str]) -> str:
     if category == "record":
         return f"Mixxx recording: {_recording_state(result.get('recording'))}"
     prefix = "Mixxx"
-    if "deck" in operation:
-        prefix += f" deck {'ABCD'[operation['deck'] - 1]}"
+    deck = operation.get("deck")
+    if isinstance(deck, int):
+        prefix += f" deck {'ABCD'[deck - 1]}"
     action = operation["action"]
     if result.get("confirmed") is True:
         if action == "seek":

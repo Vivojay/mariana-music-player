@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 
 from mariana import home_media as media
 
-
 KEY = "editorial:" + "e" * 20
 STORY = "https://pitchfork.com/story/music-news/"
 BANDCAMP = "https://daily.bandcamp.com/lists/albums"
@@ -97,8 +96,9 @@ class FlowPublicPlayers(unittest.TestCase):
         self.pages[BANDCAMP] = html('<a href="https://127.0.0.1/album/test"></a>' +
                                     ''.join(f'<a href="{link}?utm=x"></a>' for link in urls))
         for i, url in enumerate(urls):
-            self.pages[url] = html("""<script data-tralbum='{"current":{"id":%d,"type":"album","title":"Album %d"}}'></script>
-                            <a href="https://third.bandcamp.com/album/other"></a>""" % (i+100, i))
+            metadata = json.dumps({"current": {"id": i + 100, "type": "album", "title": f"Album {i}"}})
+            self.pages[url] = html(f"""<script data-tralbum='{metadata}'></script>
+                            <a href="https://third.bandcamp.com/album/other"></a>""")
         result = lookup(self.service, KEY)
         self.assertEqual(result["mediaStatus"], "linked")
         self.assertEqual(result["players"], ["bandcamp:album:" + str(i) for i in range(100, 104)])

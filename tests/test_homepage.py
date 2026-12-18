@@ -152,7 +152,12 @@ def test_official_destinations_work_offline_without_fetching_or_inventing_rankin
         item for group in projection["sections"] if group["key"].endswith("-links")
         for item in group["items"]
     ]
-    assert len(destinations) == 78
+    featured = projection_items(projection, "publisher-editions")
+    assert {item["id"] for item in featured} == {
+        "destination:pitchfork", "destination:sxsw", "destination:sxsw-schedule",
+    }
+    destinations.extend(featured)
+    assert len(destinations) == 79
     # KEXP is now a single native podcast card, not a second external-link record.
     all_items = [item for group in projection['sections'] for item in group['items']]
     assert [item['id'] for item in all_items if item['link'] == 'https://www.kexp.org/podcasts/live-on-kexp/'] == ['catalogue:live-on-kexp']

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import NamedTuple
 from xml.etree import ElementTree as ET
 
@@ -148,7 +148,7 @@ def render(skins: Path, theme: Theme) -> tuple[str, str, str]:
                  f"<description>{theme.description}</description>", xml, count=1, flags=re.DOTALL)
     for key, value in theme.defaults.items():
         setting = re.compile(rf'(config_key="{re.escape(key)}">)\d+(</attribute>)')
-        xml = setting.sub(lambda match: f"{match[1]}{value}{match[2]}", xml, count=1)
+        xml = setting.sub(lambda match, value=value: f"{match[1]}{value}{match[2]}", xml, count=1)
     generated = ET.fromstring(xml)
     if generated.findtext("./manifest/title") != theme.title or generated.find("Style") is None:
         raise ValueError(f"Could not register {theme.title}.")

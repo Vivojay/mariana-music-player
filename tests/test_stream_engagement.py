@@ -52,7 +52,7 @@ class StreamTests(TestCase):
     def test_deliberate_seeks_only(self):
         events = LocalPlaybackEvents(self.db, enabled=True)
         self.addCleanup(events.close)
-        values = dict(stable_id="song", session_id="session")
+        values = {"stable_id": "song", "session_id": "session"}
         events.capture(**values, action="play", origin="cli", play_kind="start", position_seconds=0)
         for i, origin in enumerate(("desktop", "web", "mini-player", "cli", "automatic", "recovery"), 1):
             self.assertTrue(events.capture(**values, action="seek", origin=origin,

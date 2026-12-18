@@ -133,7 +133,7 @@ class DownloadIndexingTests(unittest.TestCase):
         real_run = subprocess.run
         for ext in ("mp3", "m4a", "flac"):
             for source in (src, movie):
-                def local_run(cmd, **kwargs):
+                def local_run(cmd, source=source, **kwargs):
                     start = cmd.index("-rw_timeout")
                     return real_run([*cmd[:start], "-i", str(source), *cmd[start + 4:]], **kwargs)
                 with self.subTest(ext=ext, source=source.name), patch("mariana.download._uses_extractor", return_value=False), \
@@ -222,8 +222,10 @@ class DownloadIndexingTests(unittest.TestCase):
     def test_tag_save_failure_preserves_staged_bytes(self):
         path = self.make(self.music / "original.mp3")
         before = path.read_bytes()
-        with patch("mariana.download_tags._fill", side_effect=OSError("disk error")):
-            with self.assertLogs("mariana.download_tags", level="WARNING"):
-                finish_tags(path, self.media)
+        with (
+            patch("mariana.download_tags._fill", side_effect=OSError("disk error")),
+            self.assertLogs("mariana.download_tags", level="WARNING"),
+        ):
+            finish_tags(path, self.media)
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(self.music.iterdir()), [path])

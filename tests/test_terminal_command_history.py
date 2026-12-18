@@ -93,16 +93,18 @@ def test_search_opt_in_filter_and_clear_across_readers(tmp_path):
 
 
 def test_prompt_restarts_draft_cursor_and_edit_without_dispatch(tmp_path):
+    import os
     from unittest.mock import patch
+
     from prompt_toolkit.input import create_pipe_input
     from prompt_toolkit.output import DummyOutput
+
     from mariana.terminal_prompt import TerminalCommandReader
-    import os
     up, down, left = "\x1b[A", "\x1b[B", "\x1b[D"
     for desktop in ("0", "1"):
         path = tmp_path / (desktop + ".db")
         with patch.dict(os.environ, MARIANA_DESKTOP=desktop), create_pipe_input() as source, \
-                patch("mariana.terminal_prompt.SessionHistory", side_effect=lambda: SessionHistory(path)):
+                patch("mariana.terminal_prompt.SessionHistory", side_effect=lambda path=path: SessionHistory(path)):
             def submit(keys):
                 reader = TerminalCommandReader(input=source, output=DummyOutput())
                 source.send_text(keys + "\r")
@@ -118,17 +120,18 @@ def test_prompt_restarts_draft_cursor_and_edit_without_dispatch(tmp_path):
 
 
 def test_paired_recall_is_distinct_and_requires_all_grants(tmp_path):
-    from unittest.mock import patch
-    from mariana.web_session import NativeSession
-    from mariana.paths import runtime_paths
     from dataclasses import replace
+    from unittest.mock import patch
+
+    from mariana.paths import runtime_paths
+    from mariana.web_session import NativeSession
     paths = replace(runtime_paths(), data=tmp_path)
     with patch("mariana.paths.runtime_paths", return_value=paths):
         host = SessionHistory(paths.state("terminal", "history.sqlite3"))
         host.append_string("lyrics")
         def pair(library=True):
             session = NativeSession()
-            session.library = lambda: []
+            session.library = list
             token = session.request("pair", session.invite, {"library": library}, [])[1]["token"]
             return session, lambda action="status": session.request("recall", token, {"action": action}, [])
         session, read = pair()

@@ -301,7 +301,7 @@ class OnlinePrefetch:
         total = 0
         deadline = time.monotonic() + _DOWNLOAD_TIMEOUT_SECONDS
         try:
-            with urlopen(request, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response:  # noqa: S310
+            with urlopen(request, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response:
                 response_headers = getattr(response, "headers", {})
                 expected = response_headers.get("Content-Length")
                 if response_headers.get("Content-Range"):

@@ -1,9 +1,12 @@
 """Pulse FX. Stereo monitor insert with a causal two-bar history and dual tempo envelopes."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import importlib
 import math
 import time
+from contextlib import suppress
+from dataclasses import dataclass
+from itertools import pairwise
 
 import numpy as np
 
@@ -39,7 +42,7 @@ def _curve(points, maximum):
     table = np.empty(_TABLE + 1, dtype=np.float64)
     table[-1] = points[-1][1]
     jumps = []
-    for left, right in zip(points, points[1:]):
+    for left, right in pairwise(points):
         start, end = (math.ceil(p[0] * _TABLE) for p in (left, right))
         t = (np.arange(start, end) / _TABLE - left[0]) / (right[0] - left[0])
         mode = left[2]
@@ -171,17 +174,15 @@ class Pulse:
     def close(self):
         port, self._midi = self._midi, None
         if port is not None:
-            try:
+            with suppress(Exception):
                 port.close_port()
-            except Exception:
-                pass
 
     def _port(self, choice):
         if type(choice) is int and choice == -1:
             self.close()
             return self.status()
         try:
-            import rtmidi
+            rtmidi = importlib.import_module("rtmidi")
             port = rtmidi.MidiIn()
             names = [str(name)[:96] for name in port.get_ports()[:32]]
             if choice == "list":
@@ -251,10 +252,9 @@ class Pulse:
             self._fault = True
             return samples
 
-    def _read(self, address, now, hq):
+    def _read(self, buf, address, now, hq):
         base = np.floor(address).astype(np.int64)
         fraction = address - base
-        buf = self._ring
         size = len(buf)
         if not hq:
             left = buf[base % size]
@@ -270,6 +270,8 @@ class Pulse:
     def _block(self, dry, plan):
         c, spb = plan.values, plan.spb
         n, start, ring = len(dry), self._written, self._ring
+        if ring is None:
+            raise RuntimeError("Pulse history is unavailable")
         now = start + np.arange(n)
         ring[now % len(ring)] = dry
         beat = (self._position + np.arange(n)) / spb - c["phase"]
@@ -284,7 +286,7 @@ class Pulse:
         lag = np.minimum(8, plan.delay[0, offsets] + plan.delay[1, offsets] * fraction + scratch) * spb
         available = lag <= now
         address = np.where(available, now - lag, now)
-        wet = self._read(address, now, c["hq"])
+        wet = self._read(ring, address, now, c["hq"])
         bar = round(spb * 4)
         was_held = self._held
         if c["hold"] and live and not self._held and start >= bar:
@@ -335,8 +337,8 @@ class Pulse:
         else:
             self._bias.fill(0)
         self._written += n
-        self._meter = dict(phase=float(phase[-1]), history=min(8.0, self._written / spb),
-                           delay=float(used[-1] / spb), level=float(gain[-1]),
-                           input=float(np.max(np.abs(dry))), output=float(np.max(np.abs(out))),
-                           hold=bool(self._held), timeSlot=c["timeSlot"], volumeSlot=c["volumeSlot"])
+        self._meter = {"phase": float(phase[-1]), "history": min(8.0, self._written / spb),
+                           "delay": float(used[-1] / spb), "level": float(gain[-1]),
+                           "input": float(np.max(np.abs(dry))), "output": float(np.max(np.abs(out))),
+                           "hold": bool(self._held), "timeSlot": c["timeSlot"], "volumeSlot": c["volumeSlot"]}
         return out.astype(np.float32)

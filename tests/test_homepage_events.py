@@ -76,7 +76,11 @@ def test_followed_news_and_dates_are_private_to_library_sharing():
     shared = {section["key"]: section["items"]
               for section in browser_homepage(service, share_library=True)["sections"]}
     assert "following-news" not in public and "on-tour" not in public
-    assert len(public["culture"]) == 2 and all(item["link"] for item in public["culture"])
+    assert public["culture"] == []
+    assert [item["link"] for item in public["pitchfork-news"]] == [
+        "https://pitchfork.com/news/example-artist/",
+        "https://pitchfork.com/news/example-artists/",
+    ]
     assert [item["id"] for item in shared["following-news"]] == ["follow:editorial:first"]
     assert shared["on-tour"][0]["link"] == "https://www.ticketmaster.com/event/example"
     service.close()

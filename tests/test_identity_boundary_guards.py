@@ -139,7 +139,12 @@ def test_embedded_lyrics_ignore_malformed_entries_without_inventing_timestamps(t
 
 
 def test_lyric_search_skips_unusable_candidates_before_returning_real_words():
-    provider = ProviderSession({}, [{"id": 1, "plainLyrics": ""}, {"id": 2, "plainLyrics": "Real words"}])
+    credit = {"trackName": "Recording", "artistName": "Artist"}
+    provider = ProviderSession({}, [
+        {**credit, "id": 1, "plainLyrics": ""},
+        {"id": 3, "plainLyrics": "Uncredited words"},
+        {**credit, "id": 2, "plainLyrics": "Real words"},
+    ])
     track = TrackIdentity(IdentityStatus.IDENTIFIED, title="Recording", artist="Artist")
     result = LRCLIBClient(session=provider).find(track)
     assert result.plain == "Real words" and result.provider_id == "2"

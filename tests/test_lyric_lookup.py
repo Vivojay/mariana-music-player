@@ -1,12 +1,13 @@
 """Offline tests for the lyrics resolver and the playback-bound picker."""
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-import unittest
 from unittest.mock import Mock, patch
 
 import requests
+
 from mariana.database import MarianaDatabase
 from mariana.identity import IdentificationService, LRCLIBClient
 from mariana.lyric_lookup import clean_text

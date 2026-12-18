@@ -102,7 +102,7 @@ def lookup_album(database, media: MediaRef | None, *, fetch=None) -> str:
         return f"Album: {existing['album']} ({existing['year']})"
     artist, title = _text(media.artist), _text(media.title)
     seconds = media.duration
-    if (not artist or not title or type(seconds) not in (float, int)
+    if (not artist or not title or not isinstance(seconds, (int, float)) or isinstance(seconds, bool)
             or not math.isfinite(seconds) or seconds <= 0):
         raise ValueError("Album lookup needs the recording's artist, title, and duration.")
     if fetch is None:

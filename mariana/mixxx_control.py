@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
@@ -142,7 +143,7 @@ def _snapshot(input_port, output_port) -> dict[int, int]:
 
 def _exchange(command: tuple[int, int] | None) -> dict[int, int]:
     try:
-        import rtmidi
+        rtmidi = importlib.import_module("rtmidi")
     except (ImportError, OSError):
         raise ValueError("Install the optional MIDI backend with python -m pip install python-rtmidi==1.5.8.") from None
     input_port = output_port = None

@@ -129,7 +129,7 @@ class LyricsPresentationService:
         self._choices = ()
         self._selected = self._recommended = 0
         self._query = None
-        self._lookup_info = {}
+        self._lookup_info: dict[str, str | int] = {}
         self._duration = None
         self._extras = False
         self._position = 0.0
@@ -299,6 +299,8 @@ class LyricsPresentationService:
             return text
 
     def _offset_key(self):
+        if self._media is None:
+            raise ValueError("Play a recording before setting a lyrics offset")
         chapter = round(self._track.start * 1000) if self._track else "whole"
         return f"lyrics.offset.v1.{self._media.stable_id}.{chapter}"
 
@@ -404,9 +406,9 @@ class LyricsPresentationService:
             try:
                 from .listening_cache import lookup_scope, meter
 
-                def current():
+                def current(generation=request.generation):
                     with self._condition:
-                        return not self._closed and self._visible and request.generation == self._generation
+                        return not self._closed and self._visible and generation == self._generation
 
                 force = request.refresh and not request.query and not request.selection
                 with lookup_scope(current, force), meter(request.extras) as totals:
@@ -422,7 +424,7 @@ class LyricsPresentationService:
                                 totals["unsaved"] = True
                     elif request.query is not None:
                         title,artist = request.query
-                        from .lyric_lookup import norm
+                        from .lyric_lookup import Options, norm
                         album = request.identity.album if norm(title) == norm(request.identity.title) else None
                         manual = TrackIdentity(IdentityStatus.NO_MATCH, title=title, artist=artist or None,
                                                album=album, duration=request.identity.duration)
@@ -430,7 +432,7 @@ class LyricsPresentationService:
                         # A confident manual search previews immediately. Only the explicit
                         # choice path above persists an override for this file and chapter.
                         suggested = getattr(result, "recommended", 0)
-                        if suggested and suggested <= len(result.choices):
+                        if isinstance(result, Options) and 1 <= suggested <= len(result.choices):
                             from .lyric_lookup import version, with_info
                             preview = version(result.choices[suggested-1].lyrics, result.choices, suggested, suggested)
                             result = with_info(preview, getattr(result, "lookup_info", None))

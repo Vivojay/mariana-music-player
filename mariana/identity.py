@@ -22,12 +22,11 @@ import requests
 from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
-from .artist_catalogues import catalogue_error
 from . import lyric_lookup, lyric_recording, lyric_timing
-from .lyric_fallback import OtherLyrics
-from .listening_cache import count, extra_sources, key_for
-from .listening_cache import DAY, MISS, ListeningCache, checkpoint, refreshing
+from .artist_catalogues import catalogue_error
 from .database import MarianaDatabase
+from .listening_cache import DAY, MISS, ListeningCache, checkpoint, count, extra_sources, key_for, refreshing
+from .lyric_fallback import OtherLyrics
 from .models import IdentityStatus, LyricsResult, MediaRef, MediaSource, TrackIdentity
 from .playback import CHANNELS, CREATE_NO_WINDOW, SAMPLE_RATE, SAMPLE_WIDTH, PlaybackError, find_executable
 from .version import __version__
@@ -107,6 +106,8 @@ def fingerprint_pcm(pcm: bytes, fpcalc_bin: str | None = None) -> tuple[float, s
 
 
 class AcoustIDClient:
+    _listening: ListeningCache | None = None
+
     def __init__(self, api_key: str | None = None, *, session=None, timeout: float = 15):
         self.api_key = api_key or os.getenv("ACOUSTID_API_KEY")
         self.session = session or requests.Session()
@@ -207,6 +208,8 @@ class AcoustIDClient:
 
 
 class MusicBrainzClient:
+    _listening: ListeningCache | None = None
+
     def __init__(
         self,
         *,
@@ -503,6 +506,8 @@ def local_lyrics(media: MediaRef) -> LyricsResult | None:
 
 
 class LRCLIBClient:
+    _listening: ListeningCache | None = None
+
     def __init__(self, *, session=None, timeout: float = 7):
         self.session = session or requests.Session()
         self.timeout = timeout
@@ -555,8 +560,8 @@ class LRCLIBClient:
             if response.status_code == 404:
                 return None
             if response.status_code in (429, 503):
-                from email.utils import parsedate_to_datetime
                 import random
+                from email.utils import parsedate_to_datetime
                 raw = str(getattr(response, "headers", {}).get("Retry-After", "60" if response.status_code == 429 else "2"))
                 try:
                     delay = int(raw) if raw.isdigit() else parsedate_to_datetime(raw).timestamp()-time.time()
@@ -849,7 +854,7 @@ class IdentificationService:
         })
 
     def _save_lyrics(self, key, result, info):
-        details = {name: lyric_lookup.field(info.get(name)) for name in ("artist", "album", "title")}
+        details: dict[str, object] = {name: lyric_lookup.field(info.get(name)) for name in ("artist", "album", "title")}
         if result.timing:
             details["timing"] = result.timing
         if versions := lyric_lookup.versions_for_cache(result):

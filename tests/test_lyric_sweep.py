@@ -9,13 +9,21 @@ from unittest.mock import MagicMock, Mock, patch
 
 from mariana.database import MarianaDatabase
 from mariana.identity import IdentificationService, LRCLIBClient
-from mariana.listening_cache import meter, lookup_scope, Superseded
+from mariana.listening_cache import Superseded, lookup_scope, meter
 from mariana.lyric_aliases import aliases
 from mariana.lyric_lookup import cleaned
 from mariana.lyric_timing import enrich, local_timing, word_sync
 from mariana.lyrics_presentation import LyricsPresentationService
 from mariana.lyrics_timeline import parse_lrc, timeline_from_result
-from mariana.models import IdentityStatus, LyricsResult, MediaRef, MediaSource, PlaybackSnapshot, PlaybackState, TrackIdentity
+from mariana.models import (
+    IdentityStatus,
+    LyricsResult,
+    MediaRef,
+    MediaSource,
+    PlaybackSnapshot,
+    PlaybackState,
+    TrackIdentity,
+)
 from mariana.web_session import NativeSession
 from tools import align_lyrics
 
@@ -33,7 +41,7 @@ TTML = """<tt xmlns="http://www.w3.org/ns/ttml"><body><div>
 <p begin="2s" end="4s"><span begin="2s" end="4s">Three</span></p></div></body></tt>"""
 QRC = '<QrcInfos><Lyric_1 LyricContent="[1000,1500]One (1000,750)two(1750,750)"/></QrcInfos>'
 BASE = LyricsResult(IdentityStatus.IDENTIFIED, plain="Existing line", synced="[00:00]Existing line", provider="LRCLIB")
-RECORD = dict(trackName="Fixture", artistName="Test band", duration=235, hasWordSync=True, lyricsfile=YAML)
+RECORD = {"trackName": "Fixture", "artistName": "Test band", "duration": 235, "hasWordSync": True, "lyricsfile": YAML}
 
 
 class TimingTests(TestCase):
@@ -133,7 +141,7 @@ class StorageTests(TestCase):
             saved = self.service.lyrics(self.media,self.identity)
         self.assertEqual(saved.timing,hot.timing)
         self.assertEqual(totals,{"hits":1,"http":0})
-        self.get.return_value = dict(trackName="Fixture",artistName="Test band",plainLyrics="Plain")
+        self.get.return_value = {"trackName": "Fixture", "artistName": "Test band", "plainLyrics": "Plain"}
         with lookup_scope(lambda:True,refresh=True):
             self.assertTrue(word_sync(self.service.lyrics(self.media,self.identity,refresh=True)))
         self.assertEqual(self.get.call_count,2)
@@ -154,9 +162,9 @@ class StorageTests(TestCase):
 
     def test_local_import_and_stale_alignment(self):
         path = self.root/"mock.json"
-        path.write_text(json.dumps({"segments":[dict(text="One two",start=0,end=2,words=[
-            dict(word="One",start=0,end=1),dict(word="two",start=1,end=2)]),
-            dict(text="Incomplete",start=3,end=4,words=[dict(word="Missing")])]}))
+        path.write_text(json.dumps({"segments":[{"text": "One two", "start": 0, "end": 2, "words": [
+            {"word": "One", "start": 0, "end": 1},{"word": "two", "start": 1, "end": 2}]},
+            {"text": "Incomplete", "start": 3, "end": 4, "words": [{"word": "Missing"}]}]}))
         options = SimpleNamespace(audio=self.audio,transcript=path)
         output, words, total = align_lyrics.run(options)
         self.assertEqual((words,total),(1,2))
@@ -255,10 +263,10 @@ class StorageTests(TestCase):
 class PairedTests(TestCase):
     def test_only_active_approved_mirror(self):
         session = NativeSession(trusted=True,share_output=True)
-        session.library = lambda: []
+        session.library = list
         session.playback = {"media_id":"a"}
-        session.lyrics_projection = Mock(return_value=dict(media_id="a",visible=True,plain="Example",
-                                            word_lanes=[],voice_slots=(1,),query=["Private"],lookup={"secret":True}))
+        session.lyrics_projection = Mock(return_value={"media_id": "a", "visible": True, "plain": "Example",
+                                            "word_lanes": [], "voice_slots": (1,), "query": ["Private"], "lookup": {"secret":True}})
         token = session.request("pair",session.invite,{"library":True},[])[1]["token"]
         def read(key=token, data=None):
             return session.request("state",key, data if data is not None else {"lyrics":True},[])[1]
@@ -302,9 +310,9 @@ class VoiceColorTests(TestCase):
             self.assertEqual(timeline.cursor(3.2).active.voice_slots,(1,0))
 
     def test_anonymous_backing_part_leaves_named_colors_available(self):
-        rows = [dict(text="Second", start_ms=3000, end_ms=4000, singer="B"),
-                dict(text="Backing", start_ms=0, end_ms=5000),
-                dict(text="First", start_ms=1000, end_ms=2000, singer="A")]
+        rows = [{"text": "Second", "start_ms": 3000, "end_ms": 4000, "singer": "B"},
+                {"text": "Backing", "start_ms": 0, "end_ms": 5000},
+                {"text": "First", "start_ms": 1000, "end_ms": 2000, "singer": "A"}]
         result = enrich(BASE, rows, "cache")
         for source in (result, enrich(BASE, result.timing, "cache")):
             timeline = timeline_from_result("duet", source)
@@ -318,7 +326,7 @@ class VoiceColorTests(TestCase):
         self.assertEqual(timeline.cursor(3.1).active.voice_slots,())
 
     def test_four_live_phrases_even_with_repeated_agent(self):
-        rows = [dict(start_ms=t, end_ms=5000, text="Part", voice="x") for t in range(4)]
+        rows = [{"start_ms": t, "end_ms": 5000, "text": "Part", "voice": "x"} for t in range(4)]
         timeline = timeline_from_result("four",enrich(BASE,rows,"cache"))
         self.assertEqual(timeline.cursor(1).active.voice_slots,(0,1,2,3))
 

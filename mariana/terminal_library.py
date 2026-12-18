@@ -4,7 +4,6 @@ import os
 import secrets
 from pathlib import Path
 
-
 _DESKTOP_KEY = secrets.token_bytes(32)
 
 

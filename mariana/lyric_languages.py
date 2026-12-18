@@ -1,24 +1,31 @@
 """Explicit, locally cached translations. No host is selected by the renderer."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from importlib import import_module
 from urllib.parse import urlsplit
 
-from .lyric_aliases import _roman
 from .listening_cache import ListeningCache
+from .lyric_aliases import _roman
 
-_ARABIC = dict(zip("ابتثجحخدذرزسشصضطظعغفقكلمنهويءأإآؤئاةىًٌٍَُِّْـ",
-                   "a b t th j ḥ kh d dh r z s sh ṣ ḍ ṭ ẓ ʿ gh f q k l m n h w y ʼ a i ā ʾ ʾ a h ā a u i an un in".split()))
+_ARABIC: dict[str, str] = dict(zip(
+    "ابتثجحخدذرزسشصضطظعغفقكلمنهويءأإآؤئاةىًٌٍَُِ",
+    ["a", "b", "t", "th", "j", "ḥ", "kh", "d", "dh", "r", "z", "s", "sh", "ṣ", "ḍ", "ṭ", "ẓ", "ʿ",
+     "gh", "f", "q", "k", "l", "m", "n", "h", "w", "y", "\u02bc", "a", "i", "ā", "\u02be", "\u02be", "a", "h",
+     "ā", "a", "u", "i", "an", "un", "in"],
+    strict=True,
+))
 _ARABIC.update({"ْ": "", "ّ": "", "ـ": "", "پ": "p", "گ": "g", "چ": "ch", "ژ": "zh", "ی": "y", "ک": "k"})
 
 
-def romanize(text):
+def romanize(text: str) -> str:
     try:
-        from unidecode import unidecode
+        unidecode = import_module("unidecode").unidecode
     except ImportError:
         return "\n".join(_roman("".join(_ARABIC.get(c, c) for c in line))
                          for line in text.split("\n"))
@@ -108,10 +115,8 @@ class Languages:
                         try:
                             value = translate(url, text, target)
                             if value:
-                                try:
+                                with suppress(Exception):
                                     cache.put("translation", key, value, 30 * 86400)
-                                except Exception:
-                                    pass
                                 return value
                         except Exception:
                             continue

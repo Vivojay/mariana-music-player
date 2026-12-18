@@ -56,8 +56,8 @@ def unpack(candidate, out, expected):
     with zipfile.ZipFile(candidate) as outer:
         if sorted(outer.namelist()) != sorted([BINARY, SOURCE, "SHA256SUMS"]):
             raise ValueError("Unexpected Decks candidate contents.")
-        checks = dict((name, value) for value, name in
-                      (line.split() for line in outer.read("SHA256SUMS").decode("ascii").splitlines()))
+        entries = outer.read("SHA256SUMS").decode("ascii").splitlines()
+        checks = {name: value for value, name in (line.split() for line in entries)}
         for name in (BINARY, SOURCE):
             with outer.open(name) as src, (out/name).open("wb") as dest:
                 shutil.copyfileobj(src, dest)

@@ -1264,6 +1264,7 @@ def _article_from_cache(value: object) -> HomepageArticle | None:
     expected_id = hashlib.sha256(link.encode("utf-8")).hexdigest()[:20] if link else None
     if (
         not isinstance(article_id, str)
+        or not source
         or not re.fullmatch(r"[0-9a-f]{20}", article_id)
         or article_id != expected_id
         or not link

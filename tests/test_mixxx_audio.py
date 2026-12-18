@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from mariana import mixxx_audio, output_devices
 
-
 _ASIO = (b'<SoundManagerConfig api="ASIO" samplerate="44100"><SoundDevice name="ASIO4ALL">'
          b'<output type="Master" index="0" channel="0" channel_count="2"/>'
          b'</SoundDevice></SoundManagerConfig>')
@@ -60,9 +59,11 @@ class MixxxAudioTests(TestCase):
             query_devices=lambda: [{"name": "Speakers Old", "hostapi": 0, "max_output_channels": 2}],
             query_hostapis=lambda _: {"name": "Windows WASAPI"},
         )
-        with patch.object(output_devices, "_windows_default_endpoint", return_value=("new", "Headphones New")):
-            with self.assertRaises(output_devices.OutputDeviceError):
-                output_devices.default_output_device(audio, required_hostapi="Windows WASAPI")
+        with (
+            patch.object(output_devices, "_windows_default_endpoint", return_value=("new", "Headphones New")),
+            self.assertRaises(output_devices.OutputDeviceError),
+        ):
+            output_devices.default_output_device(audio, required_hostapi="Windows WASAPI")
 
     def test_shared_resolver_matches_current_endpoint_on_requested_api(self):
         audio = SimpleNamespace(

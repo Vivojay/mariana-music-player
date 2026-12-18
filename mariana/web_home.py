@@ -9,13 +9,12 @@ from .homepage import (
     HOMEPAGE_IMAGE_MIME,
     _official_bandcamp_link,
     _official_musicbrainz_link,
-    official_news_link,
     _plain_text,
     catalogue_sections,
     official_destination_sections,
+    official_news_link,
 )
 from .homepage_events import official_ticket_link
-
 
 CARD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}")
 STATES = {"offline", "loading", "ready", "stale", "partial", "error"}

@@ -1,19 +1,20 @@
 """On-demand cover resolution for the local desktop's current item."""
 from __future__ import annotations
 
-from pathlib import Path
 import threading
+from contextlib import suppress
+from pathlib import Path
 from uuid import UUID
 
 from mutagen import File
 
-from .artwork import ArtworkCancelled, ArtworkError, ArtworkOrigin
 from . import cover_files, lyric_recording
+from .artwork import ArtworkCancelled, ArtworkError, ArtworkOrigin
 from .identity import fingerprint_file
-from .listening_cache import MISS, lookup_scope, Superseded, checkpoint
-from .lyric_lookup import field, local_identity, declared
+from .listening_cache import MISS, Superseded, checkpoint, lookup_scope
+from .lyric_lookup import declared, field, local_identity
 from .lyrics_display import lookup_title
-from .models import TrackIdentity, IdentityStatus, MediaSource
+from .models import IdentityStatus, MediaSource, TrackIdentity
 
 
 def mbid(value):
@@ -88,9 +89,9 @@ class CoverLookup:
         track = TrackIdentity(IdentityStatus.NO_MATCH, title=lookup_title(title, artist),
                               artist=artist, album=album, duration=media.duration)
         track = local_identity(self.service, media, declared(track))
-        if rid := mbid(tags.get("musicbrainztrackid") or track.recording_mbid):
-            if ids := self._by_recording(rid, track.album):
-                return ids
+        rid = mbid(tags.get("musicbrainztrackid") or track.recording_mbid)
+        if rid and (ids := self._by_recording(rid, track.album)):
+            return ids
         if track.title:
             try:
                 rows = self.service.musicbrainz.lyric_recordings(track.title)
@@ -209,7 +210,5 @@ class CoverLookup:
                 cover_files.embed(path, expected, art, self.originals, cancel)
             except Exception:
                 pass
-        try:
+        with suppress(RuntimeError):
             manager._executor.submit(retry)
-        except RuntimeError:
-            pass

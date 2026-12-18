@@ -57,9 +57,11 @@ class LiveMixxxLoadTests(TestCase):
             settings = Path(folder)
             track = settings / "track.mp3"
             track.touch()
-            with patch.object(mixxx_live_load, "_settings_directory", return_value=settings):
-                with self.assertRaisesRegex(ValueError, "native live loader is unavailable"):
-                    mixxx_live_load.load("A", track)
+            with (
+                patch.object(mixxx_live_load, "_settings_directory", return_value=settings),
+                self.assertRaisesRegex(ValueError, "native live loader is unavailable"),
+            ):
+                mixxx_live_load.load("A", track)
 
 
     def test_platform_settings_paths_and_override(self):
@@ -86,6 +88,8 @@ class LiveMixxxLoadTests(TestCase):
             address = settings / "mariana-live-load.json"
             address.write_text("{}", encoding="utf-8")
             address.chmod(0o644)
-            with patch.object(mixxx_live_load, "_settings_directory", return_value=settings):
-                with self.assertRaisesRegex(ValueError, "private"):
-                    mixxx_live_load.request({"operation": "state"})
+            with (
+                patch.object(mixxx_live_load, "_settings_directory", return_value=settings),
+                self.assertRaisesRegex(ValueError, "private"),
+            ):
+                mixxx_live_load.request({"operation": "state"})

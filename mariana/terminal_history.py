@@ -113,7 +113,7 @@ class SessionHistory(History):
                     return False, False, []
                 rows = db.execute("SELECT entered, line FROM recent ORDER BY entered DESC, rowid DESC LIMIT ?", (_LIMIT,))
                 valid = [(stamp, line) for stamp, line in rows if type(stamp) is int and isinstance(line, str)
-                         and line.isprintable() and not _private(line) and (_ordinary(line) or searches and _search(line))]
+                         and line.isprintable() and not _private(line) and (_ordinary(line) or (searches and _search(line)))]
                 return True, bool(searches), valid[::-1]
         except (sqlite3.Error, OSError, TypeError, ValueError):
             self.error = "Saved history is unavailable. Using session recall."

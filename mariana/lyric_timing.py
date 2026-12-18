@@ -48,7 +48,7 @@ def normalize(rows):
             text = _text(w["text"], 256)
             if not last <= a < b or len(words) >= 128 or not text:
                 raise ValueError("Invalid word interval")
-            words.append(dict(start_ms=a, end_ms=b, text=text))
+            words.append({"start_ms": a, "end_ms": b, "text": text})
             last = b
         count += len(words)
         if count > 12000:
@@ -75,7 +75,7 @@ def normalize(rows):
         end = _time(end) if end is not None else (last if words else None)
         if end is not None and (end <= start or end < last):
             raise ValueError("Invalid phrase interval")
-        entry = dict(start_ms=start, end_ms=end, text=line, words=words)
+        entry = {"start_ms": start, "end_ms": end, "text": line, "words": words}
         singer = row.get("voice", row.get("singer", row.get("agent")))
         if isinstance(singer, str):
             singer = singer.strip().lstrip("#")
@@ -147,7 +147,7 @@ def _ttml(raw):
     def agent(node, default=None):
         return next((v for k, v in node.attrib.items() if k.split("}")[-1] == "agent"), default)
 
-    stack = [(root, None)]
+    stack: list[tuple[ET.Element, str | None]] = [(root, None)]
     while stack:
         p, inherited = stack.pop()
         singer = agent(p, inherited)
@@ -185,14 +185,14 @@ def _ttml(raw):
                 continue
             a = _ms(el.get("begin"))
             b = _ms(el.get("end")) if el.get("end") else a + _ms(el.get("dur"))
-            words.append(dict(text=text + tail, start_ms=a, end_ms=b))
+            words.append({"text": text + tail, "start_ms": a, "end_ms": b})
         if words and words[0]["start_ms"] < begin:
             for word in words:
                 word["start_ms"] += begin
                 word["end_ms"] += begin
         text = "".join(parts).strip()
         if text:
-            rows.append(dict(text=text, start_ms=begin, end_ms=end, voice=singer, words=words if complete else []))
+            rows.append({"text": text, "start_ms": begin, "end_ms": end, "voice": singer, "words": words if complete else []})
     return rows
 
 
@@ -209,9 +209,9 @@ def _qrc(raw):
             pos = token.end()
             t, d = int(token[1]), int(token[2])
             if text and d:
-                words.append(dict(start_ms=t, end_ms=t+d, text=text))
+                words.append({"start_ms": t, "end_ms": t+d, "text": text})
         if words:
-            rows.append(dict(start_ms=a, end_ms=a+length, words=words))
+            rows.append({"start_ms": a, "end_ms": a+length, "words": words})
     return rows
 
 
@@ -331,9 +331,9 @@ def enhanced_line(start, text):
             value = text[pos:tick.start()]
             b = _ms(tick[1])
             if value:
-                words.append(dict(start_ms=a, end_ms=b, text=value))
+                words.append({"start_ms": a, "end_ms": b, "text": value})
             a, pos = b, tick.end()
-        row = normalize([dict(start_ms=start, text=stripped, words=words)])[0]
+        row = normalize([{"start_ms": start, "text": stripped, "words": words}])[0]
         if words:
             return TimedLyricLine(start, stripped, (tuple(row["words"]),))
     except (ValueError, IndexError):

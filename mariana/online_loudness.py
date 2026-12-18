@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
+from pathlib import Path
 from urllib.request import Request, urlopen
 
 from .loudness import LoudnessProfile, LoudnessRepository, RSGainAnalyzer
@@ -231,26 +232,26 @@ class OnlineLoudnessAnalyzer:
             total = 0
             with tempfile.NamedTemporaryFile(delete=False, suffix=".mariana-online") as tmp:
                 tmp_path = Path(tmp.name)
-            with urlopen(request, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response:  # noqa: S310
-                with open(tmp_path, "wb") as handle:
-                    while True:
-                        chunk = response.read(_CHUNK_BYTES)
-                        if not chunk:
-                            break
-                        total += len(chunk)
-                        if total > _MAX_DOWNLOAD_BYTES:
-                            raise RuntimeError("online stream exceeds background scan cap")
-                        handle.write(chunk)
+            with (
+                urlopen(request, timeout=_DOWNLOAD_TIMEOUT_SECONDS) as response,
+                open(tmp_path, "wb") as handle,
+            ):
+                while True:
+                    chunk = response.read(_CHUNK_BYTES)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > _MAX_DOWNLOAD_BYTES:
+                        raise RuntimeError("online stream exceeds background scan cap")
+                    handle.write(chunk)
             if not tmp_path or tmp_path.stat().st_size == 0:
                 raise RuntimeError("online stream download was empty")
             parsed = analyzer.analyze([tmp_path])
             return parsed.get(str(tmp_path.resolve()), {})
         finally:
             if tmp_path is not None:
-                try:
+                with suppress(OSError):
                     tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     def _hot_apply(self, media: MediaRef) -> None:
         """Refresh the live session gain when analysis lands early in the track."""
@@ -263,7 +264,10 @@ class OnlineLoudnessAnalyzer:
         if controller is None:
             return
         try:
-            snapshot = controller.snapshot()
+            get_snapshot = getattr(controller, "snapshot", None)
+            if not callable(get_snapshot):
+                return
+            snapshot = get_snapshot()
         except Exception:
             return
         active = getattr(snapshot, "media", None)
@@ -278,7 +282,5 @@ class OnlineLoudnessAnalyzer:
         refresh = getattr(controller, "configure_replaygain", None)
         if not callable(refresh):
             return
-        try:
+        with suppress(Exception):
             refresh()
-        except Exception:
-            pass

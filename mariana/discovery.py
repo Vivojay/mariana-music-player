@@ -14,7 +14,7 @@ from typing import Any
 
 from .albums import AlbumCatalog, PlaybackCandidate
 from .homepage import _plain_text
-from .models import AlbumRef, AlbumTrack, MediaRef
+from .models import AlbumRef, AlbumTrack, MediaRef, MediaSource
 
 HANDLE = re.compile(r"^[0-9a-f]{32}$")
 STALE = "Selection changed or expired; find versions again"

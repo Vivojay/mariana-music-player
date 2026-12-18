@@ -125,7 +125,7 @@ class DirectoryArtwork:
     def _fresh(self, key, stamp):
         with self._lock:
             previous = self._records.get(key)
-        return (previous and 0 <= stamp - previous[2] < 86400 and self.cache.has_image(*previous[:2])
+        return ((previous and 0 <= stamp - previous[2] < 86400 and self.cache.has_image(*previous[:2]))
                 or self._retry_after.get(key, 0) > stamp)
 
     def refresh(self, cancelled, notify):

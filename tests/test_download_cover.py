@@ -1,12 +1,12 @@
 """Exercise real artwork reads and tag writes with a generated silent WAV. No network."""
 import base64
 import hashlib
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import threading
 import unittest
-from unittest.mock import Mock
 import wave
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 from mariana.artwork import ArtworkManager, ArtworkOrigin, FetchedArtwork, validate_artwork_image
 from mariana.cover_files import embed, signature

@@ -17,8 +17,8 @@ import numpy as np
 
 from .effect_packages import SUFFIXES, install_package, resolve_package
 from .effects import LIMITS, MAX_LAYERS, PRESETS, EffectChain, EffectLayer, Rack, setting
-from .pulse_rack import PulseRack
 from .fx_presets import CONTROLS, NOTES, PRESET_GROUPS, control_description, control_value
+from .pulse_rack import PulseRack
 
 
 def _make(layers, rate):

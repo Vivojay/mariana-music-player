@@ -1,15 +1,15 @@
-from dataclasses import replace
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from types import SimpleNamespace
-from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
 import io
 import math
 import shutil
 import struct
 import time
 import wave
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest import TestCase, skipUnless
+from unittest.mock import Mock, patch
 
 from mariana.database import MarianaDatabase
 from mariana.lyric_aliases import aliases
@@ -180,7 +180,7 @@ class StageTests(TestCase):
 
     def test_bilingual_queries_reach_both_scripts(self):
         from mariana.identity import LRCLIBClient
-        from mariana.models import TrackIdentity, IdentityStatus
+        from mariana.models import IdentityStatus, TrackIdentity
         client = LRCLIBClient()
         client._get = Mock(return_value=[])
         client.find(TrackIdentity(IdentityStatus.NO_MATCH, artist="Nancy Ajram",

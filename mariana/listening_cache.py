@@ -1,11 +1,12 @@
 """Bounded SQLite result cache for public music metadata and explicit song lookups."""
 from __future__ import annotations
-from contextlib import contextmanager
-from contextvars import ContextVar
-from hashlib import sha256
+
 import json
 import time
 import zlib
+from contextlib import contextmanager
+from contextvars import ContextVar
+from hashlib import sha256
 
 DAY = 86400
 MISS = object()
@@ -13,7 +14,7 @@ _active = ContextVar("listening_active", default=None)
 _refresh = ContextVar("listening_refresh", default=False)
 
 
-_stats = ContextVar("lyric_calls", default=None)
+_stats: ContextVar[dict[str, int] | None] = ContextVar("lyric_calls", default=None)
 _extra = ContextVar("lyric_extras", default=False)
 
 

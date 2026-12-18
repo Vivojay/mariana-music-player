@@ -1,10 +1,10 @@
 """Read replayable starts from the active profile, plus its older textual play log."""
+import re
 from datetime import datetime
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
-import re
 
 JOIN = """ FROM interaction_events AS e JOIN media_items AS m ON m.stable_id=e.stable_id
            WHERE e.event_type='start' """
@@ -58,8 +58,8 @@ def page(db, path, mode, offset, extensions):
         for key, date, value in source[offset:offset + SIZE]:
             file = Path(value)
             playable = file.is_absolute() and file.suffix.lower() in extensions
-            rows.append(dict(key=key, title=label(value), detail=' · '.join(filter(None, [date, 'Local file' if playable else 'Log entry'])), playable=playable))
-        return dict(rows=rows, more=offset + SIZE < len(source))
+            rows.append({"key": key, "title": label(value), "detail": ' · '.join(filter(None, [date, 'Local file' if playable else 'Log entry'])), "playable": playable})
+        return {"rows": rows, "more": offset + SIZE < len(source)}
     records = db.fetchall('SELECT e.id, e.created_at, m.source, m.title, m.artist, m.original_uri' +
                           JOIN + ORDER + 'LIMIT ? OFFSET ?', (SIZE + 1, offset))
     rows = []
@@ -67,8 +67,8 @@ def page(db, path, mode, offset, extensions):
         title = label(row['title'] or row['original_uri'], not row['title'] and row['source'] == 'local')
         date = datetime.fromtimestamp(row['created_at']).strftime('%d %b %Y %H:%M')
         detail = ' · '.join(filter(None, (clean(row['artist']), clean(row['source']), date)))
-        rows.append(dict(key=str(row['id']), title=title, detail=detail, playable=True))
-    return dict(rows=rows, more=len(records) > SIZE)
+        rows.append({"key": str(row['id']), "title": title, "detail": detail, "playable": True})
+    return {"rows": rows, "more": len(records) > SIZE}
 
 
 def target(db, path, key, preferences, extensions):

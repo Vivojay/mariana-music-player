@@ -1,8 +1,8 @@
 """Recording credits for a requested lyrics panel. Keep media/library identity unchanged."""
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
 import re
+from dataclasses import dataclass, replace
 from typing import Any
 
 import requests
@@ -36,7 +36,7 @@ def credits(record):
 def millis(value):
     if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) < 10:
         value = int(value)
-    if type(value) in (float, int) and 0 < value <= 86400000:
+    if isinstance(value, (float, int)) and not isinstance(value, bool) and 0 < value <= 86400000:
         return seconds(value / 1000)
     return None
 

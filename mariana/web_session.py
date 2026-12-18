@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .browser_assets import browser_surface_assets
 from .command_diagnostics import capture_command_failure
 from .command_parser import split_command
 from .install_prompt_context import InstallPrompt, bind_install_prompt
-from .browser_assets import browser_surface_assets
 from .terminal_player import _TERMINAL_CODES, _OutputTail
 from .web_console_style import styled_console_output
 from .web_transport import prepare as prepare_control

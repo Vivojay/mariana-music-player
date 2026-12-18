@@ -502,3 +502,16 @@ def test_release_picker_consent_and_error_recovery(selection):
     service.begin("release:two", "f" * 32)
     assert service.wait()
     assert service.snapshot()["state"] == "tracks"
+
+
+def test_radio_catalogue_offers_a_station_without_starting_playback(selection):
+    service, _, _, apply, _, _ = selection
+    station = MediaRef(MediaSource.RADIO, "https://example.org/radio", title="Station")
+    service.catalogue_choices = lambda *_args: [station]
+    service.begin("catalogue:one", REQUEST)
+    assert service.wait()
+    state = service.snapshot()
+    assert state["state"] == "choices"
+    assert state["title"] == "Live radio"
+    assert state["candidates"][0]["title"] == "Station"
+    apply.assert_not_called()

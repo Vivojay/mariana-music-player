@@ -24,7 +24,6 @@ from mariana.command_parser import CommandSyntaxError, split_command
 from mariana.commands import is_search_command
 from mariana.terminal_history import SessionHistory
 
-
 COMMAND_COMPLETION_STYLE = Style.from_dict({
     "completion-menu": "bg:#141925 #eef2f9",
     "completion-menu.completion": "bg:#141925 #eef2f9",
@@ -139,7 +138,7 @@ class CommandCompleter(Completer):
                 tokens = split_command(text)
             except CommandSyntaxError:
                 return ""
-            results = tuple(self.value_provider("find-preview", "", tokens))
+            results = tuple(self.value_provider("find-preview", "", tuple(tokens)))
             if results:
                 return "Matches · " + "  │  ".join(results)
         return ""

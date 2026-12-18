@@ -32,7 +32,7 @@ AMOUNTS = (
 )
 # Store defaults with ranges so both engines can read legacy sparse racks.
 CONTROLS = {
-    **{key: (0, 100, 0) for key in AMOUNTS},
+    **dict.fromkeys(AMOUNTS, (0, 100, 0)),
     "pitch": (-12, 12, 0),
     "formant": (-12, 12, 0),
     "retune_ms": (0, 250, 35),

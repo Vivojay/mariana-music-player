@@ -61,7 +61,7 @@ a = Analysis(
         "beta.IPrint",
         "beta.podcasts",
         "lyrics_provider.get_lyrics",
-    ] + (["comtypes", "pycaw.pycaw"] if os.name == "nt" else []),
+    ] + (["comtypes", "pycaw.pycaw", "rtmidi"] if os.name == "nt" else []),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

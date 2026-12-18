@@ -1,8 +1,8 @@
 """The native command suite, saved racks and Electron use a single Pulse insert."""
 import json
 import socket
-import threading
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,8 +35,8 @@ class CommandTests(unittest.TestCase):
         return self.request({"op": "editor"})
 
     def edit(self, state, **changes):
-        patch = dict(revision=state["revision"], knobs=state["editor"]["knobs"],
-                     bank=state["editor"]["bank"], enabled=True, hold=False, scratch=0)
+        patch = {"revision": state["revision"], "knobs": state["editor"]["knobs"],
+                     "bank": state["editor"]["bank"], "enabled": True, "hold": False, "scratch": 0}
         patch.update(changes)
         return self.request({"edit": patch})
 
@@ -99,7 +99,7 @@ class CommandTests(unittest.TestCase):
             self.fx("load session")
         self.assertEqual(before, self.editor())
         self.assertIsNone(self.audio.monitor_effect)
-        path.write_text(json.dumps(dict(version=1, layers=rack["layers"])), encoding="utf-8")
+        path.write_text(json.dumps({"version": 1, "layers": rack["layers"]}), encoding="utf-8")
         self.fx("load session")
         self.assertIsNotNone(self.audio.monitor_effect)
         self.assertFalse(self.editor()["enabled"])
@@ -177,9 +177,9 @@ class CommandTests(unittest.TestCase):
         points = [[i / 128, .5, "line"] for i in range(129)]
         for slot in state["editor"]["bank"]["time"]:
             slot["points"] = points
-        payload = {"edit": dict(revision=state["revision"], enabled=False, scratch=0, hold=False,
-                                knobs=state["editor"]["knobs"], bank=state["editor"]["bank"])}
-        line = json.dumps(dict(action="playback.pulse", payload=payload), separators=(",", ":")).encode()
+        payload = {"edit": {"revision": state["revision"], "enabled": False, "scratch": 0, "hold": False,
+                                "knobs": state["editor"]["knobs"], "bank": state["editor"]["bank"]}}
+        line = json.dumps({"action": "playback.pulse", "payload": payload}, separators=(",", ":")).encode()
         self.assertGreater(len(line), 64000)
         sender, reader = socket.socketpair()
         with sender, reader:

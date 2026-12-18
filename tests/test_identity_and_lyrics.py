@@ -143,11 +143,15 @@ def test_lrclib_exact_search_no_lyrics_and_offline():
     exact = LRCLIBClient(session=Session([Response({"id": 1, "plainLyrics": "words"})])).find(identity)
     assert exact.plain == "words" and exact.provider == "LRCLIB"
     search = LRCLIBClient(
-        session=Session([Response(None, 404), Response([{"id": 2, "syncedLyrics": "[00:01]words"}])])
+        session=Session([Response(None, 404), Response([
+            {"id": 2, "trackName": "Song", "artistName": "Artist", "syncedLyrics": "[00:01]words"},
+        ])])
     ).find(identity)
     assert search.synced == "[00:01]words"
-    missing = LRCLIBClient(session=Session([Response(None, 404), Response([])])).find(identity)
+    empty = Session([Response(None, 404), Response([]), Response([]), Response([])])
+    missing = LRCLIBClient(session=empty).find(identity)
     assert missing.status == IdentityStatus.NO_LYRICS
+    assert [url.rsplit("/", 1)[-1] for url, _ in empty.calls] == ["get", "search", "search", "search"]
     offline = LRCLIBClient(session=Session([requests.Timeout("offline")])).find(identity)
     assert offline.status == IdentityStatus.OFFLINE
 

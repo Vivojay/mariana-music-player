@@ -16,9 +16,18 @@ _VARIANTS = (
     ("kya", "क्या"), ("na", "ना"), ("saath", "sath", "साथ"), ("yaar", "yar", "यार"),
 )
 _WORDS = {token: row for row in _VARIANTS for token in row}
-_CONSONANTS = dict(zip("कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह",
-                       "k kh g gh n ch chh j jh n t th d dh n t th d dh n p ph b bh m y r l v sh sh s h".split()))
-_VOWELS = dict(zip("अआइईउऊऋएऐओऔािीुूृेैोौंँः", "a aa i ee u oo ri e ai o au aa i ee u oo ri e ai o au n n h".split()))
+_CONSONANTS: dict[str, str] = dict(zip(
+    "कखगघङचछजझञटठडढणतथदधनपफबभमयरलवशषसह",
+    ["k", "kh", "g", "gh", "n", "ch", "chh", "j", "jh", "n", "t", "th", "d", "dh", "n", "t", "th", "d",
+     "dh", "n", "p", "ph", "b", "bh", "m", "y", "r", "l", "v", "sh", "sh", "s", "h"],
+    strict=True,
+))
+_VOWELS: dict[str, str] = dict(zip(
+    "अआइईउऊऋएऐओऔािीुूृेैोौंँः",
+    ["a", "aa", "i", "ee", "u", "oo", "ri", "e", "ai", "o", "au", "aa", "i", "ee", "u", "oo", "ri", "e",
+     "ai", "o", "au", "n", "n", "h"],
+    strict=True,
+))
 
 
 def _roman(token):
@@ -57,9 +66,9 @@ def aliases(title):
     if not devanagari and (not sum(bool(g) for g in groups) or
             (sum(bool(g) for g in groups) < 2 and not any(t in {"akhiyaan","ankhiyan","aiyo","milaoon"} for t in tokens))):
         return ()
-    roman = [g[0] if g else _roman(t) for t,g in zip(tokens, groups)]
+    roman = [g[0] if g else _roman(t) for t,g in zip(tokens, groups, strict=True)]
     native = [next((w for w in g if not w.isascii()), "") for g in groups]
     alternate = [next((w for w in g if w.isascii() and w != t and w != base), base)
-                 for t,g,base in zip(tokens, groups, roman)]
+                 for t,g,base in zip(tokens, groups, roman, strict=True)]
     options = [" ".join(roman), " ".join(native) if all(native) else "", " ".join(alternate)]
     return tuple(dict.fromkeys(o for o in options if o and o.casefold() != title.casefold() and len(o) <= 200))[:2]

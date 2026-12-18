@@ -1,14 +1,15 @@
 """Regression tests for open lyrics and cross-session provider caching. No network needed."""
+import unittest
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
-import unittest
 from unittest.mock import Mock
+
 import requests
 
 from mariana.database import MarianaDatabase
-from mariana.identity import IdentificationService, LRCLIBClient, MusicBrainzClient, AcoustIDClient
+from mariana.identity import AcoustIDClient, IdentificationService, LRCLIBClient, MusicBrainzClient
 from mariana.listening_cache import MISS, lookup_scope
 from mariana.lyrics_presentation import LyricsPresentationService
 from mariana.models import IdentityStatus, LyricsResult, MediaRef, MediaSource, PlaybackSnapshot, PlaybackState

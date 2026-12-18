@@ -33,7 +33,13 @@ from prompt_toolkit.widgets import TextArea
 
 from .terminal_io import TerminalIO, current_session
 from .terminal_palette import CommandPalette
-from .terminal_prompt import COMMAND_COMPLETION_STYLE, CommandCompleter, CommandRecall, SessionHistory, _windows_word_erase_key
+from .terminal_prompt import (
+    COMMAND_COMPLETION_STYLE,
+    CommandCompleter,
+    CommandRecall,
+    SessionHistory,
+    _windows_word_erase_key,
+)
 from .terminal_workspace import TerminalWorkspace
 from .theme_palette import PRESETS, active_theme, resolved_theme
 

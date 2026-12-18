@@ -18,9 +18,11 @@ class NativeMixxxControlTests(TestCase):
         request.assert_called_once_with({"operation": "control", "action": "crossfader", "value": -0.5})
 
     def test_invalid_hotcue_never_sends_a_mutation(self):
-        with patch.object(controls, "request") as request:
-            with self.assertRaisesRegex(ValueError, "1 to 8"):
-                controls.command(["deck", "A", "hotcue", "clear", "9"])
+        with (
+            patch.object(controls, "request") as request,
+            self.assertRaisesRegex(ValueError, "1 to 8"),
+        ):
+            controls.command(["deck", "A", "hotcue", "clear", "9"])
         request.assert_not_called()
 
     def test_momentary_operation_is_reported_as_submitted(self):

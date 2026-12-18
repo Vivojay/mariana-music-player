@@ -16,9 +16,11 @@ class MixxxCompanionTests(TestCase):
 
     def test_no_install_without_a_reviewed_release(self):
         read = Mock()
-        with patch.object(mixxx_companion, "platform_key", return_value="win32-x64"):
-            with self.assertRaisesRegex(ValueError, "verified Mariana Decks release"):
-                mixxx_companion.install(read, None)
+        with (
+            patch.object(mixxx_companion, "platform_key", return_value="win32-x64"),
+            self.assertRaisesRegex(ValueError, "verified Mariana Decks release"),
+        ):
+            mixxx_companion.install(read, None)
         read.assert_not_called()
 
     def test_install_hands_the_reviewed_pin_to_the_managed_tools_installer(self):

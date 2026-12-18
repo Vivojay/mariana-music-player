@@ -3,17 +3,20 @@
 Run once per emulator with a built APK or simulator .app. Never uses a USB device.
 """
 import argparse
-from pathlib import Path
 import json
 import re
 import subprocess
 import time
+from pathlib import Path
 
 
-def run(*args, binary=False):
-    print(f"[{time.time_ns()//1_000_000}] {' '.join(map(str,args))}",flush=True)
-    out = subprocess.run(args,check=True,stdout=subprocess.PIPE,timeout=180).stdout
-    return out if binary else out.decode().strip()
+def run_bytes(*args) -> bytes:
+    print(f"[{time.time_ns() // 1_000_000}] {' '.join(map(str, args))}", flush=True)
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE, timeout=180).stdout
+
+
+def run(*args) -> str:
+    return run_bytes(*args).decode().strip()
 
 
 def apple(kind, build, device, image):
@@ -69,7 +72,7 @@ def android(kind, build, device, image):
         raise RuntimeError("Activity failed to launch")
     time.sleep(5)
     run(*adb,"shell","pidof",package)
-    image.write_bytes(run(*adb,"exec-out","screencap","-p",binary=True))
+    image.write_bytes(run_bytes(*adb, "exec-out", "screencap", "-p"))
 
 
 if __name__ == "__main__":

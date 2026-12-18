@@ -1,9 +1,9 @@
 """Durable chapter preferences keyed by recording and source offset, independent of ratings."""
-from dataclasses import replace
 import math
 import sqlite3
 import threading
 import time
+from dataclasses import replace
 
 
 class ChapterLikes:

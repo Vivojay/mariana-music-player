@@ -8998,7 +8998,7 @@ def _desktop_find(payload, mutate=False):
     rank = globals().get('_scoped_search_matches')
     matches = rank(request, entries) if rank else search_rows(((e['position'], e['search']) for e in entries), request)
     rows = []
-    for number, label in matches[offset:offset + 40]:
+    for number, _label in matches[offset:offset + 40]:
         media, key = resolve(number)
         bound = _preference_media(media) if media and media.source != MediaSource.LOCAL else media
         favorite = _favorite_status_projection(bound) if bound else None
@@ -12745,8 +12745,8 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                 raise ValueError('No recording at that recent position.')
             _play_history(str(row['id']))
 
-        elif commandslist[0] in {'recent', 'recents'} and (len(commandslist) == 1 or
-                len(commandslist) == 2 and re.fullmatch(r'[0-9]{1,7}', commandslist[1])):
+        elif commandslist[0] in {'recent', 'recents'} and (
+                len(commandslist) == 1 or (len(commandslist) == 2 and re.fullmatch(r'[0-9]{1,7}', commandslist[1]))):
             count = int(commandslist[1]) if len(commandslist) > 1 else 15
             for offset in range(0, count, 40):
                 data = _listening_page('history', offset)

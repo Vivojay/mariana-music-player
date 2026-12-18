@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 from unicodedata import normalize
 
 _SUFFIX = re.compile(
@@ -27,7 +28,7 @@ def show_terminal_lyrics(service, host, initial, write):
     ticket = initial.get("ticket")
     start = 0
 
-    def read():
+    def read() -> dict[str, Any]:
         nonlocal ticket, start
         state = service.projection()
         if not state.get("visible"):
@@ -59,6 +60,7 @@ def show_terminal_lyrics(service, host, initial, write):
             write("Try lyrics current --refresh or add a matching .lrc file beside the track.")
         return
 
+    from prompt_toolkit.formatted_text.base import OneStyleAndTextTuple
     from prompt_toolkit.key_binding import KeyBindings
     from prompt_toolkit.layout import FormattedTextControl, HSplit, Window
 
@@ -82,7 +84,7 @@ def show_terminal_lyrics(service, host, initial, write):
         step = {"up": -1, "down": 1, "pageup": -6, "pagedown": 6}.get(name, 0)
         start = max(0, min(max(0, len(lines) - 1), start + step))
 
-    def render():
+    def render() -> list[OneStyleAndTextTuple]:
         s = read()
         if s["state"] == "timed":
             return [(style, "\n  " + ((s.get(name) or {}).get("text") or ("♪" if name == "active" else "")) + "\n")

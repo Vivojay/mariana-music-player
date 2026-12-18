@@ -4,7 +4,6 @@ import math
 
 import numpy as np
 
-
 VOICE_FRAME = 768
 VOICE_HOP = 256
 
