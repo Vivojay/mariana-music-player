@@ -4,7 +4,7 @@
 #
 #    pip-compile --output-file=requirements.txt requirements.in
 #
-brotli==1.2.0
+brotli==1.2.1
     # via yt-dlp
 certifi==2026.11.20
     # via
@@ -52,7 +52,7 @@ numpy==2.5.1
     # via
     #   -r requirements.in
     #   scipy
-pillow==12.3.0
+pillow==13.0.0
     # via -r requirements.in
 platformdirs==4.10.0
     # via -r requirements.in

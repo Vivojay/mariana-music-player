@@ -8,7 +8,7 @@ altgraph==0.17.5
     # via pyinstaller
 boolean-py==5.0
     # via license-expression
-brotli==1.2.0
+brotli==1.2.1
     # via yt-dlp
 build==1.5.0
     # via pip-tools
@@ -118,7 +118,7 @@ packaging==26.2
     #   wheel
 pefile==2024.8.26
     # via pyinstaller
-pillow==12.3.0
+pillow==13.0.0
     # via -r requirements.in
 pip-api==0.0.34
     # via pip-audit
