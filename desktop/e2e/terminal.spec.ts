@@ -1,5 +1,6 @@
 import { _electron as electron, expect, test } from '@playwright/test'
 import path from 'node:path'
+import { observeTerminalInput } from './terminalInput'
 
 test('hosts the real Mariana PTY in the riced terminal shell', async () => {
   const application = await electron.launch({
@@ -64,11 +65,7 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     // Backend readiness precedes the interactive prompt reaching the renderer.
     // Wait for that final startup output before testing transcript stability.
     await expect(page.getByLabel('Terminal output')).toContainText(/ready\s*❱/, { timeout: 10_000 })
-    await application.evaluate(({ ipcMain }) => {
-      const observation = globalThis as typeof globalThis & { suggestionInputCount: number }
-      observation.suggestionInputCount = 0
-      ipcMain.on('terminal:write', () => { observation.suggestionInputCount += 1 })
-    })
+    const inputCounts = await observeTerminalInput(application, 'sleep status')
     const terminalBeforeAcceptance = await page.getByLabel('Terminal output').textContent()
     await commandSuggestions.press('ArrowDown')
     await expect(commandSuggestions).toHaveAttribute('aria-activedescendant', /command-suggestion-/)
@@ -87,9 +84,7 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await expect(suggestions).toBeVisible()
     await commandSuggestions.press('Escape')
     await expect(suggestions).toBeHidden()
-    expect(await application.evaluate(() => (
-      globalThis as typeof globalThis & { suggestionInputCount: number }
-    ).suggestionInputCount)).toBe(0)
+    expect(await inputCounts.jsonValue()).toEqual({ submitted: 0, unexpected: 0 })
     const commandCatalog = await page.evaluate(() => window.mariana.backend.commandCatalog())
     expect(commandCatalog.ok).toBe(true)
     if (commandCatalog.ok) {
@@ -117,11 +112,9 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await commandSuggestions.press('Enter')
     await expect(commandSuggestions).toHaveValue('')
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })
-    expect(await application.evaluate(() => (
-      globalThis as typeof globalThis & { suggestionInputCount: number }
-    ).suggestionInputCount)).toBe(1)
     await page.getByText('◷ Sleep').click()
     await expect(page.getByLabel('Sleep timer')).toBeVisible()
+    expect(await inputCounts.jsonValue()).toEqual({ submitted: 1, unexpected: 0 })
     await page.screenshot({ path: path.join('temp', 'electron-smoke.png') })
     await page.evaluate(() => window.mariana.terminal.write('exit\r'))
     await expect(page.getByLabel('Terminal output')).toContainText('Do you want to exit?')

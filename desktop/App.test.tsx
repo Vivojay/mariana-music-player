@@ -234,6 +234,18 @@ describe('Mariana desktop shell', () => {
     expect(commandCatalog).toHaveBeenCalledTimes(1)
   })
 
+  it('sends the exact command once on Enter and clears the explorer', async () => {
+    render(<App />)
+    await screen.findByTitle('Backend: ready')
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
+    fireEvent.change(input, { target: { value: 'sleep status' } })
+    expect(write).not.toHaveBeenCalled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+    expect(input).toHaveValue('')
+    expect(input).toHaveAttribute('aria-expanded', 'false')
+    expect(write.mock.calls).toEqual([['sleep status\r']])
+  })
+
   it('reopens deterministically from the keyboard after Escape', async () => {
     render(<App />)
     const input = screen.getByRole('combobox', { name: 'Explore commands' })

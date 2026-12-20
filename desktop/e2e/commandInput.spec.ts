@@ -2,6 +2,7 @@ import { _electron as electron, expect, test } from '@playwright/test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { observeTerminalInput } from './terminalInput'
 import type { PlaybackStatus } from '../shared'
 import { projectPlaybackStatus } from '../playbackProjection'
 
@@ -24,11 +25,7 @@ test('Tab completes without submitting in the explorer and the real terminal', a
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: 'Console', exact: true }).click()
     await expect(page.getByLabel('Mariana command terminal')).toBeVisible({ timeout: 30_000 })
-    await application.evaluate(({ ipcMain }) => {
-      const observation = globalThis as typeof globalThis & { completionInputCount: number }
-      observation.completionInputCount = 0
-      ipcMain.on('terminal:write', () => { observation.completionInputCount += 1 })
-    })
+    const inputCounts = await observeTerminalInput(application, 'sleep status')
     const field = page.getByRole('combobox', { name: 'Explore commands', exact: true })
     const list = page.getByRole('listbox', { name: 'Available commands' })
     const nativeWindow = await application.browserWindow(page)
@@ -51,7 +48,7 @@ test('Tab completes without submitting in the explorer and the real terminal', a
       await expect(field).toHaveValue('eq b')
       await expect(field).not.toBeFocused()
     }
-    expect(await application.evaluate(() => (globalThis as typeof globalThis & { completionInputCount: number }).completionInputCount)).toBe(0)
+    expect(await inputCounts.jsonValue()).toEqual({ submitted: 0, unexpected: 0 })
     await nativeWindow.evaluate((window) => { window.setSize(1280, 820); window.webContents.setZoomFactor(1) })
     const terminal = page.locator('.xterm-helper-textarea')
     await terminal.focus()

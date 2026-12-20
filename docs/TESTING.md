@@ -2,7 +2,11 @@
 
 ## Command completion and paired picture regression checks
 
-Run `npm test`, `npm run build`, `npm run rebuild:native` and `npm run test:e2e:dev` in a prepared checkout. On headless Linux run the last step under `xvfb-run -a`. Use the real command catalog for the Electron test. Check that Tab and click edit the field, Escape dismisses the list, and Enter sends `sleep status` exactly once. Run `node --test tests/web_paired_flow.test.mjs` to check relative stylesheet assets in the shared Flow home view. The resized console must show its badge and title above the xterm screen without clipping or overlap.
+Run `npm test`, `npm run build`, `npm run rebuild:native` and `npm run test:e2e:dev` in a prepared checkout. On headless Linux run the last step under `xvfb-run -a`. Use the real command catalog for the Electron test. Check that Tab and click edit the field, Escape dismisses the list, and Enter sends `sleep status` exactly once.
+
+The Electron test records the number of exact command payloads and unexpected writes. The prompt can ask xterm for its cursor position. A complete standalone cursor-position report such as `\x1b[3;1R` travels over the same channel as a command. The test excludes only that reply format. An extra carriage return, another command, a partial report or a report with text appended must still fail. The renderer test independently checks the single write before xterm processes any output.
+
+Run `node --test tests/web_paired_flow.test.mjs` to check relative stylesheet assets in the shared Flow home view. The resized console must show its badge and title above the xterm screen without clipping or overlap.
 
 With FFmpeg and FFprobe on PATH, run `python -m pytest -q tests/test_paired_picture_controls.py tests/test_studio_services.py tests/test_video_window_cache.py`. Exercise the two real video tests with a temporary directory reached through a symlink as well. The fixture resolves its own new directory, just as the app resolves its data directory. The cache must reject a linked root or linked ancestor supplied directly to it.
 

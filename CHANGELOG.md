@@ -2,6 +2,8 @@
 
 ## Unreleased platform work
 
+- Strengthened the Electron command test to detect duplicate submissions and unexpected input while allowing xterm cursor-position replies.
+
 - Restored desktop command suggestions for the expanded 257-entry catalog. Flow uses installed fonts and system fallbacks so it can open offline without requesting two missing files. Added regression checks for the 512-entry limit, Tab completion, Enter submission, console layout and paired video fixtures on macOS.
 
 - Added bank navigation, alternating waveform reuse, Mixxx setup guards, browser reconnection on network recovery, per-artist averages, confirmed voice rack replacement and two paired reference endpoints.

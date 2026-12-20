@@ -1,6 +1,6 @@
 # Mariana · Eight tasks for dev-7
 
-## Progress on 20 December 2026
+## Progress on 21 December 2026
 
 | Workstream | New behavior | Remaining acceptance |
 | --- | --- | --- |
@@ -15,7 +15,11 @@
 
 ### Integration follow-up
 
-[The first dev-7 CI run](https://github.com/Vivojay/mariana-music-player/actions/runs/50660094884) on `07773b0` passed the Python coverage gates on Windows and Linux before failing the native terminal tests. macOS reported 94.47% combined Python coverage and two failed video tests. The [follow-up checks](TESTING.md) cover expanded catalog validation, command submission, terminal geometry, caption selection after a seek and silent MP4 output under a temporary directory alias. The local follow-up passed 229 Node tests and 606 focused Python tests with two platform skips. The Flow stylesheet asset check caught two missing font files before the fix. Both real FFmpeg tests passed on Linux with direct and symlinked temporary directories. Native Electron and macOS acceptance require a fresh CI run.
+[The first dev-7 CI run](https://github.com/Vivojay/mariana-music-player/actions/runs/50660094884) on `07773b0` passed the Python coverage gates on Windows and Linux before failing the native terminal tests. macOS reported 94.47% combined Python coverage and two failed video tests. The [follow-up checks](TESTING.md) cover expanded catalog validation, command submission, terminal geometry, caption selection after a seek and silent MP4 output under a temporary directory alias. The local follow-up passed 229 Node tests and 606 focused Python tests with two platform skips. The Flow stylesheet asset check caught two missing font files before the fix. Both real FFmpeg tests passed on Linux with direct and symlinked temporary directories. The next CI run tested the video and terminal changes.
+
+[The follow-up CI run](https://github.com/Vivojay/mariana-music-player/actions/runs/50663380257) on `c09f462` passed both Python coverage gates on Ubuntu and macOS. The previously failing macOS video stage passed. Both runners reached the native Electron tests. Ubuntu passed three of four tests, including console geometry. The remaining assertion counted two terminal writes after Enter. The stage also failed on macOS. See the [terminal test procedure](TESTING.md) for the next run.
+
+A Linux PTY reproduction used the Mariana prompt, prompt-toolkit 3.0.53 and xterm.js at three terminal sizes. In each case the prompt accepted one command and xterm sent a cursor-position report. The revised test checks the exact command and treats other input as unexpected unless it is a complete cursor-position report. Renderer submission has a separate regression test. Native acceptance and the final dependency audit remain open.
 
 ### Checks for the preceding Studio changes
 
