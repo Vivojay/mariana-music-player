@@ -1,5 +1,7 @@
 # Pulse and Studio FX
 
+In **Pad library**, choose **Factory banks**, select a source pad, and use **Previous bank** or **Next bank** to compare the same position in adjacent banks. The buttons wrap at the ends and follow a result found through search. The source and target pad numbers stay independent. Pin a reference to compare shapes. Only **Replace pad** sends the assignment. The family browser follows the same rule and falls back to the first position in a shorter family.
+
 **Compare factory curves** · In Flow, choose the lane scope and a Pulse bank. **Preview bank** opens the Pad library with no command sent. Choose a pad, select **Pin reference**, then select a different pad or bank. Both graphs use the same vertical scale. Time and Volume keep separate pins for the lifetime of the desk. **Clear reference** releases one pin. **Replace pad** or **Load bank** still requires a separate action. Both-lane preview starts on Time.
 
 The 15 Mariana banks contain 1,080 positions across two lanes. The number of positions alone does not establish equivalence to Image-Line content. Five reference layouts, matching audio renders, additional plugin panels and hardware input remain open. [Validation](TESTING.md).

@@ -1,5 +1,7 @@
 # Mixxx setup and controls
 
+Flow queues a single Connect or External Mixxx operation per displayed status. This covers the interval between submission and the next read. Both views show elapsed job time during host approval. If submission fails, use Read deck status on the host or Job status in the controller before another attempt. Only the host can approve installation.
+
 The explicit companion setup and deferred Windows MIDI setup commands now return without waiting for a grace interval. Stop requests are visible on the host and paired deck views even before the worker publishes a phase. If a host terminal reader raises an unexpected exception, the pending question becomes available for a second attempt. A cancelled question stays closed. Cancellation is cooperative. An active system installer can finish its current step. Live installation, MIDI ports, bridge and output still need host acceptance. [Validation](TESTING.md).
 
 After a host answers a setup question, the status and deck views stop reporting a pending decision before the worker resumes. A declined prompt marks the operation as stopping. The controller receives only public state and phase fields. Verify a live installer separately.

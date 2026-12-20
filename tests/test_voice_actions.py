@@ -133,6 +133,21 @@ class VoiceActionsTests(unittest.TestCase):
         self.voice.handle("confirm", None, "track", self.execute)
         self.execute.assert_called_once_with("fx add tape-echo")
 
+    def test_rack_replacement_requires_confirmation_and_only_accepts_shipped_names(self):
+        from mariana.fx_presets import PRESET_GROUPS
+
+        for group in PRESET_GROUPS.values():
+            for name in group:
+                self.voice.preview("replace effects with " + name.replace("-", " "), "track")
+                self.assertEqual(self.voice.view(None, "track")["action"], "fx preset " + name)
+        with self.assertRaises(ValueError):
+            self.voice.preview("replace effects with private rack", "track")
+        self.execute.assert_not_called()
+        self.voice.preview("replace effects with tape echo", "track")
+        for _ in range(2):
+            self.voice.handle("confirm", None, "track", self.execute)
+        self.execute.assert_called_once_with("fx preset tape-echo")
+
     def test_reject_unknown_actions_and_engines(self):
         for phrase, command in PHRASES.items():
             self.voice.preview(phrase, "first")

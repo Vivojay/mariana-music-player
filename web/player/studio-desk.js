@@ -829,10 +829,25 @@
           })
         }
       }
-      select(bar,factoryMode?'Factory bank':'Pulse family',groups.map((g,i)=>[i,g.name]),presetFamily,n=>{
-        presetFamily=Number(n);presetId='';rerender()
-      })
       if(!groups[presetFamily])presetFamily=0
+      function browse(index){
+        if(!Number.isInteger(index)||!groups[index])return
+        // Audition the same position across banks, even after a global search.
+        const current=groups.find(g=>g.slots.some(s=>s.id===presetId))
+        const position=current?.slots.findIndex(s=>s.id===presetId)??0
+        presetFamily=index
+        presetId=groups[index].slots[position]?.id||''
+        rerender()
+      }
+      const family=factoryMode?'bank':'family'
+      function step(delta){
+        const current=groups.findIndex(g=>g.slots.some(s=>s.id===presetId))
+        browse(((current<0?presetFamily:current)+delta+groups.length)%groups.length)
+      }
+      button(bar,'Previous '+family,()=>step(-1))
+      select(bar,factoryMode?'Factory bank':'Pulse family',groups.map((g,i)=>[i,g.name]),presetFamily,n=>browse(Number(n)))
+      button(bar,'Next '+family,()=>step(1))
+      node(bar,'span',(presetFamily+1)+' of '+groups.length).setAttribute('aria-live','polite')
       const slots=groups[presetFamily].slots
       if(!slots.some(s=>s.id===presetId))presetId=slots[0].id
       const search=node(bar,'input')
@@ -1000,6 +1015,8 @@
         action(bar,'Cancel setup','dj mixxx cancel')
       }
       if (data.setup==='waiting') {
+        if(Number.isSafeInteger(data.seconds)&&data.seconds>=0)
+          node(panel,'p','Waiting for host approval · '+data.seconds+' s elapsed').setAttribute('role','status')
         node(panel,'p','The host must review a setup question. At the host terminal use dj mixxx continue or dj mixxx cancel.')
         return
       }
@@ -1019,8 +1036,15 @@
         node(panel,'p','Waiting for the local Decks bridge.')
         return
       }
-      action(bar,'Connect','dj mixxx setup')
-      if (!paired) action(bar,'External Mixxx','dj mixxx external background')
+      // Keep a submitted setup action latched until we have fresh bridge state.
+      const setupButtons=[]
+      const queueSetup=command=>{
+        if(!alive||version!==epoch||pending||setupButtons.some(b=>b.disabled))return
+        for(const b of setupButtons)b.disabled=true
+        return run(command)
+      }
+      setupButtons.push(button(bar,'Connect',()=>queueSetup('dj mixxx setup')))
+      if (!paired)setupButtons.push(button(bar,'External Mixxx',()=>queueSetup('dj mixxx external background')))
       if (!data.decks.length) {
         if (!paired) {
           action(bar,'Read MIDI','dj mixxx midi status')
@@ -1173,7 +1197,7 @@
       query.setAttribute('aria-label','Find a local artist')
       query.value=artistFilter
       const mode=select(controls,'Artist scores',[
-        ['all','Most played'],['plays','Most plays'],['together','Collaborations'],['name','Name A–Z'],['mbid','Identified only'],['local','Local only'],['near','Closest to next XP']
+        ['all','Most played'],['plays','Most plays'],['average','Longest average play'],['together','Collaborations'],['name','Name A–Z'],['mbid','Identified only'],['local','Local only'],['near','Closest to next XP']
       ],artistOrder,render)
       const summary=node(panel,'p')
       summary.setAttribute('aria-live','polite')
@@ -1185,6 +1209,8 @@
         const filtered=data.artists.filter(a=>(artistOrder!=='mbid'||a.identified) &&
           (artistOrder!=='local'||!a.identified) && (artistOrder!=='together'||a.collaborationPlays>0) &&
           a.name.toLocaleLowerCase().includes(text))
+        const average=a=>Number.isSafeInteger(a.plays)&&a.plays>0? a.seconds/a.plays : -1
+        if(mode.value==='average')filtered.sort((a,b)=>average(b)-average(a))
         if(mode.value==='plays')filtered.sort((a,b)=>(b.plays||0)-(a.plays||0))
         if(mode.value==='together')filtered.sort((a,b)=>(b.collaborationPlays||0)-(a.collaborationPlays||0))
         if(mode.value==='name')filtered.sort((a,b)=>a.name.localeCompare(b.name))
@@ -1199,6 +1225,7 @@
             const shared=Number.isSafeInteger(a.collaborationPlays)&&a.collaborationPlays>0?
               ' · '+a.collaborationPlays+' with other artists':''
             node(line,'small',a.plays+(a.plays===1?' play':' plays')+shared)
+            if(mode.value==='average')node(line,'small',average(a).toFixed(1)+' s per play')
           }
         }
       }
@@ -1215,6 +1242,7 @@
       const left=Number.isInteger(data.reviewSeconds)?' · '+data.reviewSeconds+'s left':''
       node(summary,'strong',data.action?'Review · '+data.action+left:'No action waiting')
       summary.setAttribute('role','status')
+      if(data.action?.startsWith('fx preset '))node(panel,'p','Confirming replaces the current effects rack.')
       if(data.action && data.timing)node(panel,'p',data.timing)
       node(panel,'h3','Voice control')
       node(panel,'p','Choose one local engine. Speak after the microphone starts. Capture ends after seven seconds or when you press Stop. By default, audio and captions stay in the host speech folder.')
@@ -1249,13 +1277,13 @@
       const examples=row(panel), phrases=Object.entries(data.phrases||{})
       if(phrases.length) {
         const groups=[['all','All phrases'],['bank','Bank combinations'],['pulse','Other Pulse controls'],
-          ['effects','Effect recipes'],['xp','Listening XP'],['picture','Video and captions'],['other','Other commands']]
+          ['effects','Effect recipes'],['replace','Replace effects rack'],['xp','Listening XP'],['picture','Video and captions'],['other','Other commands']]
         select(examples,'Voice action group',groups,phraseGroup,value=>{
           if(groups.some(([key])=>key===value)){phraseGroup=value;options()}
         })
         const category=command=>command.startsWith('fx pulse combine ')?'bank':
           command.startsWith('fx pulse ')?'pulse':command.startsWith('fx add ')?'effects':
-          command.startsWith('streams ')?'xp':
+          command.startsWith('fx preset ')?'replace':command.startsWith('streams ')?'xp':
           /^(video|captions|avsync) /.test(command)?'picture':'other'
         const filter=node(examples,'input')
         filter.type='search';filter.placeholder='Search phrases or commands'
@@ -1273,7 +1301,8 @@
           rehearse.disabled=unavailable||!valid
           if(!valid){say.textContent='No matching voice action. Try another phrase.';return}
           phrase=key
-          say.textContent='Say “Mariana, '+key+'” to preview '+data.phrases[key]
+          say.textContent='Say “Mariana, '+key+'” to preview '+data.phrases[key]+
+            (category(data.phrases[key])==='replace'?' · Replaces the current effects rack on confirmation.':'')
         }
         function options(){
           phraseFilter=filter.value
@@ -1473,6 +1502,15 @@
             const text=value==null?'Unavailable':Array.isArray(value)?value.length+' entries':
               typeof value==='object'?Object.keys(value).length+' fields':String(value)
             node(cell,'strong',text)
+          }
+          if(key==='mixxx-controls'){
+            node(response,'p','Deck actions · '+payload.taps.join(' · '))
+            node(response,'p','Switches · '+payload.switches.join(' · '))
+            for(const item of payload.ranges)node(response,'p',item.id+' · '+item.minimum+' to '+(item.maximum??'track end'))
+          }
+          if(key==='speech-engines'){
+            node(response,'p','Supported on host · '+payload.engines.join(' · '))
+            node(response,'p',payload.listenSeconds+' s capture · '+payload.confirmSeconds+' s confirmation')
           }
           if(key==='equalizer-bands')node(response,'p','EQ centers in Hz · '+payload.frequenciesHz.join(' · '))
           if(key==='replaygain')node(response,'p','ReplayGain modes · '+payload.modes.join(' · '))

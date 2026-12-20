@@ -2,6 +2,8 @@
 
 ## Unreleased platform work
 
+- Added bank navigation, alternating waveform reuse, Mixxx setup guards, browser reconnection on network recovery, per-artist averages, confirmed voice rack replacement and two paired reference endpoints.
+
 - Added Pulse bank previews, pinned curves, MIDI input and effect comparisons to Flow.
 - Shared waveform calculations across views and added background Mixxx prompt recovery.
 - Bounded paired video retries and added recent listener and artist plays, collaboration totals, local voice previews and read-only audio reference services.

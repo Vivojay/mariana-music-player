@@ -52,6 +52,9 @@ for (const width of [180, 255, 360, 512, 513, 1200]) {
   assert.equal(js.checksum, selected.checksum)
   viewports.push({width, frames, jsMs:js.ms, individualMs:ranges.ms, automaticMs:selected.ms, checksum:js.checksum})
 }
+const alternate=reader=>measure(i=>reader(i%2*40,90,360,180)[i%180],4096)
+const alternating={js:alternate(waveColumns(peaks,false)),automatic:alternate(waveColumns(peaks))}
+assert.equal(alternating.js.checksum,alternating.automatic.checksum)
 const compute=waveColumns(peaks)
 const first=compute(0,180,1200,180)
 assert.strictEqual(first,compute(0,180,1200,180))
@@ -114,4 +117,4 @@ assert.ok(painting.stationary.fills<painting.full.fills/10)
 assert.equal(painting.following.fills,painting.full.fills)
 const deckPcm=await analyzeDeck()
 console.log(JSON.stringify({painting,deckPcm,node:process.version,platform:process.platform,architecture:process.arch,iterations,
-  compiledKernel:waveBackend(), wasmAvailable:typeof WebAssembly!=='undefined',results,viewports,cachedMs:measure(i=>compute(0,180,1200,180)[i%first.length]).ms},null,2))
+  compiledKernel:waveBackend(), wasmAvailable:typeof WebAssembly!=='undefined',results,viewports,alternating,cachedMs:measure(i=>compute(0,180,1200,180)[i%first.length]).ms},null,2))

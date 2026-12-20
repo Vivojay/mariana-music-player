@@ -4,14 +4,18 @@
 
 | Workstream | New behavior | Remaining acceptance |
 | --- | --- | --- |
-| 1. Pulse and Flow | Preview a bank before switching and pin a curve across banks for a same-scale comparison. | Reference layouts, acoustic comparisons, stock plug-in parity and hardware MIDI. |
+| 1. Pulse and Flow | Step between banks at the same pad position and pin a curve for comparison. | Reference layouts, acoustic comparisons, stock plug-in parity and hardware MIDI. |
 | 2. Source and patches | Consolidated reviewed application changes on a public integration parent. | Compare both live checkouts and archive exact redundant copies after the remote matches. |
-| 3. WASM | Share a completed batch across views, invalidate before a trap and keep outputs independent. | Real device timing and memory. |
-| 4. Mixxx | Queue explicit setup immediately, show cancellation before the first phase and recover host questions. | Test a live installer and deck bridge on both surfaces. |
-| 5. Video | A bounded state retry drops stale frames and captions and never replays commands. | Confirm native and browser destinations and captions during physical playback. |
-| 6. XP | Identify plays and collaborations for each artist across all windows. | Deploy and validate opt-in global credits and withdrawal. |
-| 7. Voice | Preview 89 effect recipes with one-use confirmation. | Device models, microphone, Android and explicit sign-in. |
-| 8. Services | New EQ and ReplayGain reads and revocable grants, native completion and Flow display. | Live client permission checks and further integrations. |
+| 3. WASM | Cache alternating WASM views after warmup with isolated outputs. | Real device timing and memory. |
+| 4. Mixxx | Prevent repeat setup on the same snapshot and display elapsed time while waiting for host approval. | Test a live installer and deck bridge on both surfaces. |
+| 5. Video | An online event can wake one pending state retry early without replaying commands. | Confirm native and browser destinations and captions during physical playback. |
+| 6. XP | Sort credited artist seconds per play within each listening window. | Deploy and validate opt-in global credits and withdrawal. |
+| 7. Voice | Preview 89 recipes as additions or explicit rack replacements with one-use confirmation. | Device models, microphone, Android and explicit sign-in. |
+| 8. Services | 32 v1 routes with revocable grants, including deck controls and speech engine references. | Live client permission checks and further integrations. |
+
+### Checks for the current changes
+
+Local checks passed for 228 Node tests, five grammar checks and all 32 example responses against their schemas. The focused Python harness ran 608 distinct cases with 606 passes. The two skips need a graphical desktop and a real macOS Mixxx disk image. Some tests substitute audio devices and metadata readers. The portable web build produced 92 assets. TypeScript parsing is a syntax check. Full type checking, fresh release coverage and live platform tests remain separate.
 
 ## 1. Pulse soundbank, effects and Flow
 
@@ -111,7 +115,7 @@ The new voice actions cover 15 banks, undo, 36 linked pairs and two weekly XP re
 
 ## 8. Service APIs
 
-The paired server exposes 37 read-only POST routes. Use the paired bearer, same origin, a trusted session and approved output and library access. Access is checked again after a read. Send an empty JSON object except for the video ticket exchange. Mutations still go through the command permission checks.
+The paired server exposes 39 read-only POST routes. Use the paired bearer, same origin, a trusted session and approved output and library access. Access is checked again after a read. Send an empty JSON object except for the video ticket exchange. Mutations still go through the command permission checks.
 
 | Route | Response |
 | --- | --- |
@@ -122,8 +126,10 @@ The paired server exposes 37 read-only POST routes. Use the paired bearer, same 
 | `/api/studio-decks` | Available deck state and setup status |
 | `/api/studio-xp` | Lifetime and recent local listener and artist scores |
 | `/api/video-window` | Current playback timing and ticket, then the silent window for that ticket |
+| `/api/studio/v1/mixxx-controls` | Deck actions, switches and ranges |
+| `/api/studio/v1/speech-engines` | Supported voice engines, listen and confirmation durations |
 | `/api/studio/v1/equalizer-bands` | Band centers, Q, transition and preset capacity |
-| `/api/studio/v1/replaygain` | Modes, loudness target and gain limits |
+| `/api/studio/v1/replaygain` | Modes, loudness target and default headroom |
 | `/api/studio/v1/pulse-time-curves` | Factory Time envelopes by bank and pad |
 | `/api/studio/v1/pulse-volume-curves` | Factory Volume envelopes by bank and pad |
 | `/api/studio/v1/queue` | Count, cursor, strategy and repeat mode |
@@ -153,7 +159,7 @@ The paired server exposes 37 read-only POST routes. Use the paired bearer, same 
 | `/api/studio/v1/scales` | Pitch classes and semitone intervals from the tuning engine |
 | `/api/studio/v1/samples` | Accepted PCM formats, sample categories and pack limits |
 
-Open **Studio → Service inspector** on a paired controller to read an approved snapshot and inspect its JSON. The 30 v1 routes accept `{}` and return JSON with `version: 1`. Their shared fixed window allows 12 authenticated reads per second per session. Wait one second on 429. Send only an empty object on 400. Check pairing and grants on 403, refresh on 409 and reconnect on 410. Transport validation may reject other paths, origins, tokens, sizes or content types before a service runs. A policy change during a read invalidates its result. The limit does not throttle ongoing video reads.
+Open **Studio → Service inspector** on a paired controller to read an approved snapshot and inspect its JSON. The 32 v1 routes accept `{}` and return JSON with `version: 1`. Their shared fixed window allows 12 authenticated reads per second per session. Wait one second on 429. Send only an empty object on 400. Check pairing and grants on 403, refresh on 409 and reconnect on 410. Transport validation may reject other paths, origins, tokens, sizes or content types before a service runs. A policy change during a read invalidates its result. The limit does not throttle ongoing video reads.
 
 The separate [artist service](XP_NEXT.md) supports v1 totals, contribution and deletion plus v2 revision checks, replacement and aggregate rankings, and v3 play sync and profile reads. It requires its own credentials. Paired browser credentials do not grant artist publishing access.
 

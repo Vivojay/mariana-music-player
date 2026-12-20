@@ -16,6 +16,8 @@ from .speech_capture import RATE
 from .studio_jobs import StudioJob
 
 LISTEN_SECONDS = 7
+LISTEN_ENGINES = ("vosk", "whisper", "canary")
+CONFIRM_SECONDS = 30
 
 PHRASES = {
     "pause": "pause", "pause music": "pause", "play pause": "p", "toggle playback": "p",
@@ -64,6 +66,7 @@ PHRASES = {
 # rack labels or pass any part of a transcript through to the command.
 for _recipes in PRESET_GROUPS.values():
     for _recipe in _recipes:
+        PHRASES["replace effects with " + _recipe.replace("-", " ")] = "fx preset " + _recipe
         PHRASES["add effect " + _recipe.replace("-", " ")] = "fx add " + _recipe
 
 # Recognizers may spell the same number as words or digits. Keep the picker
@@ -265,11 +268,11 @@ class Assistant:
             if not command:
                 raise ValueError("No matching action. Try speech actions.")
             self.serial += 1
-            self.pending = command, occurrence, self.clock() + 30, timing
-        return f"Preview · {command} · speech confirm within 30 seconds or speech cancel"
+            self.pending = command, occurrence, self.clock() + CONFIRM_SECONDS, timing
+        return f"Preview · {command} · speech confirm within {CONFIRM_SECONDS} seconds or speech cancel"
 
     def listen(self, capture, engine, occurrence, *, temporary=False):
-        if engine not in {"vosk", "canary", "whisper"}:
+        if engine not in LISTEN_ENGINES:
             raise ValueError("Use speech listen vosk, speech listen canary or speech listen whisper.")
         return self._recognize(engine, occurrence, capture=capture, temporary=temporary)
 

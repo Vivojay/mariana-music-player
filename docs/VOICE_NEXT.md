@@ -1,6 +1,8 @@
 # Review one spoken request on the host
 
-**Effect recipes** · All 89 built-in recipes can be rehearsed under **Voice action group → Effect recipes**. For example, `speech preview add effect tape echo` prepares `fx add tape-echo`. The host must review and confirm the pending action once. The engine rejects extra clauses and arbitrary rack names. The 645 reviewed phrases include the original playback and housekeeping actions. No cookie capture or silent browser sign-in was added. [Validation](TESTING.md).
+For deliberate rack replacement, choose **Replace effects rack** or use `speech preview replace effects with tape echo`. Review `fx preset tape-echo` before confirming. The same 89 built-in recipes are available for adding a layer or replacing the rack. The preview warns about replacement. User-defined names, compound requests and automatic sign-in remain outside the voice action catalog.
+
+**Effect recipes** · All 89 built-in recipes can be rehearsed under **Voice action group → Effect recipes**. For example, `speech preview add effect tape echo` prepares `fx add tape-echo`. The host must review and confirm the pending action once. The engine rejects extra clauses and arbitrary rack names. The 734 reviewed phrases include the original playback and housekeeping actions. No cookie capture or silent browser sign-in was added. [Validation](TESTING.md).
 
 The host status panel reuses model diagnostics for up to two seconds and invalidates them when model paths or search settings change. Use `speech models` for an immediate check. Recognition validates configuration independently. This cache contains no recording, transcript or sign-in cookie.
 
@@ -25,7 +27,7 @@ Interactive tests must use a saved recording with `buffer=None`. The mock previo
 
 Use **Studio → Voice & sign-in** on the native computer, or enter `speech listen vosk`, `speech listen whisper` or `speech listen canary` in Mariana. Each request starts a background job. Wait until the microphone is recording before speaking. Only one job can run at a time. There is no wake-word listener. Paired controllers cannot start recording or approve a command.
 
-1. Search **Filter voice actions** by phrase or command and choose an example to see what it does. Choosing makes no changes. **Preview without mic** stages the selected example for the same confirmation as a recording. In the terminal, `speech actions` lists all 180 phrases and `speech actions chapter` filters them and displays their commands.
+1. Search **Filter voice actions** by phrase or command and choose an example to see what it does. Choosing makes no changes. **Preview without mic** stages the selected example for the same confirmation as a recording. In the terminal, `speech actions` lists all 734 phrases and `speech actions chapter` filters them and displays their commands.
 2. Decide whether you want a saved recording. To keep the previous take, tick **Temporary voice requests** before recording. Choose **Listen with Vosk**, **Listen with Whisper** or **Listen with Canary**. Say “Mariana, play next song” to request `.next`. “Next song” alone previews the next item using `next`. An optional “Jarvis” or “Mariana” prefix works after capture starts.
 3. Press **Stop** to finish early or let the seven-second recording finish. **Review** or `speech review` shows the proposed command or the latest recognition error. Use **Refresh** if a control has focus and updates pause.
 4. Approve within 30 seconds using **Confirm** or `speech confirm`. The desktop shows the seconds remaining at each refresh. The button checks the displayed preview ID. A new preview invalidates older buttons. Playback changes and expired previews block dispatch. A confirmation consumes its preview.

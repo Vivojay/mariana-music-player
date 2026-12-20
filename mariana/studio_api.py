@@ -57,6 +57,11 @@ def _factory_curves(lane: str) -> dict:
 _PROPERTIES: dict[str, dict[str, dict]] = {
     "services": {"paths": _array(_TEXT), "method": {"const": "POST"}, "writes": {"const": False},
                  "requestsPerSecond": {"const": BURST}},
+    "mixxx-controls": {"taps": _array(_TEXT), "switches": _array(_TEXT),
+                       "ranges": _array(_object(id=_TEXT, minimum={"type": "number"},
+                                               maximum={"type": ["number", "null"]}))},
+    "speech-engines": {"hostOnly": {"const": True}, "engines": _array(_TEXT),
+                       "listenSeconds": _POSITIVE, "confirmSeconds": _POSITIVE},
     "equalizer-bands": {"frequenciesHz": _array(_POSITIVE, minItems=1), "qualityFactor": _SECONDS,
                         "transitionSeconds": _SECONDS, "maxPresets": _POSITIVE},
     "replaygain": {"modes": _array(_TEXT), "targetLufs": {"type": "number"},
@@ -206,6 +211,15 @@ def describe(route: str, *, similarity: bool, playback: dict | None = None, pict
     key = route.removeprefix(PREFIX)
     if key in _HOST_READS:
         return _monitor(key, reader)
+    if key == "mixxx-controls":
+        from .mixxx_deck_controls import control_reference
+
+        return {"version": 1, **control_reference()}
+    if key == "speech-engines":
+        from .voice_actions import CONFIRM_SECONDS, LISTEN_ENGINES, LISTEN_SECONDS
+
+        return {"version": 1, "hostOnly": True, "engines": list(LISTEN_ENGINES),
+                "listenSeconds": LISTEN_SECONDS, "confirmSeconds": CONFIRM_SECONDS}
     if key == "equalizer-bands":
         from . import equalizer
 

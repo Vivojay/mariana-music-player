@@ -360,3 +360,29 @@ test('two wave views share only the last complete WASM batch and recover after a
     assert.equal(calls,4)
   }finally{globalThis.WebAssembly=original}
 })
+
+test('alternating WASM views reuse two exact batches after warmup with independent output',async()=>{
+  const original=globalThis.WebAssembly
+  const mod=await import('../desktop/wavePeaks.ts?alternate')
+  const peaks=Array.from({length:16384},(_,i)=>(i*13)%197)
+  const plain=mod.waveColumns(peaks,false)
+  let calls=0
+  try{
+    globalThis.WebAssembly={validate:original.validate,Module:original.Module,Instance:class {
+      constructor(...args){
+        const {columns,mem,max}=new original.Instance(...args).exports
+        this.exports={mem,max,columns(...p){calls++;columns(...p)}}
+      }
+    }}
+    const draw=mod.waveColumns(peaks)
+    for(let i=0;i<16;i++){
+      const view=i%2?[1,60,513,120]:[31,55,416,120]
+      const values=draw(...view)
+      assert.deepEqual(values,plain(...view))
+      values[0]=-1
+    }
+    assert.equal(calls,3)
+    assert.deepEqual(draw(0,55,416,120),plain(0,55,416,120))
+    assert.equal(calls,4)
+  }finally{globalThis.WebAssembly=original}
+})

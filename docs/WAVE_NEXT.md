@@ -1,5 +1,7 @@
 # Waveform performance on the Studio review
 
+For alternating waveform views, the WASM reader keeps one extra byte per full column of the secondary view after seeing the first repeated viewport. A linear pan uses the normal single batch. In the 4,096-frame alternating benchmark here, warmed JavaScript took 28.076 ms and the automatic path took 1.084 ms with equal checksums. These are local microbenchmark results. Compare with `node tools/benchmark_wave.mjs` on each target. The regression test checks every output and three kernel calls over sixteen alternating draws, including an odd trailing column.
+
 The reader now reuses the most recent complete WASM column batch for a second view of the same immutable peaks. Each view owns its own display array. Changing the viewport invalidates the batch before entering WASM, including when the next batch traps after writing only part of its output. A separate peak array uses a separate reader. Tests count one invocation for two matching views and check results against the JS backend. The local benchmark selected SIMD. Startup, memory and frame timings still need representative devices. [Validation](TESTING.md).
 
 The Node 24 benchmark on 20 December exercised 786,432 stereo frames at 48 kHz over 21 trials. Median analysis time was 0.491 ms on the automatic SIMD path and 2.920 ms on the scalar path. The first automatic scan took 4.098 ms. These are synthetic measurements on this Linux host. The existing `node tools/benchmark_wave.mjs` compares output and timings. Device startup and end-to-end playback measurements remain open.
@@ -54,7 +56,7 @@ The largest partial block improved by 0.100 ms in the warmed median. Both nonemp
 
 For one local reading, run `node tools/benchmark_wave_tail.mjs . 8191` in the source root. The first argument may also point to a separate trusted checkout for comparison. Use a fresh Node process per timing. No new Windows run is required for the source review.
 
-## Windows readings from Windows
+## Windows readings
 
 The 72ec345 report selected WASM SIMD. Across 21 trials of 786,432 stereo frames, the automatic path recorded 1.465 ms median and 1.858 ms p95. Scalar JavaScript recorded 6.128 ms and 12.521 ms. The first automatic run took 43.206 ms. The previous dcb5a4e report recorded 2.174 ms and 2.986 ms on the warmed automatic path. These are two observations under separate loads. Avoid extrapolating these timings to whole-player startup or Python suite runtime.
 

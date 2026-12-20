@@ -20,6 +20,13 @@ _MIXER_VALUES = {"main-gain", "headphone-gain"}
 _MIXER_POSITIONS = {"crossfader", "headphone-mix"}
 
 
+def control_reference() -> dict:
+    """Describe static operations without probing the bridge or opening a MIDI port."""
+    return {"taps": sorted(_DECK_TAPS), "switches": sorted(_DECK_SWITCHES),
+            "ranges": [{"id": action, "minimum": low, "maximum": high}
+                       for action, (low, high) in _DECK_VALUES.items()]}
+
+
 def _number(raw: str, minimum: float, maximum: float | None) -> float:
     try:
         value = float(raw)

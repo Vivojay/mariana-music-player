@@ -12,6 +12,7 @@ function controller(clock = performance) {
   const requests = [], metadata = {};
   const session = {mode:'session', shareOutput:true};
   const state = {session, picture:true, pictureRevision:1, playback:{}};
+  const events = {};
   let poll;
   function element(id) {
     if (id === 'native-invitation') return null;
@@ -33,6 +34,7 @@ function controller(clock = performance) {
     if (route === '/api/pair') return reply({token:'paired', catalog:[], library:true, session});
     if (route === '/api/recall') return reply({lines:[]});
     if (route === '/api/state') {
+      state.polls = (state.polls || 0) + 1;
       if (state.deny) return {ok:false,json:()=>({error:'Revoked'})};
       if (state.offline) throw new TypeError('Network error');
       return reply({...state});
@@ -62,7 +64,7 @@ function controller(clock = performance) {
     },
     URL:{createObjectURL:blob => 'blob:' + blob.ticket, revokeObjectURL:url => freed.push(url)},
     MarianaCommandInput:{mount:() => ({forget() {}, restore() {}, dismiss() {}, remember() {}})},
-    MarianaLibraryView:{mount:() => ({clear() {}})}, addEventListener() {},
+    MarianaLibraryView:{mount:() => ({clear() {}})}, addEventListener(name,fn) { events[name]=fn; },
     setTimeout:fn => {poll = fn;}, clearTimeout() {}, clearInterval() {},
   };
   element('picture-transform').ownerDocument = browser.document;
@@ -72,7 +74,7 @@ function controller(clock = performance) {
   runInNewContext(sources[0], browser);
   browser.MarianaPairedFlow.mount = () => null;
   runInNewContext(sources[1], browser);
-  return {state, element, video, freed, displayed, transfers, requests, metadata, poll:() => poll()};
+  return {events, timer:()=>poll, state, element, video, freed, displayed, transfers, requests, metadata, poll:() => poll()};
 }
 
 test('a new controller open cancels a delayed MP4 and releases the previous picture', async () => {
@@ -357,4 +359,17 @@ test('host rejection ends pairing immediately and state network retries are boun
     assert.deepEqual(requests,[]);
     assert.equal(transfers.length,1);
   }
+});
+
+test('online and the video timer compete for one authenticated state read and never replay a command',async()=>{
+  const {events,timer,state,element,transfers,poll,requests}=controller();
+  await element('pair').onclick();await flush();
+  transfers[0].deliver();await flush();
+  state.offline=true;await poll();
+  const late=timer(), before=state.polls;
+  state.offline=false;state.pictureRevision=9;
+  await Promise.all([events.online(),events.online(),late()]);await flush();
+  assert.equal(state.polls,before+1);
+  assert.equal(transfers.length,2);
+  assert.deepEqual(requests,[]);
 });

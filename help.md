@@ -1,5 +1,7 @@
 # Mariana Command Help
 
+Studio supports **Previous bank** and **Next bank** with the same source pad selected. In the host console, use `speech preview replace effects with tape echo` to review a rack replacement or `speech preview add effect tape echo` for an additional layer. The host can revoke new paired references with `web services deny mixxx-controls` or `web services deny speech-engines`.
+
 Press **Tab** in the Mariana prompt to complete a command, subcommand or flag. In the TUI press **:** first. For example, type `dj cro` then Tab to insert `dj crossfade`. See [keyboard and touch command completion](docs/COMMAND_COMPLETION.md).
 
 Native playback defaults to a five-second equal-power crossfade for track selections

@@ -1,5 +1,7 @@
 # Testing Mariana
 
+The dev-7 [feature ledger](EIGHT_TASKS.md) separates the earlier Windows coverage run from the incremental controller tests. Run `node --test tests/*.test.mjs` for browser logic, waveform parity and reconnection behavior. See `tests/test_studio_services.py` for grant boundaries and `tests/test_voice_actions.py` for exact phrases and one-use confirmation.
+
 For release coverage use a clean run on the exact candidate. Keep incremental measurements separate.
 
 Install the locked development environment first:

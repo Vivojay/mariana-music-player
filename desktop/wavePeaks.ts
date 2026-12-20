@@ -1,7 +1,8 @@
 // One to five pages, no imports. Single reads start at 32 bytes. Batched columns require 16 each.
 type Kernel = (start: number, end: number) => number
 type Columns = (left: number, span: number, duration: number, width: number, samples: number) => void
-type Reader = {max: Kernel, columns?: Columns, bytes?: Uint8Array}
+type BatchReader = (...args: Parameters<Columns>) => Uint8Array | undefined
+type Reader = {max: Kernel, columns?: BatchReader, bytes?: Uint8Array}
 let moduleCache: WebAssembly.Module | undefined
 let blockedCompiler: typeof WebAssembly.Module | undefined
 let backend: 'javascript' | 'wasm' | 'wasm-simd' = 'javascript'
@@ -120,8 +121,19 @@ function makeKernel(peaks: readonly number[]): Reader | undefined {
     // The WASM output area is disjoint from max() input, so the last complete
     // batch can be copied into another canvas without traversing the peaks again.
     let valid = false, lastLeft = 0, lastSpan = 0, lastDuration = 0, lastWidth = 0
-    const render: Columns = (left, span, duration, width, samples) => {
+    // Save one secondary view only after detecting an A/B/A pattern. Linear
+    // pans do not allocate or copy another frame. Never cache a partial write.
+    let priorLeft = -1, priorSpan = -1, priorDuration = -1, priorWidth = -1
+    let secondary: Uint8Array | undefined
+    const render: BatchReader = (left, span, duration, width, samples) => {
       if (valid && left === lastLeft && span === lastSpan && duration === lastDuration && width === lastWidth) return
+      const revisit = valid && left === priorLeft && span === priorSpan && duration === priorDuration && width === priorWidth
+      if (revisit && secondary) return secondary
+      secondary = revisit ? bytes.slice(samples, samples + Math.floor(lastWidth / 2)) : undefined
+      priorLeft = valid ? lastLeft : -1
+      priorSpan = lastSpan
+      priorDuration = lastDuration
+      priorWidth = lastWidth
       valid = false
       const batch = columns as Columns
       batch(left, span, duration, width, samples)
@@ -187,8 +199,12 @@ export function waveColumns(peaks: readonly number[], accelerated = true, batch 
       const {columns,bytes}=prime()
       if (columns && bytes && n+pairs<=bytes.length) {
         try {
-          columns(left,span,duration,width,n)
-          for (let i=0;i<pairs;i++) previous[i]=bytes[n+i]
+          const cached=columns(left,span,duration,width,n)
+          if (cached) {
+            for (let i=0;i<pairs;i++) previous[i]=cached[i]
+          } else {
+            for (let i=0;i<pairs;i++) previous[i]=bytes[n+i]
+          }
           x=pairs*2
         } catch {
           // A rounding edge or a blocked module still paints via the ordinary reader.

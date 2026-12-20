@@ -1,5 +1,7 @@
 # Video presentation: finite-media experimental slice
 
+A browser online event can wake a scheduled video reconnection early. The event and timer consume the same retry once. They request current state and never resubmit an open command. The host must still allocate a picture to that controller. Terminal-origin video retains native routing.
+
 **Paired network interruptions** · If a browser video is allocated and a state fetch fails at the network layer, the controller aborts the old transfer, clears captions and releases the picture. It retries only a state read after 500 ms and then 1,000 ms. The new state decides whether to request a new segment. It never resends the video command or falls back to a host window. Authorization errors and exhausted retries end pairing. Native commands continue through the native path. [Validation](TESTING.md).
 
 A browser segment request that remains unresolved for 30 seconds is aborted at the next paired state poll. A new request reads the latest clock and presentation. Late bytes from the abandoned request cannot replace the new window. Host audio and native picture routing remain separate.

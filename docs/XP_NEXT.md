@@ -1,5 +1,7 @@
 # Listener and artist XP
 
+In **Listening XP**, sort **Artist scores** by **Longest average play**. The displayed seconds per play use the selected window’s credited seconds divided by its positive play count. Rows missing a play count sort last. This local view never changes XP, publishes a profile, or combines overlapping artist credits into listener time.
+
 **Artist plays and collaborations** · The profile, CLI artist table and Flow use the same ledger windows. One play with two distinct credited artists adds one profile play and one play to each artist. A duplicate artist ID within that play adds no credit. Multiple artists with the same label and different IDs remain distinct. **Most plays** and **Collaborations** sort or filter the displayed top 50. One XP remains one whole minute of decoded playback. Existing cumulative exports and explicit play sync keep their wire formats and consent rules. Deployment across real users remains open. [Validation](TESTING.md).
 
 When there are more than 50 artists, both `streams artists` and Flow show the display limit and total number identified in the selected period. Search covers the displayed leaders. The ranking limit never truncates the artist export or the profile score.

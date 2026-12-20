@@ -1,8 +1,17 @@
 # Paired video and Studio services
 
+## Static controller references
+
+| POST endpoint with an empty JSON object | Returned data | Revoke on host |
+| --- | --- | --- |
+| `/api/studio/v1/mixxx-controls` | Deck actions, switches and numeric limits. Seek has a null upper limit because it depends on the track. | `web services deny mixxx-controls` |
+| `/api/studio/v1/speech-engines` | Supported host engines and listen and confirmation durations | `web services deny speech-engines` |
+
+Neither route probes a device, checks private configuration, opens the microphone or performs an action. Engine support does not indicate local installation. Read them in the paired Service inspector.
+
 ## Audio reference services
 
-The approved session exposes up to 30 read-only v1 routes and 37 Studio paths in total. POST an empty JSON object to either route with the existing session grant. The two routes are independent of playback controls and can be denied separately at the native prompt.
+The approved session exposes up to 32 read-only v1 routes and 39 Studio paths in total. POST an empty JSON object to either route with the existing session grant. The two routes are independent of playback controls and can be denied separately at the native prompt.
 
 | Endpoint | Fixed projection | Example revocation |
 | --- | --- | --- |
@@ -126,7 +135,7 @@ For offline station and programme metadata, select **catalogue**. For built-in s
 
 All successful v1 responses include `version: 1`. The schema's `responseFields` map keeps the original field-name lists. Use `responses["/api/studio/v1/chapters"]`, for example, to validate the complete reply, including nested segment objects. Playback projections omit media IDs, titles, paths, URLs and tokens. Unavailable numbers and mute state are null. Undeclared advisory labels are `unknown`. Live streams omit finite duration and cannot be sought. The transport picture flag includes preparation. Only the separate video-window route delivers media bytes.
 
-The twenty-six v1 adapters share a limit of 12 requests per one-second window. Back off one second on HTTP 429. On 409 refresh playback state before retrying. A 403 means access is missing or has changed. On 410 discard pending responses. All adapters expose allowlisted data and accept no user-selected code, URLs or file paths.
+The 32 v1 adapters share a limit of 12 requests per one-second window. Back off one second on HTTP 429. On 409 refresh playback state before retrying. A 403 means access is missing or has changed. On 410 discard pending responses. All adapters expose allowlisted data and accept no user-selected code, URLs or file paths.
 
 ## Offline regression checks
 

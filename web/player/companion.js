@@ -116,7 +116,7 @@
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
-    pictureRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
+    resumePicture = null; pictureRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
     flow?.setEnabled(false); home?.hide(); home?.clear(); collections?.clear(); similar?.clear();
     if (pendingControl) pendingControl.reject(Error(message));
     pendingControl = null;
@@ -579,7 +579,9 @@
   if(byId('picture-close')) byId('picture-close').onclick=()=>send('video close',true);
   window.addEventListener('pagehide',resetStudio);
   let pollVersion = 0, submitting = false, expectedId = null, pendingControl = null;
-  let pictureRetries = 0;
+  let pictureRetries = 0, resumePicture = null;
+  window.addEventListener('online', () => resumePicture?.());
+  window.addEventListener('pagehide', () => { resumePicture = null; });
   async function poll() {
     const version = pollVersion, policy = policyVersion, auth = token;
     try {
@@ -608,7 +610,15 @@
         byId('picture-output').hidden = false;
         byId('picture-status').textContent = 'Reconnecting video to host…';
         const delay = 500 * ++pictureRetries;
-        timer = setTimeout(() => { if (auth === token) return poll(); }, delay);
+        // Either signal may win. A late timer must never start another poll loop.
+        const retry = () => {
+          if (resumePicture !== retry) return;
+          resumePicture = null;
+          clearTimeout(timer);
+          if (auth === token) return poll();
+        };
+        resumePicture = retry;
+        timer = setTimeout(retry, delay);
         return;
       }
       finish('Connection ended. Run web session in Mariana to reconnect. ' + error.message);

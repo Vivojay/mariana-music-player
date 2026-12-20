@@ -27,6 +27,27 @@ class StudioServices(unittest.TestCase):
         self.session = session
         self.token = session.request("pair", session.invite, {"library": True}, [])[1]["token"]
 
+    def test_static_deck_and_speech_grants_are_independent_and_do_not_probe_devices(self):
+        from mariana import voice_actions
+
+        with patch("mariana.mixxx_deck_controls.request", side_effect=AssertionError), \
+             patch.object(voice_actions, "models", side_effect=AssertionError):
+            for name in ("mixxx-controls", "speech-engines"):
+                route = "studio/v1/" + name
+                code, data = self.session.request(route, self.token, {}, [])
+                self.assertEqual(code, 200)
+                if name == "mixxx-controls":
+                    self.assertIn("cue", data["taps"])
+                    self.assertIn({"id": "seek", "minimum": 0, "maximum": None}, data["ranges"])
+                else:
+                    self.assertEqual(data, {"version": 1, "hostOnly": True, "listenSeconds": 7,
+                                            "confirmSeconds": 30, "engines": ["vosk", "whisper", "canary"]})
+                self.assertEqual(self.session.request(route, self.token, {"execute": True}, [])[0], 400)
+                self.session.services("deny " + name)
+                self.assertEqual(self.session.request(route, self.token, {}, [])[0], 403)
+                schema = self.session.request("studio/v1/schema", self.token, {}, [])[1]
+                self.assertNotIn("/api/" + route, schema["responses"])
+
     def test_audio_reference_services_use_engine_constants_and_separate_permissions(self):
         from mariana import equalizer
         from mariana.loudness import DEFAULT_HEADROOM_DBTP, TARGET_LUFS, ReplayGainMode

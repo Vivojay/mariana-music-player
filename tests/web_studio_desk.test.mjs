@@ -1181,3 +1181,65 @@ test('artist collaboration filter, grouped recipe previews and reference service
     assert.deepEqual(paired.sent,[])
   }finally{paired.end()}
 })
+
+test('bank stepping wraps and keeps the source slot and destination independent',async()=>{
+  const catalog=JSON.parse(readFileSync(new URL('../mariana/pulse_presets.json',import.meta.url)))
+  const presets={...catalog.sections,factory:{names:catalog.banks,layouts:catalog.layouts}}
+  const {end,click,change,get,sent}=changedDesk(true,{presets})
+  try{
+    await next();await click('Pad library');change('Browse by','banks');change('Target pad','18')
+    await click('31 · '+catalog.layouts[0].time[30].name)
+    await click('Previous bank')
+    assert.equal(get('Factory bank').value,'14')
+    await click('Next bank');await click('Next bank')
+    assert.deepEqual(sent,[])
+    await click('Replace pad')
+    assert.deepEqual(sent,['fx pulse assign time 18 bank-2-pad-31'])
+  }finally{end()}
+})
+
+test('Mixxx setup submits once per snapshot and both surfaces show host waits',async()=>{
+  for(const paired of [false,true]){
+    const decks={setup:'idle',decks:[]}
+    const {end,click,get,sent}=changedDesk(paired,{decks})
+    try{
+      await next();await click('Mixxx');await click('Connect')
+      await click(paired?'Connect':'External Mixxx')
+      assert.deepEqual(sent,['dj mixxx setup'])
+      decks.setup='waiting';decks.seconds=37
+      await click('Refresh')
+      assert.ok(get('Waiting for host approval · 37 s elapsed'))
+      assert.equal(get('Connect'),undefined)
+    }finally{end()}
+  }
+})
+
+test('average play sorting and replacing effects use separate explicit controls',async()=>{
+  const xp={seconds:100,xp:1,artists:[{name:'A',seconds:80,plays:10,xp:1},{name:'B',seconds:20,plays:1,xp:0}]}
+  const voice={model:'idle',phrases:{'replace effects with tape echo':'fx preset tape-echo'}}
+  const {end,click,change,get,sent}=changedDesk(false,{xp,voice})
+  try{
+    await next();await click('Listening XP');change('Artist scores','average')
+    assert.equal(get('20.0 s per play').parent.parent.children[0],get('20.0 s per play').parent)
+    assert.ok(get('8.0 s per play'))
+    await click('Voice & sign-in');change('Voice action group','replace')
+    assert.deepEqual(sent,[])
+    await click('Preview without mic')
+    assert.deepEqual(sent,['speech preview replace effects with tape echo'])
+  }finally{end()}
+})
+
+test('service inspector shows static engine limits and open-ended deck ranges',async()=>{
+  const services={'speech-engines':{engines:['vosk','canary'],listenSeconds:7,confirmSeconds:30},
+    'mixxx-controls':{taps:['play'],switches:['slip'],ranges:[{id:'seek',minimum:0,maximum:null}]}}
+  const {end,click,change,get,sent}=changedDesk(true,{},async key=>key==='services'?
+    {paths:Object.keys(services).map(n=>'/api/studio/v1/'+n),requestsPerSecond:12}:{version:1,...services[key]})
+  try{
+    await next();await click('Service inspector')
+    change('Service endpoint','speech-engines');await click('Read snapshot')
+    assert.ok(get('7 s capture · 30 s confirmation'))
+    change('Service endpoint','mixxx-controls');await click('Read snapshot')
+    assert.ok(get('seek · 0 to track end'))
+    assert.deepEqual(sent,[])
+  }finally{end()}
+})
