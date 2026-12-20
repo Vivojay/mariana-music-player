@@ -13,7 +13,11 @@
 | 7. Voice | Preview 89 recipes as additions or explicit rack replacements with one-use confirmation. | Device models, microphone, Android and explicit sign-in. |
 | 8. Services | 32 v1 routes with revocable grants, including deck controls and speech engine references. | Live client permission checks and further integrations. |
 
-### Checks for the current changes
+### Integration follow-up
+
+[The first dev-7 CI run](https://github.com/Vivojay/mariana-music-player/actions/runs/50660094884) on `07773b0` passed the Python coverage gates on Windows and Linux before failing the native terminal tests. macOS reported 94.47% combined Python coverage and two failed video tests. The [follow-up checks](TESTING.md) cover expanded catalog validation, command submission, terminal geometry, caption selection after a seek and silent MP4 output under a temporary directory alias. The local follow-up passed 229 Node tests and 606 focused Python tests with two platform skips. The Flow stylesheet asset check caught two missing font files before the fix. Both real FFmpeg tests passed on Linux with direct and symlinked temporary directories. Native Electron and macOS acceptance require a fresh CI run.
+
+### Checks for the preceding Studio changes
 
 Local checks passed for 228 Node tests, five grammar checks and all 32 example responses against their schemas. The focused Python harness ran 608 distinct cases with 606 passes. The two skips need a graphical desktop and a real macOS Mixxx disk image. Some tests substitute audio devices and metadata readers. The portable web build produced 92 assets. TypeScript parsing is a syntax check. Full type checking, fresh release coverage and live platform tests remain separate.
 

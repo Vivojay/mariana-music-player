@@ -40,6 +40,19 @@ const catalog = (...entries: CommandCatalogEntry[]): CommandCatalogSnapshot => (
 })
 
 describe('command catalog runtime projection', () => {
+  it('accepts the expanded catalog, validates the last entry and keeps the picker bounded', () => {
+    const entries = Array.from({ length: 512 }, (_, i) => catalogEntry(`song${i}`, 'Library'))
+    const snapshot = projectCommandCatalog(catalog(...entries))
+    expect(snapshot?.entries).toHaveLength(512)
+    if (!snapshot) throw new Error('Catalog rejected')
+    expect(projectCommandSuggestions(snapshot, { typedPrefix: 'song', generation: 1 }).suggestions).toHaveLength(8)
+    expect(projectCommandSuggestions(snapshot, { typedPrefix: 'song511', generation: 2 }).suggestions[0].canonical)
+      .toBe('song511')
+    expect(projectCommandCatalog(catalog(...entries, catalogEntry('extra', 'Library')))).toBeNull()
+    entries[511] = { ...entries[511], summary: 'https://private.invalid' }
+    expect(projectCommandCatalog(catalog(...entries))).toBeNull()
+  })
+
   it('accepts and copies the versioned public shape', () => {
     const raw = { schema_version: 1, entries: [entry] }
     const projected = projectCommandCatalog(raw)

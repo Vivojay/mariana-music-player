@@ -183,6 +183,8 @@ def test_cache_reparse_root_is_refused_without_touching_target(tmp_path):
     try:
         with pytest.raises(OSError, match="ordinary owned file"):
             cache.VideoWindowCache(linked).allocate()
+        with pytest.raises(OSError, match="ordinary owned file"):
+            cache.VideoWindowCache(linked / "windows").allocate()
         assert set(target.iterdir()) == {source}
         assert source.read_bytes() == b"source"
     finally:

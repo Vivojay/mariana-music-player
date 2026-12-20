@@ -52,14 +52,12 @@ The [workbench acceptance ledger](STUDIO_WORKBENCH.md) tracks audio device laten
 - Output search uses xterm.js scrollback retained by the desktop host. Retained
   history is bounded to one million characters and resets on a full terminal
   clear sequence.
-- Desktop autocomplete is currently a safe command explorer backed by the
-  sanitized command catalog. Selecting a suggestion updates only its controlled
-  field; it does not edit terminal input, write to the PTY, or execute a
-  command. Tab completion, argument completion, dynamic media/path suggestions,
-  and command submission require a future backend-owned line-editor contract.
-- Command-catalog risk labels are informational. They do not replace runtime
-  validation or confirmation, and autocomplete cannot approve or execute a
-  destructive command.
+- Electron accepts up to 512 validated public command entries in version 1. The
+  picker normally shows up to eight matches. Malformed entries make the whole
+  catalog unavailable. Private media and filesystem paths stay out of suggestions.
+- **Explore commands** completes on Tab or click. Enter submits the field to
+  the ready terminal. The player still validates commands and requests any
+  required confirmation. Risk labels are informational.
 - Desktop playback projection validation currently accepts schema 8 only and
   fails closed when development builds mix incompatible backend and renderer
   versions. Malformed updates are silently ignored, leaving the last accepted

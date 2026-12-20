@@ -57,3 +57,16 @@ test('small drift trims speed without repeated picture seeks', () => {
   assert.deepEqual(pictureClock(data, 1.9, 0), {seconds:2, seek:false, rate:1.03});
   assert.deepEqual(pictureClock(data, 2.02, 0), {seconds:2, seek:false, rate:1});
 });
+
+test('all relative assets in the shared Flow home stylesheet ship with the app', async () => {
+  const {readFile, stat} = await import('node:fs/promises');
+  const sheet = new URL('../desktop/editorialHome.css', import.meta.url);
+  const css = await readFile(sheet, 'utf8');
+  const assets = [...css.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi)]
+    .map(match => match[2].trim()).filter(path => !/^(?:[a-z]+:|#|\/\/)/i.test(path));
+  assert.ok(assets.includes('./home-cover.webp'));
+  for (const path of assets) {
+    const asset = await stat(new URL(path, sheet));
+    assert.ok(asset.isFile() && asset.size > 0, path);
+  }
+});

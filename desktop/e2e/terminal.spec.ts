@@ -9,6 +9,12 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
   try {
     const page = await application.firstWindow()
     page.on('console', (message) => console.log(`[renderer:${message.type()}] ${message.text()}`))
+    page.on('requestfailed', (request) => {
+      if (!request.url().startsWith('file:')) return
+      // Identify missing bundled assets without logging URL parameters or local paths.
+      const url = new URL(request.url())
+      console.error('[renderer:missing]', path.basename(url.pathname), request.failure()?.errorText)
+    })
     page.on('pageerror', (error) => console.error(`[renderer:error] ${error.message}`))
     await expect(page).toHaveTitle('Mariana')
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
@@ -44,14 +50,17 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
       'videoAudioOffset', 'videoCaptionAutomatic', 'videoCaptionConfigure', 'videoCaptionFile', 'videoCaptionLanguages',
       'videoCaptionSelect', 'videoConfigure', 'videoFilter', 'videoStatus', 'videoWindow',
     ])
-    const commandSuggestions = page.getByRole('combobox', { name: 'Command suggestions' })
+    const commandSuggestions = page.getByRole('combobox', { name: 'Explore commands', exact: true })
+    const suggestionStatus = page.locator('#command-suggestion-status')
+    const suggestions = page.getByRole('listbox', { name: 'Available commands' })
+    await page.mouse.move(0, 0)
     await commandSuggestions.focus()
-    await expect(page.getByRole('status')).toContainText(/command suggestions/i)
-    await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeVisible()
+    await expect(suggestionStatus).toContainText(/command suggestions/i)
+    await expect(suggestions).toBeVisible()
     await commandSuggestions.fill('pla')
     await expect(commandSuggestions).not.toHaveAttribute('aria-busy')
-    await expect(page.getByRole('status')).toContainText(/^\d+ command suggestions/)
-    await expect(page.getByRole('option', { name: /play/i }).first()).toBeVisible()
+    await expect(suggestionStatus).toContainText(/^\d+ command suggestions/)
+    await expect(suggestions.getByRole('option', { selected: true }).locator('strong')).toHaveText('play')
     // Backend readiness precedes the interactive prompt reaching the renderer.
     // Wait for that final startup output before testing transcript stability.
     await expect(page.getByLabel('Terminal output')).toContainText(/ready\s*❱/, { timeout: 10_000 })
@@ -63,18 +72,21 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     const terminalBeforeAcceptance = await page.getByLabel('Terminal output').textContent()
     await commandSuggestions.press('ArrowDown')
     await expect(commandSuggestions).toHaveAttribute('aria-activedescendant', /command-suggestion-/)
-    await commandSuggestions.press('Enter')
+    await expect(suggestions.getByRole('option', { selected: true }).locator('strong')).toHaveText('playlist')
+    await commandSuggestions.press('Tab')
     await expect(commandSuggestions).toHaveValue('playlist')
-    await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeHidden()
+    await expect(suggestions).toBeHidden()
+    await expect(commandSuggestions).toBeFocused()
     expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
     await commandSuggestions.fill('pla')
-    await page.getByRole('option', { name: /^play\b/i }).click()
+    await suggestions.getByRole('option').getByText('play', { exact: true }).click()
     await expect(commandSuggestions).toHaveValue('play')
-    await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeHidden()
+    await expect(suggestions).toBeHidden()
     expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
     await commandSuggestions.fill('pla')
+    await expect(suggestions).toBeVisible()
     await commandSuggestions.press('Escape')
-    await expect(page.getByRole('listbox', { name: 'Available commands' })).toBeHidden()
+    await expect(suggestions).toBeHidden()
     expect(await application.evaluate(() => (
       globalThis as typeof globalThis & { suggestionInputCount: number }
     ).suggestionInputCount)).toBe(0)
@@ -101,8 +113,13 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await expect(page.getByLabel('Playback status')).toContainText('Nothing playing')
     await expect(page.getByLabel('Desktop operational status')).toContainText('PTY')
     await expect(page.getByLabel('Terminal theme')).toHaveValue('aurora')
-    await page.evaluate(() => window.mariana.terminal.write('sleep status\r'))
+    await commandSuggestions.fill('sleep status')
+    await commandSuggestions.press('Enter')
+    await expect(commandSuggestions).toHaveValue('')
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })
+    expect(await application.evaluate(() => (
+      globalThis as typeof globalThis & { suggestionInputCount: number }
+    ).suggestionInputCount)).toBe(1)
     await page.getByText('◷ Sleep').click()
     await expect(page.getByLabel('Sleep timer')).toBeVisible()
     await page.screenshot({ path: path.join('temp', 'electron-smoke.png') })
@@ -139,14 +156,15 @@ test('preserves PTY controls, history, resize, themes, and session restart', asy
       const terminalGeometry = await page.locator('.terminal-surface').evaluate((surface) => {
         const frame = surface.closest('.terminal-frame')
         const screen = surface.querySelector('.xterm-screen')
-        const lights = frame?.querySelector('.terminal-lights')
-        const dots = lights ? [...lights.querySelectorAll('i')] : []
-        if (!frame || !screen || !lights || dots.length !== 3) throw new Error('Terminal geometry is incomplete')
+        const header = frame?.querySelector('.terminal-lights')
+        const badge = header?.querySelector('i')
+        const title = header?.querySelector('span')
+        if (!frame || !screen || !header || !badge || !title) throw new Error('Missing terminal frame, screen, badge or title')
         const frameRect = frame.getBoundingClientRect()
         const surfaceRect = surface.getBoundingClientRect()
         const screenRect = screen.getBoundingClientRect()
-        const lightsRect = lights.getBoundingClientRect()
-        const dotRects = dots.map((dot) => dot.getBoundingClientRect())
+        const headerRect = header.getBoundingClientRect()
+        const children = [badge, title].map((element) => element.getBoundingClientRect())
         const style = getComputedStyle(surface)
         return {
           topInset: surfaceRect.top - frameRect.top,
@@ -154,19 +172,28 @@ test('preserves PTY controls, history, resize, themes, and session restart', asy
           paddingBottom: style.paddingBottom,
           screenBottom: screenRect.bottom,
           surfaceBottom: surfaceRect.bottom,
-          lightsTop: lightsRect.top,
-          lightsBottom: lightsRect.bottom,
+          headerTop: headerRect.top,
+          headerBottom: headerRect.bottom,
+          surfaceTop: surfaceRect.top,
           frameTop: frameRect.top,
-          dotsInsideHeader: dotRects.every((dot) => dot.top >= lightsRect.top && dot.bottom <= lightsRect.bottom),
+          title: title.textContent,
+          badge: badge.textContent,
+          insideHeader: children.every((rect) => rect.width > 0 && rect.height > 0
+            && rect.top >= headerRect.top && rect.bottom <= headerRect.bottom
+            && rect.left >= headerRect.left && rect.right <= headerRect.right),
+          separate: children[0].right <= children[1].left,
         }
       })
       expect(terminalGeometry.topInset).toBeGreaterThanOrEqual(29)
       expect(terminalGeometry.bottomInset).toBeGreaterThanOrEqual(8)
       expect(terminalGeometry.paddingBottom).toBe('0px')
       expect(terminalGeometry.screenBottom).toBeLessThanOrEqual(terminalGeometry.surfaceBottom + 1)
-      expect(terminalGeometry.lightsTop).toBeGreaterThanOrEqual(terminalGeometry.frameTop)
-      expect(terminalGeometry.lightsBottom).toBeLessThanOrEqual(terminalGeometry.surfaceBottom)
-      expect(terminalGeometry.dotsInsideHeader).toBe(true)
+      expect(terminalGeometry.headerTop).toBeGreaterThanOrEqual(terminalGeometry.frameTop)
+      expect(terminalGeometry.headerBottom).toBeLessThanOrEqual(terminalGeometry.surfaceTop)
+      expect(terminalGeometry.title).toBe('Mariana Console')
+      expect(terminalGeometry.badge).toBe('›_')
+      expect(terminalGeometry.insideHeader).toBe(true)
+      expect(terminalGeometry.separate).toBe(true)
     }).toPass({ timeout: 5_000 })
     await page.evaluate(() => window.mariana.terminal.write('weblinks\r'))
     const terminalInput = page.locator('.xterm-helper-textarea')

@@ -11,6 +11,8 @@ const RISKS = new Set(['read-only', 'state-changing', 'destructive', 'external-a
 const PRIVATE_TEXT = /(?:https?:\/\/|[a-z]:[\\/]|\\\\)/iu
 const DEFAULT_SUGGESTION_LIMIT = 8
 const MAXIMUM_SUGGESTION_LIMIT = 20
+// Bound the full native catalog separately from the short list shown while typing.
+const MAXIMUM_CATALOG_ENTRIES = 512
 
 export type CommandSuggestionMatch =
   | 'canonical-exact'
@@ -132,7 +134,7 @@ export function validateCommandCatalogOptions(value: unknown): CommandCatalogOpt
 
 export function projectCommandCatalog(value: unknown): CommandCatalogSnapshot | null {
   if (!isRecord(value) || !hasExactKeys(value, ['entries', 'schema_version'])) return null
-  if (value.schema_version !== 1 || !Array.isArray(value.entries) || value.entries.length > 256) return null
+  if (value.schema_version !== 1 || !Array.isArray(value.entries) || value.entries.length > MAXIMUM_CATALOG_ENTRIES) return null
   const entries = value.entries.map(projectEntry)
   if (entries.some((entry) => entry === null)) return null
   return { schema_version: 1, entries: entries as CommandCatalogEntry[] }

@@ -74,7 +74,9 @@ class ControllerPicture(unittest.TestCase):
             self.assertEqual(paired_picture.status(self.session), "off")
 
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        # macOS can expose its temporary directory through /var -> /private/var.
+        # Canonicalize only our new fixture, before constructing the guarded cache.
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve(strict=True)
         self.media = MediaRef(MediaSource.YOUTUBE, "https://youtu.be/abcdefghijk")
         self.now = PlaybackSnapshot(PlaybackState.PAUSED, media=self.media, session_id="one", position=1.)
         self.session = NativeSession(trusted=True, share_output=True)

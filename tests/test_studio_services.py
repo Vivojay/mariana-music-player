@@ -385,7 +385,8 @@ class StudioServices(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires FFmpeg")
     def test_provider_uses_only_silent_windows(self):
         with tempfile.TemporaryDirectory() as base:
-            folder = Path(base)
+            # Use the physical temporary directory, as pytest's tmp_path does.
+            folder = Path(base).resolve(strict=True)
             path = folder / "private.mp4"
             subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:size=160x96:duration=2",
                             "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:v", "mpeg4",

@@ -5,7 +5,7 @@ import path from 'node:path'
 import type { PlaybackStatus } from '../shared'
 import { projectPlaybackStatus } from '../playbackProjection'
 
-test('Tab fills both command surfaces without submitting; Enter submits only in the real terminal', async () => {
+test('Tab completes without submitting in the explorer and the real terminal', async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'mariana-command-input-'))
   const runtime = path.join(directory, 'runtime')
   for (const child of ['data', 'settings', 'user']) fs.mkdirSync(path.join(runtime, child), { recursive: true })
@@ -22,13 +22,15 @@ test('Tab fills both command surfaces without submitting; Enter submits only in 
   try {
     const page = await application.firstWindow()
     await expect(page.locator('.backend-dot.ready')).toBeVisible({ timeout: 30_000 })
-    await page.getByRole('button', { name: 'Close Mariana home' }).click()
+    await page.getByRole('button', { name: 'Console', exact: true }).click()
+    await expect(page.getByLabel('Mariana command terminal')).toBeVisible({ timeout: 30_000 })
     await application.evaluate(({ ipcMain }) => {
       const observation = globalThis as typeof globalThis & { completionInputCount: number }
       observation.completionInputCount = 0
       ipcMain.on('terminal:write', () => { observation.completionInputCount += 1 })
     })
-    const field = page.getByRole('combobox', { name: 'Command suggestions' })
+    const field = page.getByRole('combobox', { name: 'Explore commands', exact: true })
+    const list = page.getByRole('listbox', { name: 'Available commands' })
     const nativeWindow = await application.browserWindow(page)
     for (const [width, height, zoom] of [[760, 520, 1], [1280, 820, 1], [1920, 1080, 1], [1280, 820, 1.25], [1280, 820, 1.5]]) {
       await nativeWindow.evaluate((window, size) => {
@@ -36,15 +38,15 @@ test('Tab fills both command surfaces without submitting; Enter submits only in 
         window.webContents.setZoomFactor(size.zoom)
       }, { width, height, zoom })
       await field.fill('eq b')
-      await expect(page.getByRole('option')).toHaveCount(1)
+      await expect(list.getByRole('option')).toHaveCount(1)
       await field.press('Tab')
       await expect(field).toHaveValue('eq band')
       await expect(field).toBeFocused()
-      await expect(page.getByRole('listbox')).toHaveCount(0)
+      await expect(list).toHaveCount(0)
       await field.press('Tab')
       await expect(field).not.toBeFocused()
       await field.fill('eq b')
-      await expect(page.getByRole('option')).toHaveCount(1)
+      await expect(list.getByRole('option')).toHaveCount(1)
       await field.press('Shift+Tab')
       await expect(field).toHaveValue('eq b')
       await expect(field).not.toBeFocused()

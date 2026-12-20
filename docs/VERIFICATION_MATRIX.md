@@ -1,5 +1,7 @@
 # Verification matrix
 
+The [dev-7 integration results](EIGHT_TASKS.md) record the initial CI failures. [Targeted reproduction](TESTING.md) covers the desktop command explorer and the paired video cache. Native Electron and macOS acceptance remain open until the updated build passes.
+
 See [the current test scope](EIGHT_TASKS.md) and [clean release procedure](TESTING.md). Incremental results apply to the measured baseline only.
 
 The [platform verification record](verification/platform-expansion.md) covers the integrated development changes and documents the acceptance still needed for a public release.

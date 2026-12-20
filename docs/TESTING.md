@@ -1,5 +1,13 @@
 # Testing Mariana
 
+## Command completion and paired picture regression checks
+
+Run `npm test`, `npm run build`, `npm run rebuild:native` and `npm run test:e2e:dev` in a prepared checkout. On headless Linux run the last step under `xvfb-run -a`. Use the real command catalog for the Electron test. Check that Tab and click edit the field, Escape dismisses the list, and Enter sends `sleep status` exactly once. Run `node --test tests/web_paired_flow.test.mjs` to check relative stylesheet assets in the shared Flow home view. The resized console must show its badge and title above the xterm screen without clipping or overlap.
+
+With FFmpeg and FFprobe on PATH, run `python -m pytest -q tests/test_paired_picture_controls.py tests/test_studio_services.py tests/test_video_window_cache.py`. Exercise the two real video tests with a temporary directory reached through a symlink as well. The fixture resolves its own new directory, just as the app resolves its data directory. The cache must reject a linked root or linked ancestor supplied directly to it.
+
+## Release procedure
+
 The dev-7 [feature ledger](EIGHT_TASKS.md) separates the earlier Windows coverage run from the incremental controller tests. Run `node --test tests/*.test.mjs` for browser logic, waveform parity and reconnection behavior. See `tests/test_studio_services.py` for grant boundaries and `tests/test_voice_actions.py` for exact phrases and one-use confirmation.
 
 For release coverage use a clean run on the exact candidate. Keep incremental measurements separate.
