@@ -32,6 +32,14 @@
     const reset = () => { node.port.postMessage('reset'); state.fx?.port.postMessage('reset'); };
     audio.addEventListener('loadstart', reset);
     audio.addEventListener('seeking', reset);
+    // Never leak a delayed fragment while the element is paused or buffering.
+    const transport=paused=>state.fx?.port.postMessage({pulseTransport:{
+      paused,position:Number.isFinite(audio.currentTime)?audio.currentTime:0
+    }});
+    for (const event of ['seeking','waiting','pause','ended','loadstart'])
+      audio.addEventListener(event,()=>transport(true));
+    audio.addEventListener('playing',()=>transport(false));
+    audio.addEventListener('seeked',()=>transport(audio.paused));
     node.onprocessorerror = () => {
       state.failed = true;
       dry.gain.value = 1;
@@ -91,6 +99,7 @@
             node.disconnect();
             state.bus.connect(state.context.destination);
             state.fx=null;
+            state.routed=false;
             audio.dispatchEvent(new Event('mariana-fx-bypass'));
           };
           node.port.onmessage=({data})=>audio.dispatchEvent(new CustomEvent('mariana-fx-meter',{detail:data.meters}));
@@ -99,14 +108,25 @@
         await state.fxLoading;
       }
       if (state.fx) {
-        state.bus.disconnect(); state.fx.disconnect();
         if (enabled) {
-          state.fx.port.postMessage(rack);
-          state.fx.connect(state.context.destination); state.bus.connect(state.fx);
-        } else state.bus.connect(state.context.destination);
+          state.fx.port.postMessage({...rack,position:audio.currentTime || 0,paused:audio.paused});
+          if (!state.routed) {
+            state.bus.disconnect();
+            state.fx.connect(state.context.destination);
+            state.bus.connect(state.fx);
+          }
+        } else {
+          state.fx.port.postMessage({layers:[]});
+          state.bus.disconnect();
+          state.fx.disconnect();
+          state.bus.connect(state.context.destination);
+        }
+        state.routed=enabled;
       }
       return true;
     } catch {
+      state.routed=false;
+      state.fx?.disconnect();
       state.bus.disconnect(); state.bus.connect(state.context.destination);
       return false;
     }

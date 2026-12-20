@@ -83,6 +83,17 @@ def test_catalogue_reuses_radio_ids_and_shared_podcast_aliases():
     assert catalogue_details("circle-round")["command"] == "pod circle_round"
 
 
+def test_every_bundled_entry_has_a_stable_read_only_lookup():
+    assert len(ENTRIES) == len(BY_ID)
+    for entry in ENTRIES:
+        result = catalogue_details("catalogue:" + entry.id)
+        assert result == catalogue_details(entry.id)
+        assert ("play" in result["actions"]) == entry.native
+        if entry.kind == "station":
+            assert result["command"] == "radio play " + entry.id
+            assert "download" not in result["actions"]
+
+
 def test_index_search_is_offline_and_field_specific():
     assert [e.id for e in search_catalogue('provider:KEXP category:"Live Sessions"')] == ["live-on-kexp"]
     assert [e.id for e in search_catalogue('language:de')] == ["kulturfragen"]

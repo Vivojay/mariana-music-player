@@ -10,7 +10,7 @@ import tempfile
 import threading
 import uuid
 import wave
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -32,7 +32,15 @@ dj record start [FILE.wav]       dj record stop
 dj export [COPY.wav]             dj share
 dj status                        dj close
 dj mixxx                         (connect to Mariana Decks)
-dj mixxx external                (open the standalone Mixxx app, with guided setup if missing)"""
+dj mixxx setup                   (connect without handing off local tracks)
+dj mixxx jobs                    (check background setup)
+dj mixxx continue|cancel         (review a decision or request cancellation on the native host)
+dj mixxx midi setup [background] (configure standalone Mixxx MIDI on Windows)
+dj mixxx state [json]            (inspect Mariana Decks)
+dj mixxx deck A|B|C|D ACTION     (use help dj for transport, loop, EQ and deck modes)
+dj mixxx external background     (defer discovery and use dj mixxx continue to review setup)
+dj mixxx external                (start background discovery and guided setup on the native host)
+dj mixxx external foreground     (use interactive host recovery)"""
 
 
 def number(value, minimum, maximum, label):
@@ -259,6 +267,8 @@ class DJSession:
     def mix(self, frames):
         with self.lock:
             mix = np.zeros((frames, 2), dtype=np.float32)
+            if not frames:
+                return mix
             if self.remaining:
                 ramp = min(self.remaining, frames)
                 step = (self.target - self.crossfader) / self.remaining
@@ -414,6 +424,42 @@ class DJSession:
     def open_external_mixxx(self, executable=None):
         return self._handoff(launch_external_mixxx, executable)
 
+    def open_external_background(self):
+        """Allow playback and deck edits throughout lookup, review and installation."""
+        from .external_app_setup import external_app_install_plan, install_reviewed_app
+        from .install_prompt_context import review_install
+        from .studio_jobs import SetupCancelled, mixxx
+
+        with self._command_access():
+            if self.recording:
+                raise ValueError("Finish the current DJ recording with dj record stop before opening Mixxx.")
+            selected = self.decks.copy()
+
+        def prepare():
+            mixxx.checkpoint()
+            mixxx.phase("discovery")
+            mixxx.progress("Looking for standalone Mixxx…")
+            executable = find_external_app("mixxx")
+            mixxx.checkpoint()
+            if executable is None:
+                plan = external_app_install_plan("mixxx")
+                locations = review_install(plan, "Mixxx", mixxx.ask)
+                if locations is None:
+                    raise SetupCancelled
+                mixxx.checkpoint()
+                mixxx.phase("install")
+                executable = install_reviewed_app(plan, mixxx.progress, mixxx.ask, locations)
+                if executable is None:
+                    raise SetupCancelled
+            with self._command_access():
+                mixxx.checkpoint()
+                if self.decks.keys() != selected.keys() or any(self.decks[k] is not v for k, v in selected.items()):
+                    raise ValueError("DJ tracks changed during setup. Review dj status and run dj mixxx external again.")
+                mixxx.phase("launch")
+                return self.open_external_mixxx(executable)
+
+        return mixxx.start(prepare, grace=0, cancellable=True)
+
     def _handoff(self, launch, executable):
         with self.operations:
             if self.recording:
@@ -423,6 +469,16 @@ class DJSession:
             self._transport("pause", "ALL")
             self._close_output()
             return result
+
+    @contextmanager
+    def _command_access(self):
+        # A background handoff holds the operation lock through staging and first launch.
+        if not self.operations.acquire(blocking=False):
+            raise ValueError("DJ decks busy. Check dj status or dj mixxx jobs, then retry.")
+        try:
+            yield
+        finally:
+            self.operations.release()
 
     def command(self, arguments):
         if not arguments:
@@ -434,11 +490,11 @@ class DJSession:
                 return self.open_mixxx()
             if len(values) == 1 and values[0].casefold() == "external":
                 return self.open_external_mixxx()
-        with self.operations:
-            if action in ("help", "?", "--help"):
-                return HELP
-            if action == "status" and not values:
-                return self.status()
+        if action in ("help", "?", "--help"):
+            return HELP
+        if action == "status" and not values:
+            return self.status()
+        with self._command_access():
             if action == "close" and not values:
                 return self.close()
             if action == "load" and len(values) >= 2:

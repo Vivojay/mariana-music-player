@@ -20,14 +20,14 @@ const clock = (ms: number) => `${Math.floor(ms / 60000)}:${Math.floor(ms / 1000 
 function useKaraokeClock(status: PlaybackStatus) {
   const anchor = status.position_seconds * 1000
   const playing = status.state === 'playing'
-  const [frame, setFrame] = useState({ anchor, position: anchor })
+  const [frame, setFrame] = useState({ anchor, playing, position: anchor })
+  if (frame.anchor !== anchor || frame.playing !== playing) setFrame({ anchor, playing, position: anchor })
   useEffect(() => {
     if (!playing) return
     const started = performance.now()
-    setFrame({ anchor, position: anchor })
     const timer = setInterval(() => {
       const predicted = anchor + Math.min(performance.now() - started, 1100) * (status.playback_rate || 1)
-      setFrame({ anchor, position: Math.min(predicted, (status.duration_seconds ?? Infinity) * 1000) })
+      setFrame({ anchor, playing, position: Math.min(predicted, (status.duration_seconds ?? Infinity) * 1000) })
     }, 45)
     return () => clearInterval(timer)
   }, [anchor, playing, status.duration_seconds, status.playback_rate])
@@ -39,7 +39,7 @@ function KaraokeStage({ status }: { status: PlaybackStatus & { media_id: string 
   const [stage, setStage] = useState<Stage | null>(null)
   const [message, setMessage] = useState('')
   const [part, setPart] = useState('')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(true)
   const [revision, setRevision] = useState(0)
   const alive = useRef(false)
   useEffect(() => {
@@ -48,7 +48,6 @@ function KaraokeStage({ status }: { status: PlaybackStatus & { media_id: string 
   }, [])
   useEffect(() => {
     let active = true
-    setBusy(true)
     void invoke({ action: 'karaoke.stage', mediaId }).then((result) => {
       if (!active) return
       setBusy(false)
@@ -75,7 +74,7 @@ function KaraokeStage({ status }: { status: PlaybackStatus & { media_id: string 
   return <>
     <div className="studio-actions">
       <button type="button" disabled={busy} onClick={() => void update({ action: 'karaoke.import', mediaId })}>Import timing…</button>
-      <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>Refresh</button>
+      <button type="button" disabled={busy} onClick={() => { setBusy(true); setRevision(value => value + 1) }}>Refresh</button>
       {singers.length > 1 && <label>Practice part <select value={part} onChange={e => setPart(e.target.value)}>
         <option value="">All singers</option>{singers.map(name => <option key={name}>{name}</option>)}</select></label>}
     </div>

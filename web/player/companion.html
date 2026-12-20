@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/terminal-xterm.css"><link rel="stylesheet" href="/terminal-chrome.css">
   <script src="/terminal-xterm.js" defer></script><script src="/terminal-transcript.js" defer></script>
   <script src="/publisher-viewer.js" defer></script><script src="/editorial-flow.js" defer></script>
+  <script src="/video-filters.js" defer></script>
   <script src="/companion-flow.js" defer></script>
   <script src="/companion-console.js" defer></script>
   <script src="/companion-home.js" defer></script>
@@ -25,6 +26,8 @@
   <script src="/companion-collections.js" defer></script>
   <script src="/platform.js" defer></script>
   <script src="/command-input.js" defer></script>
+  <link rel="stylesheet" href="/studio-desk.css">
+  <script src="/studio-desk.js" defer></script>
   <script src="/companion.js" defer></script>
 </head>
 <body data-mode="console">
@@ -41,7 +44,7 @@
         <h1 id="pair-title">Connect to<br>Mariana<span aria-hidden="true">.</span></h1>
         <p>Control the player from this tab. Your Mariana terminal handles playback and command approval.</p>
         <label class="native-library-optin">
-          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. Allow lyric mirroring and separate paired command history when command output is shared.
+          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. With session and output approval, share lyrics, Studio controls, XP and paired history. Requested video and available captions appear here. Audio stays on the host.
         </label>
         <button id="pair" class="primary">Connect native session</button>
       </div>
@@ -51,6 +54,53 @@
     </section>
 
     <div id="native-controls" hidden>
+      <div id="picture-output" hidden>
+        <svg width="0" height="0" aria-hidden="true" id="picture-frames">
+          <defs><filter id="picture-transform"></filter></defs>
+        </svg>
+        <div id="picture-viewport"><video id="controller-picture" playsinline muted></video></div>
+        <div id="picture-caption" dir="auto" hidden></div>
+        <div id="picture-tools">
+          <label><input type="checkbox" id="picture-cc" checked> Show available captions</label>
+          <span id="picture-status" role="status"></span>
+          <button type="button" id="picture-expand" hidden>Full screen</button>
+          <button type="button" id="picture-close">Close video</button>
+        </div>
+        <details id="picture-options" hidden>
+          <summary>Captions, picture and timing</summary>
+          <fieldset>
+            <legend>Framing in this tab</legend>
+            <label>Zoom <input type="range" id="picture-zoom" min="100" max="300" step="5" value="100">
+              <output id="picture-zoom-value" for="picture-zoom">100%</output></label>
+            <label>Horizontal focus <input type="range" id="picture-x" min="0" max="100" value="50" disabled></label>
+            <label>Vertical focus <input type="range" id="picture-y" min="0" max="100" value="50" disabled></label>
+            <button type="button" id="picture-center">Reset framing</button>
+          </fieldset>
+          <fieldset id="picture-actions">
+            <legend>Only in this tab</legend>
+            <label>Caption track <select id="picture-track"></select></label>
+            <button type="button" id="picture-enable">Enable captions</button>
+            <span id="picture-track-info" role="status"></span>
+            <label>Filter <select id="picture-filter"></select></label>
+            <label id="picture-threshold-row" hidden>Threshold
+              <input type="range" min="0" max="100" value="50" id="picture-threshold">
+              <output for="picture-threshold" id="picture-threshold-value"></output>
+            </label>
+            <div role="group" aria-label="Caption timing" id="picture-caption-group">
+              <span>Captions <output id="picture-caption-delay"></output></span>
+              <button type="button" data-picture-action="captions shift -250">Earlier</button>
+              <button type="button" data-picture-action="captions shift +250">Later</button>
+              <button type="button" data-picture-action="captions offset 0">Reset</button>
+            </div>
+            <div role="group" aria-label="Picture timing">
+              <span>Picture <output id="picture-video-delay"></output></span>
+              <button type="button" data-picture-action="avsync shift +100">Advance</button>
+              <button type="button" data-picture-action="avsync shift -100">Delay</button>
+              <button type="button" data-picture-action="avsync reset">Reset</button>
+            </div>
+          </fieldset>
+        </details>
+      </div>
       <div id="native-transport" class="transport" role="group" aria-label="Playback">
         <button type="button" data-command=".prev" data-glyph="previous" aria-label="Previous" title="Previous track">Previous</button>
         <button type="button" data-command="seek -10s" aria-label="Back 10 seconds">−10 s</button>
@@ -158,6 +208,8 @@
         </section>
         <section id="native-studio" class="editorial-section native-workspace-tools" hidden>
           <header><h2 tabindex="-1">Studio</h2></header>
+          <div id="native-studio-desk"></div>
+          <button type="button" id="picture-open">Show current video here</button>
           <div class="editorial-cards">
             <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Sound design</h3>
               <button type="button" data-native-draft="fx presets">Browse effect presets</button>

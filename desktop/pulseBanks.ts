@@ -15,9 +15,13 @@ type Section = {name:string; slots:Slot[]}
 export function collections(): Record<Lane,Section[]> {
   return library.sections as unknown as Record<Lane,Section[]>
 }
-export function factory(): Bank {
+export const bankNames = library.banks
+export function factory(index = library.layouts.length): Bank {
+  if (!Number.isInteger(index) || !bankNames[index]) throw Error('Unknown Pulse bank')
+  if(index < library.layouts.length) return structuredClone(library.layouts[index]) as unknown as Bank
+  index -= library.layouts.length
   const groups=collections()
-  const pads=(lane:Lane)=>groups[lane].flatMap(group=>group.slots).slice(0,36)
+  const pads=(lane:Lane)=>groups[lane].flatMap(group=>group.slots).slice(index*36,(index+1)*36)
   return structuredClone({time:pads('time'),volume:pads('volume')})
 }
 
@@ -30,7 +34,7 @@ export function decodeBank(text:string) {
     const slots = data.bank?.[key]
     if (!Array.isArray(slots) || slots.length !== 36) throw Error('Invalid slot count')
     for (const row of slots) {
-      if (typeof row?.name !== 'string' || row.name.length > 40 || /[\u0000-\u001f\u007f-\u009f]/.test(row.name) || !Array.isArray(row.points)
+      if (typeof row?.name !== 'string' || row.name.length > 40 || /\p{Cc}/u.test(row.name) || !Array.isArray(row.points)
           || row.points.length < 2 || row.points.length > 129) throw Error('Invalid slot')
       let previous = -1
       for (const pt of row.points) {
@@ -73,4 +77,15 @@ export function draw(points: Point[], max:number, tension=0) {
     }
   }
   return path
+}
+
+
+const signatures = bankNames.map((_, index) => {
+  const bank = factory(index)
+  return {time: JSON.stringify(bank.time), volume: JSON.stringify(bank.volume)}
+})
+export function bankIndex(bank: Bank, scope: Lane | 'both') {
+  const time = JSON.stringify(bank.time), volume = JSON.stringify(bank.volume)
+  return signatures.findIndex(item =>
+    (scope === 'volume' || item.time === time) && (scope === 'time' || item.volume === volume))
 }

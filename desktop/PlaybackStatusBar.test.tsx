@@ -60,15 +60,19 @@ describe('PlaybackStatusBar', () => {
     const toggle = vi.fn()
     const { rerender } = render(<PlaybackStatusBar status={status()} onToggleFavorite={toggle} />)
     const add = screen.getByRole('button', { name: 'Add to favourites' })
-    expect(add).toHaveTextContent('♡')
+    expect(add.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(add.querySelector('svg path')).toHaveAttribute('fill', 'none')
     expect(add).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(add)
     expect(toggle).toHaveBeenCalledOnce()
+    expect(add).toHaveAttribute('aria-pressed', 'false')
 
     rerender(<PlaybackStatusBar status={status({
       favorite: { available: true, is_favorite: true, toggle_enabled: true, unavailable_reason: null, rating: 0, maximum: 5 },
     })} onToggleFavorite={toggle} />)
-    expect(screen.getByRole('button', { name: 'Remove from favourites' })).toHaveTextContent('♥')
+    const remove = screen.getByRole('button', { name: 'Remove from favourites', pressed: true })
+    expect(remove).toHaveClass('active')
+    expect(remove.querySelector('svg path')).toHaveAttribute('fill', 'currentColor')
   })
 
   it('disables unavailable and in-flight favourite changes accessibly', () => {
@@ -98,7 +102,7 @@ describe('PlaybackStatusBar', () => {
     expect(screen.getByText('0%')).toBeInTheDocument()
   })
 
-  it('maps one main-surface click to one absolute seek target', () => {
+  it.each([[300, 150], [101, 0.75], [499, 299.25]])('maps click %i to one precise seek target', (clientX, seconds) => {
     const seek = vi.fn()
     render(<PlaybackStatusBar status={status()} seekEnabled onSeek={seek} />)
     const target = screen.getByRole('button', { name: 'Seek playback position' })
@@ -106,9 +110,9 @@ describe('PlaybackStatusBar', () => {
       x: 100, y: 0, left: 100, right: 500, top: 0, bottom: 10, width: 400, height: 10,
       toJSON: () => ({}),
     })
-    fireEvent.click(target, { clientX: 300, detail: 1 })
+    fireEvent.click(target, { clientX, detail: 1 })
     expect(seek).toHaveBeenCalledOnce()
-    expect(seek).toHaveBeenCalledWith(150)
+    expect(seek).toHaveBeenCalledWith(seconds)
   })
 
   it('keeps read-only and ineligible progress surfaces noninteractive', () => {

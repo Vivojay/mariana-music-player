@@ -162,7 +162,8 @@ def fbs(about, store: SetupStateStore | None = None):
             return False
         version = about["ver"]
         print(f"Mariana {version['maj']}.{version['min']}.{version['rel']} setup")
-        print("Set up media tools and your music folders. Online discovery and artwork are opt-in.\n")
+        print("Set up media tools and your music folders. Home opens at startup by default.")
+        print("Online discovery and automatic online artwork stay off until you enable them.\n")
 
         try:
             state = store.begin("tools")

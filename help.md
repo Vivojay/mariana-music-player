@@ -43,6 +43,18 @@ run `library scan changed` after correcting them.
 
 ## Studio shortcuts
 
+- In **Pulse → Combine banks**, select a Time source and a Volume source. `fx pulse combine 4 15` loads Time 4 and Volume 15 together. `fx pulse undo-bank` restores both. Each bank number runs from 1 to 15.
+- Use `streams xp 1d` or `streams artists 1d` for plays started during the last 24 hours. The 7d and 30d windows remain available. Voice examples include “show daily artists” and “trigger time pad twelve”. Confirm the preview on the host.
+- At the standalone host prompt, `volume 125` asks before amplifying. Press Enter to decline. Higher gain can clip. The maximum is 200%. Automatic commands and paired clients are limited to 100%.
+- `ls ^Alpha-Live$` matches a full title case-insensitively. `.f3 music` chooses the third match. `+3` moves forward three entries. `..` retains replay behavior.
+- Use `web services` on the host to review access to `catalogue` and `pulse-families`. Both provide read-only metadata in the paired service inspector.
+
+In Pulse choose **MIDI pads** and connect an input. In Mixxx choose the refresh interval or Manual only. In Listening XP choose a period, or use `streams xp 7d` and `streams artists 30d`. To rehearse a command try `speech preview trigger pulse pair 12`. Use the host to confirm or cancel.
+
+Use [Voice & sign-in](docs/VOICE_NEXT.md) for `speech listen whisper`, Vosk or Canary, then review and confirm the action on the host. The [paired controller](docs/PAIRED_NEXT.md) shows browser-requested video in the requesting tab. Run `web services` at the host to inspect adapter access. In approved paired Flow, open **Studio → Service inspector** and choose **Read snapshot**. Use `speech models` or `speech preview next chapter` to check the assistant without recording. In standalone Flow, open **Studio → Sound design → Pulse** to edit and play local banks. See [artist XP](docs/XP_NEXT.md) for profile ownership and sharing.
+
+Open **Studio** for both Pulse grids, preset assignment, wavetables, Mixxx and local listening XP. Use `streams xp` or `streams artists` locally. With a configured shared artist service the host can read `streams global ARTIST-UUID` and `streams leaders`. Use `streams share-xp confirm` to opt in to aggregate artist sharing. For separate device histories see [play sync](docs/XP_NEXT.md#sharing-independent-device-histories). Preview with `streams preview-plays`, sync with `streams share-plays confirm` and read `streams shared-xp`. Withdraw the owner’s shared credits with `streams withdraw-xp confirm`. See the [eight-task review](docs/EIGHT_TASKS.md) before sharing.
+
 Try `tone procedure play twinkle --bpm 90 --chorus 50`, `soundbank play glass-opal 330`, `fx presets`, `profile list`, or `accounts setup`. **Ctrl+R** searches command history. [Full studio command guide](docs/STUDIO_WORKBENCH.md)
 
 **Live effects.** Use `fx pulse help` for time and volume controls in the native
@@ -63,7 +75,7 @@ or `fx off` to bypass everything in the monitor rack.
 | `+`, `next`, `queue next` | Play the next queue item |
 | `-`, `prev`, `queue previous` | Play the previous queue item |
 | `m`, `mute` | Toggle mute |
-| `v`, `vol`, `volume [0-100]` | Show or set Mariana playback volume |
+| `v`, `vol`, `volume [0-100]` | Show or set playback volume. The standalone terminal also accepts 101–200 with confirmation. |
 | `mv`, `mvol`, `mvolume [0-100]` | Show or set host master volume when supported |
 | `autonext [on|off|status]`, `autoplay [on|off|status]` | Continue through queue/library order after a track ends |
 | `reset` | Seek the current finite item to zero while preserving play or pause |
@@ -94,8 +106,11 @@ example, `/ys "concert" 5 --video` preserves the existing result-choice flow.
 In the standalone CLI or TUI, `play current --video` or `video open` opens a
 separate picture window for the active recording. Use `p` or `seek +10s` in the
 terminal to control playback, `video status` to check preparation, and `video close`
-to dismiss the picture. YouTube starts in audio mode by default. See
+to dismiss the picture. In the native picture window, use the wheel or `+` and `-`
+to zoom, drag to pan, and double-click or press `0` to reset. YouTube starts in audio mode by default. See
 [video playback](docs/VIDEO_PLAYBACK.md) for requirements and supported sources.
+
+In a [paired session](docs/PAIRED_NEXT.md), submit `video open` in the approved browser tab to view the picture there with audio on the host. Open **Captions, picture and timing** or use the commands below in that tab. Browser choices live only for that presentation. File-based caption loading and object detection require the host prompt.
 
 | Command | Purpose |
 | --- | --- |
@@ -505,11 +520,17 @@ or `clip export "my clip.wav"` to save audio. For YouTube or YouTube Music, `cli
 
 ### DJ studio
 
+The native `dj mixxx external` command starts discovery in the background. You can also run `dj mixxx external background` or choose **Studio → Mixxx → External Mixxx** in the desktop app. Check `dj mixxx jobs` and answer each pending question with `dj mixxx continue` on the host. Use `dj mixxx cancel` to stop at the next safe step. See [Mixxx setup and controls](docs/MIXXX_NEXT.md).
+
 `dj mixxx` connects to Mariana Decks. Use `dj mixxx external` to send the loaded local tracks to standalone Mixxx in deck order. Mariana offers guided installation if standalone Mixxx is missing. On the native host, enter **y** for the defaults, enter **folders** to choose directories, or paste an absolute folder path directly. When both locations are available, select **download**, **install**, or **both** for the pasted path. After confirmation, Mariana continues the original command in the current session. If the Windows x64 MSI download fails, the host can supply a verified installer from the official Mixxx download page and continue with the same folders.
 
 On a Mac, the wizard supports Homebrew and a verified publisher disk image. On Linux, a system package manager controls its package cache and installation paths. In the standalone browser or phone Console, `dj mixxx` opens Mariana’s portable mixer. Apple Watch and Wear OS offer stream playback. See the [installation and device matrix](docs/DJ_STUDIO.md#first-use-of-mixxx).
 
-On Windows, run `dj mixxx setup` from the native terminal. The wizard offers to install
+`dj mixxx setup` connects to the managed companion. For the optional standalone
+Windows MIDI bridge, use `dj mixxx midi setup` in the native terminal. For deferred host review, use `dj mixxx midi setup background` or **Set up MIDI** in Windows desktop Flow.
+Use `dj mixxx midi status` to verify feedback. To target that bridge, insert
+`midi` before play, pause, cue, volume or crossfader in the commands below.
+A failed companion command never switches to MIDI automatically. The wizard offers to install
 missing components, reuses a detected Mariana MIDI port, and can create it through Windows MIDI
 Services when its console supports basic loopbacks. With loopMIDI, the wizard opens the app and
 guides you through its one-time port creation dialog. Save your Mixxx work and close the app when
@@ -549,8 +570,10 @@ that same directory. The native companion can handle the deck commands without
 a MIDI loopback driver.
 
 On a companion build with native deck controls, `dj mixxx state` reads the current
-Mixxx UI and hardware state on demand. Add `json` for track paths, loop and hotcue
-readback, mixer routing, and meters. `dj mixxx receive B A` stages the track from
+Mixxx UI and hardware state on demand. At the native prompt, add `json` for track paths, loop and hotcue
+readback, mixer routing, and meters. The paired Console receives the filtered Studio snapshot with host approval.
+Studio offers master and headphone controls, active cue jumps, wet levels and FX routes when the bridge reports them.
+Slow control replies finish on a worker. Check `dj mixxx jobs` and refresh before retrying. `dj mixxx receive B A` stages the track from
 Mixxx deck B in Mariana deck A without starting playback. Deck C and D are
 available only when the Mixxx instance has them.
 
@@ -816,7 +839,8 @@ a separate delivery.
 | `media identify [current|index|path] --candidates` | List candidate recordings and scores without choosing an identity |
 | `media identify key` | Enter an AcoustID application key at a hidden native-terminal prompt for the current session |
 | `media album [current]` | Look up the current YouTube recording by artist, title and duration in the Apple Music catalog. Verified results are cached locally. |
-| `media local-match current` | Check for exactly one strong indexed local copy without network lookup or playback substitution |
+| `media local-match current` | Check for one strong local copy. The displayed item number follows the current list. Use the returned `library info` command after the list changes. |
+| `media video-cache status`, `media video-cache clear` | Inspect picture cache use or release the retained data. |
 | `tools status` | Show FFmpeg, FFprobe, FFplay, fpcalc, rsgain, and JavaScript-runtime status |
 | `tools setup`, `tools install`, `tools repair` | Configure or provision managed media tools |
 | `setup status`, `setup resume`, `setup repair` | Inspect or recover transactional first-run setup |
@@ -1006,6 +1030,15 @@ Run `fanroom help` for account setup, room membership, message reads, posting an
 
 
 ## Artists and culture
+
+Use `home search` to list the bundled programmes and radio stations offline.
+For example, `home search language:de` filters by language and
+`find --in catalogue provider:SomaFM 2` lists at most two matching sources.
+Filters include `title:`, `creator:`, `programme:`, `provider:`, `language:`,
+`region:` and `category:`. Quote a multiword term as a single argument.
+`home details wfmu` displays the available actions and restrictions.
+Only `radio play wfmu` requests playback. Catalogue search never opens a stream,
+downloads a feed or searches individual episodes. Date filters return no entries.
 
 Use `home sources QUERY` to search offline or open `home` for music press, record directories, performance channels,
 festivals and conventions. The `artist` commands work in the terminal and in

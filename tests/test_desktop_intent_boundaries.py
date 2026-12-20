@@ -11,6 +11,17 @@ from mariana.models import MediaRef, MediaSource, PlaybackSnapshot, PlaybackStat
 from mariana.playback_status import project_playback_status
 
 
+def test_delayed_lyrics_stay_with_the_original_desktop(monkeypatch):
+    original, replacement = [], []
+    monkeypatch.setattr(main.DESKTOP_CONTROL, "emit", lambda event, data: original.append((event, data)))
+    monkeypatch.setattr(main, "DESKTOP_CONTROL", SimpleNamespace(
+        emit=lambda event, data: replacement.append((event, data)),
+    ))
+    main._emit_lyrics({"revision": 25})
+    assert ("lyrics", {"revision": 25}) in original
+    assert replacement == []
+
+
 @pytest.fixture
 def controls(monkeypatch):
     media = MediaRef(MediaSource.LOCAL, "C:/fixture/movie.mp4", title="Movie", duration=90)

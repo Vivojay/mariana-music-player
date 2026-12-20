@@ -58,7 +58,10 @@ def build(destination):
               ('workspace.js', 'workspace.css', 'platform.js', 'command-input.js', 'command-input.css', 'command-match.js', 'completion-values.js', 'voice.js', 'share-link.html', 'public-share.js', 'snap-share.html', 'companion.js', 'player.css', 'clip.css', 'dj.css', 'dj.js', 'dj-engine.js', 'dj-recorder.js', 'clip-media.js', 'clip-story.js', 'clip-share.js', 'clip.js', 'directory.js', 'jams.js', 'listener-profiles.js', 'accounts.js', 'accounts.css', 'catalog.js', 'wall.js', 'index.html', 'player.js', 'strudel-pattern.js', 'strudel.js', 'tone-keys.css', 'tone-procedures.js', 'tone.js', 'speech-dsp.js', 'speech-capture.js', 'effect-studio.js', 'effect-worklet.js', 'speech-worklet.js', 'transcripts.js', 'karaoke.js', 'karaoke.css', 'karaoke-hash.js', 'karaoke-ttml.js', 'karaoke-mix.js', 'karaoke-invite.js', 'manifest.webmanifest')}
     version, number = release_versions()
     assets['release-info.json'] = json.dumps({'version': version, 'mobile_build': number}).encode()
-    for name in ('video-filters.js', 'video-filters.css'):
+    assets['portable-pulse.js'] = (b'globalThis.MarianaPulseLibrary = '
+                                   + (ROOT / 'mariana/pulse_presets.json').read_bytes() + b';\n'
+                                   + (source / 'portable-pulse.js').read_bytes())
+    for name in ('video-filters.js', 'video-filters.css', 'studio-desk.js', 'studio-desk.css'):
         assets[name] = (source / name).read_bytes()
     assets['video-presets.js'] = (b'globalThis.MarianaVideoPresets = '
                                  + (ROOT / 'mariana/video_filters.json').read_bytes() + b';\n')

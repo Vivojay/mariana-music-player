@@ -12,9 +12,10 @@ class _Decoder:
     eof = False
     rate = 1.0
 
-    def __init__(self, media, position=0.0):
+    def __init__(self, media, start_at=0.0, resolved=None):
         self.media = media
-        self.position = position
+        self.position = start_at
+        self.resolved = resolved
 
     def start(self):
         pass
@@ -68,7 +69,7 @@ class PauseFadeTests(TestCase):
         self.assertEqual(self.controller.snapshot().volume, 0.75)
         self.assertEqual(self.controller.snapshot().state, PlaybackState.PAUSED)
 
-        with patch.object(self.controller, "_new_session", side_effect=lambda media, start_at: _Decoder(media, start_at)):
+        with patch.object(self.controller, "_new_session", side_effect=_Decoder):
             self.controller.seek(0, start_playing=True)
         self.assertEqual(self.controller.snapshot().state, PlaybackState.PLAYING)
         self.assertAlmostEqual(self.sample(), 0.375)
@@ -100,9 +101,7 @@ class PauseFadeTests(TestCase):
 
     def test_restart_during_pause_fade_cancels_the_old_fade(self):
         def restart(_fraction):
-            with patch.object(
-                self.controller, "_new_session", side_effect=lambda media, start_at: _Decoder(media, start_at)
-            ):
+            with patch.object(self.controller, "_new_session", side_effect=_Decoder):
                 self.controller.seek(0, start_playing=True)
 
         with self.assertRaisesRegex(playback.UnsupportedAction, "changed during"):

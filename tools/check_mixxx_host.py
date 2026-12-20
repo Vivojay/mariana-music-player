@@ -10,6 +10,7 @@ import time
 import wave
 from contextlib import suppress
 from pathlib import Path
+from unittest.mock import patch
 
 import psutil
 
@@ -24,8 +25,8 @@ def write_track(path: Path) -> None:
 
 def run(root: Path, expected_manager: str) -> None:
     import main
+    from mariana import dj, studio_jobs
     from mariana.external_app_setup import external_app_install_plan, find_external_app
-    from mariana.install_prompt_context import InstallPrompt, bind_install_prompt
 
     if find_external_app("mixxx") is not None:
         raise RuntimeError("This check requires a fresh runner with no existing Mixxx installation.")
@@ -56,17 +57,32 @@ def run(root: Path, expected_manager: str) -> None:
     # display when setup resumes the DJ command, so the real Qt program can open.
     display = os.environ.get("MARIANA_ACCEPTANCE_X_DISPLAY")
 
-    def progress(message: str) -> None:
-        print(message, flush=True)
-        if display and message == "Mixxx is ready. Continuing the command…":
-            os.environ["DISPLAY"] = display
+    original_launch = dj.launch_external_mixxx
 
-    prompt = InstallPrompt(approve, progress)
+    def launch(sources, executable=None):
+        if display:
+            os.environ["DISPLAY"] = display
+        return original_launch(sources, executable)
+
+    job = studio_jobs.mixxx
+    if job.active():
+        raise RuntimeError("A separate Mixxx job is running. Use a disposable host.")
     try:
-        with bind_install_prompt(prompt):
-            main.process("dj mixxx")
-        if len(prompts) != 1 or not prompt.result or not prompt.result[1]:
-            raise RuntimeError(f"The first-install command did not complete. Receipt: {prompt.result}")
+        with patch.object(dj, "launch_external_mixxx", launch):
+            main.dj_command(["mixxx", "external"], native_terminal=True)
+            deadline = time.monotonic() + 1200
+            while job.active():
+                if time.monotonic() >= deadline:
+                    raise RuntimeError("First-install acceptance timed out.")
+                if job.status() == "waiting":
+                    # Confirm that the same deck session accepts commands during host review.
+                    main.dj_command(["status"], native_terminal=True)
+                    if main._DJ_SESSION is not session:
+                        raise RuntimeError("Setup replaced the DJ session.")
+                    job.respond(approve)
+                time.sleep(0.1)
+            if len(prompts) != 1 or job.status() != "finished":
+                raise RuntimeError(f"The first-install command did not complete. {job.status(private=True)}")
         executable = find_external_app("mixxx")
         if not isinstance(executable, Path):
             raise RuntimeError("The newly installed native Mixxx executable was not rediscovered.")
@@ -94,6 +110,10 @@ def run(root: Path, expected_manager: str) -> None:
         print(f"PASS {plan.manager}: one approval, live {executable} PID {child.pid}, two paths in A/B order, "
               "original Mariana session active.", flush=True)
     finally:
+        if job.active():
+            job.respond()
+            if job.thread:
+                job.thread.join(timeout=6)
         # Also catch early failures after a successful launch. Only affect this
         # process's newly created children with both unique fixture arguments.
         for candidate in set(owner.children()) - original_children:

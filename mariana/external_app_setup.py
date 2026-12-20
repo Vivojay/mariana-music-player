@@ -12,10 +12,11 @@ import tempfile
 import threading
 import zipfile
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import studio_jobs
 from .mixxx_flatpak import FlatpakMixxx, installed_flatpak_mixxx
 from .paths import runtime_paths
 
@@ -391,11 +392,28 @@ def install_reviewed_app(plan: InstallPlan, progress: Callable[[str], None], rea
                            f"{_DOWNLOAD} and run dj mixxx again.")
 
 
+@contextmanager
+def _installer_slot(app: str) -> Iterator[None]:
+    """Allow a queued Mixxx worker to cancel while another installer owns the lock."""
+    if app != "mixxx" or threading.current_thread() is not studio_jobs.mixxx.thread:
+        with _INSTALL_LOCK:
+            yield
+        return
+    studio_jobs.mixxx.checkpoint()
+    while not _INSTALL_LOCK.acquire(timeout=0.2):
+        studio_jobs.mixxx.checkpoint()
+    try:
+        studio_jobs.mixxx.checkpoint()
+        yield
+    finally:
+        _INSTALL_LOCK.release()
+
+
 def install_external_app(plan: InstallPlan, progress: Callable[[str], None], *,
                          download_dir: Path | None = None, install_dir: Path | None = None,
                          local_msi: Path | None = None, local_dmg: Path | None = None) -> Path | FlatpakMixxx:
     """After consent, install the selected registered package and rediscover its executable."""
-    with _INSTALL_LOCK:
+    with _installer_slot(plan.app):
         custom = download_dir is not None or install_dir is not None
         if not custom and (current := find_external_app(plan.app)):
             return current
@@ -449,6 +467,8 @@ def install_external_app(plan: InstallPlan, progress: Callable[[str], None], *,
                 return executable
             raise ExternalAppError("The managed rsgain package did not provide an executable.")
         manager_name = "Windows Installer" if (custom or local_msi is not None) and plan.manager == "WinGet" else plan.manager
+        # Consent can be withdrawn while a source is being rechecked or another installer holds the lock.
+        studio_jobs.mixxx.checkpoint()
         progress(f"Installing Mixxx with {manager_name}. Waiting for the host installer…")
         if manager_name == "Mixxx disk image":
             from .mixxx_macos_installer import DmgDownloadUnavailable, install_disk_image

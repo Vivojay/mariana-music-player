@@ -10,8 +10,6 @@ from html.parser import HTMLParser
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
-import feedparser
-
 from .content_advisories import declared_flag
 from .models import MediaCapabilities, MediaChapter, MediaRef, MediaSource, podcast_episode_identity
 
@@ -134,6 +132,9 @@ def parse_podcast_feed(payload: bytes, feed_uri: str) -> list[dict]:
         raise PodcastFeedError("Podcast feed exceeds the 8 MiB limit")
     if re.search(br"<!\s*(?:DOCTYPE|ENTITY)\b", payload, re.I):
         raise PodcastFeedError("Podcast feed contains unsupported XML declarations")
+    # Listing built-in feeds or reading the local cache does not need the parser.
+    import feedparser
+
     parsed = feedparser.parse(payload)
     if parsed.bozo:
         raise PodcastFeedError("Podcast feed is malformed")

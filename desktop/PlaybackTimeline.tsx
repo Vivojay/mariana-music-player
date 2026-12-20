@@ -112,9 +112,10 @@ export function PlaybackTimeline({
     const difference = (previous?.seconds ?? position) - position
     const correction = previous?.element === fill && previous.key === timelineIdentity
       && position >= previous.sampled && Math.abs(difference) < 0.3 * rate ? difference : 0
-    const started = performance.now()
+    let started: number | undefined
     let frame: number
     const tick = (now: number) => {
+      started ??= now
       const elapsed = Math.min(MAX_PREDICTION_SECONDS, Math.max(0, (now - started) / 1000))
       const seconds = Math.min(limit, position + elapsed * rate
         + correction * Math.max(0, 1 - elapsed / CORRECTION_SECONDS))
@@ -122,7 +123,8 @@ export function PlaybackTimeline({
       lastFrame.current = { element: fill, key: timelineIdentity, seconds, sampled: position }
       if (elapsed < MAX_PREDICTION_SECONDS && seconds < limit) frame = requestAnimationFrame(tick)
     }
-    tick(started)
+    paint(Math.min(limit, position + correction))
+    frame = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(frame)
   }, [advancing, duration, end, position, progress, rate, timelineIdentity])
 

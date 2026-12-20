@@ -31,7 +31,7 @@ export function usePictureNavigation(stage: RefObject<HTMLElement | null>, media
       pointerId: event.pointerId, startX: event.clientX, startY: event.clientY,
       originX: view.x, originY: view.y,
     }
-  }, [view.x, view.y])
+  }, [stage, view.x, view.y])
 
   const onStagePointerMove = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current

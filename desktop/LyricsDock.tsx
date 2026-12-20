@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { LyricSweep, lanesFor, voiceSlots, type Highlight, type Token } from './LyricSweep'
+import { LyricSweep } from './LyricSweep'
+import { lanesFor, voiceSlots, type Highlight, type Token } from './lyricTiming'
 import { DockIcon } from './DockIcon'
 import type { PlaybackStatus } from './shared'
 
@@ -144,20 +145,25 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
   const open = Boolean(display || pending || problem)
   const hiding = useRef(false)
   const enabled = Boolean(ready && id && !status?.policy?.blocked)
+  const ticket = current?.state === 'loading' ? current.ticket : null
   const [waiting, setWaiting] = useState(false)
-  useEffect(() => {
+  const [scope, setScope] = useState({ id, ready, ticket })
+  if (scope.id !== id || scope.ready !== ready || scope.ticket !== ticket) {
+    setScope({ id, ready, ticket })
     setWaiting(false)
-    if (current?.state !== 'loading') return
+    if (scope.id !== id || scope.ready !== ready) {
+      setPending(false)
+      setProblem('')
+      // Song and lyric events can arrive in either order.
+      if (!ready) setDisplay(null)
+    }
+  }
+  useEffect(() => {
+    if (ticket === null) return
     const timeout = window.setTimeout(() => setWaiting(true), 4500)
     return () => window.clearTimeout(timeout)
-  }, [current?.state, current?.ticket])
-  useEffect(() => {
-    generation.current++
-    setPending(false)
-    setProblem('')
-    // Song events and lyric events can arrive in either order.
-    if (!ready) setDisplay(null)
-  }, [id, ready])
+  }, [id, ready, ticket])
+  useEffect(() => { generation.current++ }, [id, ready])
 
   useEffect(() => {
     const unsubscribe = api.onEvent(event => {
@@ -184,8 +190,9 @@ export function LyricsDock({ status, ready }: { status: PlaybackStatus | null; r
         && last.credit === next.credit && last.ticket === next.ticket ? last : next)
       if (next) setProblem('')
     })
-    void api.lyricsStatus().catch(() => undefined)
-    return () => { generation.current++; unsubscribe() }
+    void api.lyricsStatus?.()?.catch(() => undefined)
+    const invalidate = () => { generation.current++ }
+    return () => { invalidate(); unsubscribe() }
   }, [api])
 
   async function load(refresh: boolean, action?: { song: string; artist: string } | { choice: number; ticket: number }, extras?: boolean) {

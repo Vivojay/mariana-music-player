@@ -1,4 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointer, type RefObject } from 'react'
+import { waveColumns } from './wavePeaks'
+import { wavePainter } from './wavePaint'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointer } from 'react'
 import { chapterAtTarget, effectiveSeekTarget, formatSeekTime, seekBounds, timelineChapters } from './playbackSeek'
 import type { PlaybackStatus, StageData } from './shared'
 
@@ -18,16 +20,21 @@ function activeRail() {
 }
 
 export function useInlineWave(
-  status: PlaybackStatus, enabled: boolean, pending: boolean, track: RefObject<HTMLButtonElement | null>,
-  snap: boolean | ReadonlySet<number>, closePrecision: () => void,
+  status: PlaybackStatus, enabled: boolean, pending: boolean,
+  snap: boolean | ReadonlySet<number>, closePrecision: (selection: null) => void,
 ) {
   const request = typeof window === 'undefined' ? undefined
     : window.mariana?.backend?.playerStage ?? window.marianaMini?.waveform
   const id = status.media_id
   const duration = status.duration_seconds || 1
   const available = !!(id && request && (enabled || pending) && !status.policy?.blocked)
+  const track = useRef<HTMLButtonElement>(null)
   const rail = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLCanvasElement>(null)
+  const columnCache = useRef<{
+    peaks: StageData['peaks']
+    columns: ReturnType<typeof waveColumns>
+  } | null>(null)
   const label = useRef<HTMLSpanElement>(null)
   const drag = useRef<Drag | null>(null)
   const swallowClick = useRef(false)
@@ -60,7 +67,7 @@ export function useInlineWave(
       if (activeRail() !== rail.current) return
       if (pinned) close()
       else {
-        closePrecision()
+        closePrecision(null)
         setPrecision(false)
         setSuppressed(false)
         setPinned(true)
@@ -85,6 +92,15 @@ export function useInlineWave(
       window.removeEventListener('mariana:toggle-waveform', toggle)
     }
   }, [available, pinned, showing, closePrecision, id])
+
+  const leave = useCallback(() => {
+    setOver(false)
+    setSuppressed(false)
+    setPrecision(false)
+    pointer.current = null
+    drag.current = null
+    if (!pinned) setView({ zoom: 1, pan: null })
+  }, [pinned])
 
   // Delegating hover to the controller keeps play, like, artwork and the
   // operations strip clickable. Only the actual rail owns seek, drag and wheel.
@@ -133,7 +149,7 @@ export function useInlineWave(
         area.removeEventListener('pointerleave', exitZone)
       }
     }
-  }, [id, available, pinned])
+  }, [id, available, leave])
 
   // Do not download a track on hover. Only the explicit Cache action can send "prepare".
   // The surrounding timeline is keyed by media and duration. Keep peaks across hover cycles.
@@ -143,8 +159,9 @@ export function useInlineWave(
     let cancelled = false
     let timer = 0
     let attempts = 0
-    setFailed(false)
     const load = async () => {
+      if (cancelled) return
+      setFailed(false)
       try {
         const response = await request(id, prepare && !attempts ? 'prepare' : 'wave')
         if (cancelled) return
@@ -166,7 +183,7 @@ export function useInlineWave(
     return () => { cancelled = true; window.clearTimeout(timer) }
   }, [request, id, showing, loaded, prepare, retry])
 
-  function zoomBy(factor: number, anchor = .5) {
+  const zoomBy = useCallback((factor: number, anchor = .5) => {
     const left = origin.current
     setView(old => {
       const zoom = Math.max(1, Math.min(64, old.zoom * factor))
@@ -174,7 +191,7 @@ export function useInlineWave(
       const width = duration / zoom
       return { zoom, pan: zoom === 1 ? null : clamp(left + anchor * (duration / old.zoom - width), duration - width) }
     })
-  }
+  }, [duration])
   useEffect(() => {
     const el = track.current
     if (!ready || !el) return
@@ -190,7 +207,7 @@ export function useInlineWave(
     }
     el.addEventListener('wheel', scroll, { passive: false })
     return () => el.removeEventListener('wheel', scroll)
-  }, [ready, track, duration, span, pending, view.zoom])
+  }, [ready, track, duration, span, pending, view.zoom, zoomBy])
 
   // Use the same interpolated clock as the ordinary progress bar. Read the current
   // viewport at click time so a following waveform seeks exactly where it was drawn.
@@ -203,8 +220,13 @@ export function useInlineWave(
     const chapters = timelineChapters(status)
     const bounds = seekBounds(status, duration)
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-    const peaks = data.peaks
-    let frame = 0, last = -1, lastPlay = -1, lastPointer = -1, lastWidth = 0, lastHeight = 0
+    // Playback status updates restart this effect even when the waveform is unchanged.
+    if (!columnCache.current || columnCache.current.peaks !== data.peaks) {
+      columnCache.current = { peaks: data.peaks, columns: waveColumns(data.peaks) }
+    }
+    const columns = columnCache.current.columns
+    const paint = wavePainter(ctx, span, ink, chapters, status.region?.active ? bounds : null)
+    let frame = 0, last = -1, lastPlay = -1, lastPointer = -1, lastWidth = 0, lastHeight = 0, lastRatio = 0
     const draw = (now: number) => {
       frame = requestAnimationFrame(draw)
       if (last >= 0 && now - last < (reduced ? 140 : 24)) return
@@ -214,50 +236,15 @@ export function useInlineWave(
       const play = progress ? progress.value * duration / 100 : status.position_seconds
       const ratio = Math.min(2, window.devicePixelRatio || 1)
       if (lastPlay === play && lastPointer === (pointer.current ?? -1)
-          && width * ratio === lastWidth && height * ratio === lastHeight) return
-      lastWidth = width * ratio
-      lastHeight = height * ratio
+          && width === lastWidth && height === lastHeight && ratio === lastRatio) return
+      lastWidth = width
+      lastHeight = height
+      lastRatio = ratio
       lastPlay = play
       lastPointer = pointer.current ?? -1
-      if (el.width !== Math.round(width * ratio) || el.height !== Math.round(height * ratio)) {
-        el.width = Math.round(width * ratio)
-        el.height = Math.round(height * ratio)
-      }
       const left = clamp(view.pan ?? play - span / 2, duration - span)
       origin.current = left
-      const xAt = (time: number) => (time - left) / span * width
-      const cursor = xAt(play)
-      ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
-      ctx.clearRect(0, 0, width, height)
-      for (let x = 0; x < width; x += 2) {
-        const first = Math.floor((left + span * x / width) * peaks.length / duration)
-        const end = Math.min(peaks.length, Math.ceil((left + span * (x + 2) / width) * peaks.length / duration))
-        let peak = 0
-        for (let i = first; i < end; i++) peak = Math.max(peak, peaks[i])
-        const size = Math.max(1, (height - 4) * peak / 255)
-        ctx.fillStyle = x < cursor ? ink : '#a6b9cd'
-        ctx.fillRect(x, (height - size) / 2, 1.55, size)
-      }
-      for (const chapter of chapters) {
-        const x = xAt(chapter.start_time)
-        if (chapter.liked) {
-          ctx.fillStyle = '#ff0000'
-          ctx.fillRect(x, height - 2, xAt(chapter.end_time) - x, 2)
-        }
-        if (x > 0 && x < width) {
-          ctx.fillStyle = '#ffffff94'
-          ctx.fillRect(x, 0, 1, height)
-        }
-      }
-      if (bounds && status.region.active) {
-        ctx.fillStyle = '#070f1ec7'
-        ctx.fillRect(0, 0, clamp(xAt(bounds[0]), width), height)
-        ctx.fillRect(clamp(xAt(bounds[1]), width), 0, width, height)
-      }
-      if (cursor >= 0 && cursor <= width) {
-        ctx.fillStyle = '#fff'
-        ctx.fillRect(clamp(cursor - 1, width - 2), 0, 2, height)
-      }
+      let hover: number | null = null
       let value = shortTime(left) + ' – ' + shortTime(left + span)
       if (pointer.current !== null) {
         const seconds = effectiveSeekTarget(status, left + pointer.current * span, width, snap,
@@ -265,10 +252,10 @@ export function useInlineWave(
         if (seconds !== null) {
           const name = chapterAtTarget(status, seconds)
           value = formatSeekTime(seconds) + (name ? ' · ' + name : '')
-          ctx.fillStyle = '#ffffffb5'
-          ctx.fillRect(xAt(seconds), 0, 1, height)
+          hover = seconds
         }
       }
+      paint(columns(left, span, width, duration), width, height, ratio, left, play, hover)
       if (label.current && label.current.textContent !== value) label.current.textContent = value
     }
     draw(performance.now())
@@ -286,7 +273,7 @@ export function useInlineWave(
     notePointer(e)
     if (e.shiftKey) return false
     if (suppressed) return true
-    closePrecision()
+    closePrecision(null)
     return true
   }
   function move(e: ReactPointer<HTMLButtonElement>) {
@@ -316,14 +303,6 @@ export function useInlineWave(
     return effectiveSeekTarget(status, left + clamp((clientX - rect.left) / rect.width, 1) * span,
       rect.width, snap, { start: left, end: Math.min(duration, left + span) })
   }
-  function leave() {
-    setOver(false)
-    setSuppressed(false)
-    setPrecision(false)
-    pointer.current = null
-    drag.current = null
-    if (!pinned) setView({ zoom: 1, pan: null })
-  }
   const toolbar = showing && <span className="wave-tools" role="group" aria-label="Waveform controls">
     {ready ? <>
       <span ref={label} className="wave-clock" />
@@ -341,7 +320,7 @@ export function useInlineWave(
       title="Pin waveform · W" onClick={() => pinned ? close() : setPinned(true)}>W</button>
   </span>
   return {
-    available, rail, pinned, zone, showing, ready, enter, move, down, seekAt, toolbar,
+    available, track, rail, pinned, zone, showing, ready, enter, move, down, seekAt, toolbar,
     leave: () => {
       if (!zone) { leave(); return }
       setOver(false)

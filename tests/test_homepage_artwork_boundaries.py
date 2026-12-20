@@ -164,6 +164,7 @@ def test_runtime_reconfiguration_rebinds_artwork_and_applies_independent_setting
     monkeypatch.setattr(main.ONLINE_LOUDNESS, "observe", lambda media, _resolved: deliveries.append(("loudness", media)))
     monkeypatch.setattr(main, "_ARTWORK_SINK_REMOVE", lambda: order.append("detached"))
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_REMOVERS", [])
+    monkeypatch.setattr(main, "PLAYBACK_EVENTS", SimpleNamespace(configure=lambda **_kwargs: None))
     monkeypatch.setattr(main, "_PRESENTATION_OBSERVER_GENERATION", None)
     monkeypatch.setattr(main, "_artwork_active_media_changed", lambda media, _resolved: deliveries.append(("artwork", media)))
     monkeypatch.setattr(main, "VIDEO", SimpleNamespace(

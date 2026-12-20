@@ -307,3 +307,21 @@ def test_normal_pytest_uses_repository_resources(monkeypatch):
     monkeypatch.delenv("MUTANT_UNDER_TEST", raising=False)
 
     assert conftest._resource_root(repository) == repository
+
+
+def test_dev_build_precedes_electron_main_import():
+    root = repository_root()
+    package = json.loads((root / "package.json").read_text(encoding="utf-8"))
+    launcher = (root / "tools/dev/start.cjs").read_text(encoding="utf-8")
+    assert package["scripts"]["dev"] == "electron tools/dev/start.cjs"
+    assert "tools/transpile-electron.mjs" in launcher
+    assert launcher.index("await Promise.all([compileBridge(), serveRenderer()])") < launcher.index("dist-electron/main.js")
+
+
+def test_offline_calendar_modules_and_data_are_packaged():
+    root = repository_root()
+    spec = (root / "mariana-cli.spec").read_text(encoding="utf-8")
+    assert 'collect_submodules("holidays")' in spec
+    assert 'collect_data_files("holidays")' in spec
+    for name in ("requirements.in", "requirements.txt"):
+        assert any(line.startswith("holidays==") for line in (root / name).read_text(encoding="utf-8").splitlines())

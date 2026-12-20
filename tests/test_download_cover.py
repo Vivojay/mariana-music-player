@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
 
-from mariana.artwork import ArtworkManager, ArtworkOrigin, FetchedArtwork, validate_artwork_image
+from mariana.artwork import ArtworkManager, ArtworkOrigin, ArtworkState, FetchedArtwork, validate_artwork_image
 from mariana.cover_files import embed, signature
 from mariana.cover_lookup import CoverLookup, editions
 from mariana.database import MarianaDatabase
@@ -59,15 +59,20 @@ class CoverTests(unittest.TestCase):
         self.addCleanup(player.close)
         media = MediaRef(MediaSource.LOCAL, str(self.path), title="Fixture", artist="Singer", album="Test album", duration=1)
 
+        def completed():
+            projection = player.wait_for_idle(timeout=30)
+            self.assertNotEqual(projection.state, ArtworkState.LOADING, "cover worker timeout")
+            return projection
+
         def activate():
             player.activate(media.stable_id, projection_media_id=media.stable_id, local_path=self.path)
-            return player.wait_for_idle()
+            return completed()
 
         self.assertFalse(activate().available)
         self.assertIsNone(player.download_current(MediaRef(MediaSource.LOCAL, "different.wav"), resolver))
         fetch.fetch.assert_not_called()
-        player.download_current(media, resolver)
-        self.assertEqual(player.wait_for_idle().save_result, "embedded")
+        self.assertIsNotNone(player.download_current(media, resolver), "cover request rejected")
+        self.assertEqual(completed().save_result, "embedded")
         self.assertEqual(player.current_image().path.read_bytes(), PNG)
         self.assertIsNone(player.download_current(media, resolver))
         self.assertEqual(activate().source, ArtworkOrigin.EMBEDDED)

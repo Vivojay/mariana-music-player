@@ -14,7 +14,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import suppress
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
@@ -22,7 +22,7 @@ from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 import requests
 
-from .extractor_urls import has_dedicated_extractor
+from .extractor_urls import has_dedicated_extractor, is_web_media_url, youtube_recording_id
 from .models import MediaCapabilities, MediaRef, MediaSource, canonical_uri
 from .video_sources import VideoTracks
 
@@ -86,6 +86,7 @@ class ResolvedMedia:
     expires_at: float | None = None
     endpoints: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+    seek_audio: ResolvedMedia | None = field(default=None, repr=False, compare=False)
 
     @property
     def expired(self) -> bool:
@@ -263,7 +264,7 @@ class HttpResolver(BaseResolver):
                 )
             response.raise_for_status()
         except requests.RequestException as error:
-            raise self.classify_failure(error, resolved.media) from error
+            raise self.classify_failure(error, resolved.media) from None
         resolved.playback_uri = response.url
         content_type = response.headers.get("content-type", "").split(";", 1)[0].casefold()
         accepts_ranges = response.headers.get("accept-ranges", "").casefold() == "bytes" or response.status_code == 206
@@ -271,13 +272,26 @@ class HttpResolver(BaseResolver):
         icy = bool(response.headers.get("icy-name") or response.headers.get("icy-metaint"))
         known_length = response.headers.get("content-length") not in {None, "", "0"}
         live = resolved.media.source == MediaSource.RADIO or icy or (playlist_live and resolved.media.capabilities.live)
+        if (content_type == "text/html" and not live and resolved.media.source == MediaSource.URL
+                and not resolved.media.resolver_data.get("credential_ref") and known_length):
+            from .html5_video import single_video
+
+            direct = single_video(self.session, resolved.media.original_uri, response)
+            if direct is not None:
+                # Keep the page as the durable identity and share one transient
+                # media selection between audio playback and the picture.
+                resolved.playback_uri = direct.url
+                resolved.endpoints = [direct.url]
+                resolved.metadata.update(html5_page=True, title=direct.title)
+                content_type = direct.content_type
+                accepts_ranges = direct.seekable
         resolved.capabilities = MediaCapabilities(
             finite=not live,
             live=live,
             seekable=not live and (accepts_ranges or playlist_live),
             fingerprintable=True,
             downloadable=not live,
-            metadata_available=icy or resolved.media.capabilities.metadata_available,
+            metadata_available=icy or bool(resolved.metadata.get("title")) or resolved.media.capabilities.metadata_available,
         )
         icy_metadata: dict[str, Any] = {
             name.removeprefix("icy-"): response.headers.get(f"icy-{name}")
@@ -310,6 +324,11 @@ class ExtractorPageResolver(BaseResolver):
                 media.source,
                 "This media page is not supported",
             )
+        return self.resolve_page(media)
+
+    def resolve_page(self, media: MediaRef) -> ResolvedMedia:
+        """Accept a dedicated page or an HTTP source already probed as HTML."""
+        HttpResolver._validate(media)
         from beta.youtube_media import resolve_stream
 
         source_url = canonical_uri(MediaSource.URL, media.original_uri)
@@ -318,7 +337,7 @@ class ExtractorPageResolver(BaseResolver):
             # extractor pages must never inherit that credential reference.
             payload = resolve_stream(source_url, audio_only=True)
         except Exception as error:
-            raise self.classify_failure(error, media) from error
+            raise self.classify_failure(error, media) from None
         is_live = bool(payload.get("is_live"))
         return ResolvedMedia(
             media,
@@ -335,6 +354,7 @@ class ExtractorPageResolver(BaseResolver):
             headers=dict(payload.get("http_headers") or {}),
             expires_at=payload.get("expires_at"),
             metadata={
+                "extractor_page": True,
                 **{
                     key: payload.get(key)
                     for key in (
@@ -398,15 +418,22 @@ class YouTubeResolver(BaseResolver):
     def __init__(self, browser_profile: str | None = None) -> None:
         self.browser_profile = browser_profile or None
 
+    def profile_for(self, media: MediaRef) -> str | None:
+        """Scope an explicit profile to a single unambiguous HTTPS recording."""
+        uri = media.original_uri
+        if is_web_media_url(uri) and urlparse(uri).scheme == "https" and youtube_recording_id(uri):
+            return self.browser_profile
+        return None
+
     def resolve(self, media: MediaRef, *, force: bool = False) -> ResolvedMedia:
         del force
         from beta.youtube_media import resolve_stream
 
         try:
-            payload = resolve_stream(media.original_uri, audio_only=True, browser_profile=self.browser_profile)
+            payload = resolve_stream(media.original_uri, audio_only=True, browser_profile=self.profile_for(media))
         except Exception as error:
-            raise self.classify_failure(error, media) from error
-        return ResolvedMedia(
+            raise self.classify_failure(error, media) from None
+        selected = ResolvedMedia(
             media,
             payload["url"],
             canonical_uri(MediaSource.YOUTUBE, media.original_uri),
@@ -438,8 +465,16 @@ class YouTubeResolver(BaseResolver):
             },
         )
 
+        alternate = payload.get("seek_audio")
+        if alternate:
+            selected.seek_audio = replace(selected, playback_uri=alternate["url"], headers=alternate["headers"],
+                                          expires_at=alternate["expires"])
+        return selected
+
     def classify_failure(self, error: BaseException, media: MediaRef) -> MediaFailure:
         text = str(error).casefold()
+        if text.startswith("youtube rate limit:"):
+            return MediaFailure(FailureCode.RATE_LIMITED, media.source, "YouTube rate-limited Mariana. Retry later.", cause=error)
         if "drm" in text:
             return MediaFailure(FailureCode.DRM, media.source, "DRM-protected media is not supported", cause=error)
         if any(token in text for token in ("geo-block", "geo restrict", "geo-restrict", "country", "in your region")):
@@ -454,6 +489,10 @@ class YouTubeResolver(BaseResolver):
                 "confirm your age",
                 "not a bot",
                 "cookies-from-browser",
+                "could not copy chrome cookie database",
+                "could not find firefox cookies",
+                "failed to decrypt",
+                "rejected browser profile",
                 "requires authorization",
                 "requires a signed-in",
             )
@@ -469,7 +508,10 @@ class YouTubeResolver(BaseResolver):
                                 "YouTube took too long to open this recording. Try playing it again.", cause=error)
         if any(token in text for token in ("timed out", "timeout", "connection reset", "connection refused", "proxy error")):
             return MediaFailure(FailureCode.TIMEOUT, media.source, "YouTube connection failed after the configured attempts. Check the network or proxy, then retry.", cause=error)
-        return super().classify_failure(error, media)
+        if isinstance(error, (MediaFailure, requests.RequestException)):
+            return super().classify_failure(error, media)
+        return MediaFailure(FailureCode.UNAVAILABLE, media.source,
+                            "YouTube could not open this recording. Check the connection and try again.", cause=error)
 
 
 class DelegatingResolver(BaseResolver):
@@ -480,7 +522,7 @@ class DelegatingResolver(BaseResolver):
         underlying = media.resolver_data.get("underlying_source")
         if underlying:
             source = MediaSource(str(underlying))
-        elif "youtube.com" in media.original_uri or "youtu.be" in media.original_uri:
+        elif youtube_recording_id(media.original_uri):
             source = MediaSource.YOUTUBE
         elif Path(media.original_uri).is_file():
             source = MediaSource.LOCAL
@@ -576,8 +618,7 @@ class ResolverRegistry:
             return
         # Only canonical provider identities created by the YouTube resolver
         # qualify. A direct CDN URL cannot assert its own provider identity.
-        canonical = canonical_uri(MediaSource.YOUTUBE, resolved.media.original_uri)
-        if not re.fullmatch(r"https://www\.youtube\.com/watch\?v=[A-Za-z0-9_-]{11}", canonical):
+        if not youtube_recording_id(resolved.media.original_uri):
             return
         deadline = min(time.time() + 600, resolved.expires_at - 15 if resolved.expires_at else float("inf"))
         with self._stream_lock:
@@ -587,7 +628,8 @@ class ResolverRegistry:
             self._recent_streams.move_to_end(resolved.playback_uri)
             self._prune_streams()
 
-    def resolve_video(self, media: MediaRef, resolved: ResolvedMedia | None = None) -> VideoTracks:
+    def resolve_video(self, media: MediaRef, resolved: ResolvedMedia | None = None, *,
+                      terminal_picture: bool = False) -> VideoTracks:
         """Fresh video resolution; never store presentation links on MediaRef."""
         from beta.youtube_media import resolve_video_tracks
 
@@ -597,28 +639,38 @@ class ResolverRegistry:
             raise VideoSourceError("Live video is not supported by this transport yet")
         if media.source == MediaSource.YOUTUBE:
             resolver = self.for_source(MediaSource.YOUTUBE)
-            profile = resolver.browser_profile if isinstance(resolver, YouTubeResolver) else None
+            profile = resolver.profile_for(media) if isinstance(resolver, YouTubeResolver) else None
             try:
-                return resolve_video_tracks(media.original_uri, browser_profile=profile, native=True)
+                return resolve_video_tracks(media.original_uri, browser_profile=profile, native=True,
+                                            terminal_picture=terminal_picture)
             except VideoSourceError:
                 raise
             except (RuntimeError, OSError, ValueError, ImportError) as error:
                 failure = resolver.classify_failure(error, media)
+                if failure.code == FailureCode.TIMEOUT and isinstance(error, TimeoutError):
+                    raise VideoSourceError(
+                        "YouTube picture lookup timed out. Use video open to retry at the current playback position."
+                    ) from None
                 if failure.code in {FailureCode.AUTH_REQUIRED, FailureCode.GEO_BLOCKED, FailureCode.RATE_LIMITED,
                                     FailureCode.TIMEOUT, FailureCode.DRM}:
                     raise VideoSourceError(str(failure)) from None
                 raise VideoSourceError("YouTube could not resolve a supported picture. Check the connection, "
                                        "run youtube auth status, then try video open again.") from None
-        if media.source == MediaSource.URL and is_extractor_page_url(media.original_uri):
-            return resolve_video_tracks(media.original_uri)
         if media.source not in {MediaSource.URL, MediaSource.PODCAST}:
             raise VideoSourceError("This source does not support online video presentation")
+        if media.resolver_data.get("credential_ref"):
+            raise VideoSourceError("This video requires an unsupported authenticated transport")
+        if media.source == MediaSource.URL and is_extractor_page_url(media.original_uri):
+            return resolve_video_tracks(media.original_uri)
         current = resolved if resolved is not None and resolved.media is media and not resolved.expired else self.resolve(media)
         if current.metadata.get("credential_ref"):
             raise VideoSourceError("This video requires an unsupported authenticated transport")
+        if current.metadata.get("extractor_page") and media.source == MediaSource.URL:
+            return resolve_video_tracks(media.original_uri)
         if current.capabilities.live or not current.capabilities.finite:
             raise VideoSourceError("Live video is not supported by this transport yet")
-        return VideoTracks(VideoTrack(current.playback_uri, dict(current.headers)), duration=media.duration)
+        container = {"video/mp4": "mp4", "video/webm": "webm"}.get(current.metadata.get("content_type", ""))
+        return VideoTracks(VideoTrack(current.playback_uri, dict(current.headers), container=container), duration=media.duration)
 
     def for_source(self, source: MediaSource) -> SourceResolver:
         try:
@@ -634,6 +686,9 @@ class ResolverRegistry:
         if selection is not None and selection[1].media is media and not force:
             return selection[1]
         resolved = self._resolver_for_media(media).resolve(media, force=force)
+        if (media.source == MediaSource.URL and not media.resolver_data.get("credential_ref")
+                and resolved.metadata.get("content_type") in {"text/html", "application/xhtml+xml"}):
+            resolved = self._extractor_pages.resolve_page(media)
         self._remember_stream(resolved, generation=generation)
         if media.source == MediaSource.RADIO and self.radio_endpoints:
             endpoints = self.radio_endpoints(media)
@@ -646,6 +701,7 @@ class ResolverRegistry:
         return self._resolver_for_media(media).classify_failure(error, media)
 
     def _resolver_for_media(self, media: MediaRef) -> SourceResolver:
-        if media.source == MediaSource.URL and is_extractor_page_url(media.original_uri):
+        if (media.source == MediaSource.URL and not media.resolver_data.get("credential_ref")
+                and is_extractor_page_url(media.original_uri)):
             return self._extractor_pages
         return self.for_source(media.source)

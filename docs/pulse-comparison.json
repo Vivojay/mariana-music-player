@@ -1,0 +1,487 @@
+{
+  "audio": "float32",
+  "node": "24.24.0",
+  "platform": "linux-x64",
+  "results": [
+    {
+      "bank": 3,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 75,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 12,
+        "volumeMix": 1,
+        "volumeSlot": 19
+      },
+      "drySha256": "5d0d76dd6c5e021a9ee02311e59c9f320d24505d78f462b8838a4ab1d1427131",
+      "frames": 460800,
+      "nativeSha256": "38518a3d4eead34805503e160fb5a58ce1faf9c9d0054ca272cccca3b2ad001b",
+      "portableFloatSha256": "b844cac4f77989c7076082e3ae4e16e4fdc44d21352d743b4a017cdac192b7bf",
+      "portableMeasurement": {
+        "alignedFrames": 153600,
+        "alignedResidualRms": 7.168449306981315e-11,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 2.9802322387695312e-08,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 7.168449306981315e-11
+      },
+      "sampleRate": 48000,
+      "timePad": 13,
+      "volumePad": 20
+    },
+    {
+      "bank": 3,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 120,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 12,
+        "volumeMix": 1,
+        "volumeSlot": 19
+      },
+      "drySha256": "f075a66b695c9cb4e62de68cf9799679badd11446edf9055585335d553d51a4f",
+      "frames": 288000,
+      "nativeSha256": "24435ffa1ef2c3633bf23e702ee11046b071b2867d9ba55e0fbfe939387705f0",
+      "portableFloatSha256": "4ea7bc7c524a4fd95647badc361243654f0e7bdd88c2605eb7a7a34f49e2b1b0",
+      "portableMeasurement": {
+        "alignedFrames": 96000,
+        "alignedResidualRms": 4.7144612137499705e-11,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          0.9999999999999998,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 7.450580596923828e-09,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 4.7144612137499705e-11
+      },
+      "sampleRate": 48000,
+      "timePad": 13,
+      "volumePad": 20
+    },
+    {
+      "bank": 3,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 180,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 12,
+        "volumeMix": 1,
+        "volumeSlot": 19
+      },
+      "drySha256": "1353d61e8a6fd978939cd4f5b1fb1c7451efcec8311a1b48eea5bd38500102d6",
+      "frames": 192000,
+      "nativeSha256": "8a212548c2da1a01b7524b621d03b20cab56b74cb5d052b0a382b5923c5d4be2",
+      "portableFloatSha256": "97402c001be43aa8c1c617452d66a5ec6f86581895e6313a7eede0d79861a4e3",
+      "portableMeasurement": {
+        "alignedFrames": 64000,
+        "alignedResidualRms": 1.074558194653534e-10,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 2.9802322387695312e-08,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 1.074558194653534e-10
+      },
+      "sampleRate": 48000,
+      "timePad": 13,
+      "volumePad": 20
+    },
+    {
+      "bank": 4,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 75,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 30,
+        "volumeMix": 1,
+        "volumeSlot": 0
+      },
+      "drySha256": "5d0d76dd6c5e021a9ee02311e59c9f320d24505d78f462b8838a4ab1d1427131",
+      "frames": 460800,
+      "nativeSha256": "d7bc754aa10b5d5c9e3e658bed32ad89b95d50c008c01e761832f9a4c76bb557",
+      "portableFloatSha256": "63f1b4e0fde1b138efa001fda9a072360dd236f01daef6096af3cfcd87859f92",
+      "portableMeasurement": {
+        "alignedFrames": 153600,
+        "alignedResidualRms": 1.9010542447858632e-11,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 7.450580596923828e-09,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 1.9010542447858632e-11
+      },
+      "sampleRate": 48000,
+      "timePad": 31,
+      "volumePad": 1
+    },
+    {
+      "bank": 4,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 120,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 30,
+        "volumeMix": 1,
+        "volumeSlot": 0
+      },
+      "drySha256": "f075a66b695c9cb4e62de68cf9799679badd11446edf9055585335d553d51a4f",
+      "frames": 288000,
+      "nativeSha256": "7691db345bb76ce9ca8cb35e0d3e6860c225771a2236fa47ba0a13d25b6f26a4",
+      "portableFloatSha256": "d918cf508ccafd6b3eb4f527285250eb3d82bdf154281fe06faf073b022166db",
+      "portableMeasurement": {
+        "alignedFrames": 96000,
+        "alignedResidualRms": 1.700354608102286e-11,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 7.450580596923828e-09,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 1.700354608102286e-11
+      },
+      "sampleRate": 48000,
+      "timePad": 31,
+      "volumePad": 1
+    },
+    {
+      "bank": 4,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 180,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 30,
+        "volumeMix": 1,
+        "volumeSlot": 0
+      },
+      "drySha256": "1353d61e8a6fd978939cd4f5b1fb1c7451efcec8311a1b48eea5bd38500102d6",
+      "frames": 192000,
+      "nativeSha256": "69a677c709219087c7cedb64958bca54f15c1b7a5ef79d4a1f1f853eded82a67",
+      "portableFloatSha256": "6e8423291e7a129aa28e14f8c7c1a0cd7306aaca18ad4e245785eaa46ef77837",
+      "portableMeasurement": {
+        "alignedFrames": 64000,
+        "alignedResidualRms": 0.0,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 0.0,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 0.0
+      },
+      "sampleRate": 48000,
+      "timePad": 31,
+      "volumePad": 1
+    },
+    {
+      "bank": 8,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 75,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 14,
+        "volumeMix": 1,
+        "volumeSlot": 15
+      },
+      "drySha256": "5d0d76dd6c5e021a9ee02311e59c9f320d24505d78f462b8838a4ab1d1427131",
+      "frames": 460800,
+      "nativeSha256": "57bc173f93c3e1407c81a1722d6f74027dc91a63453481e453f7b6d262ad7628",
+      "portableFloatSha256": "6792b84eccc3c99b71d11e5e4afd046f957f16f478aec7f7fc607c7f7d25b30a",
+      "portableMeasurement": {
+        "alignedFrames": 153600,
+        "alignedResidualRms": 1.3864343120522369e-10,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 1.4901161193847656e-08,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 1.3864343120522369e-10
+      },
+      "sampleRate": 48000,
+      "timePad": 15,
+      "volumePad": 16
+    },
+    {
+      "bank": 8,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 120,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 14,
+        "volumeMix": 1,
+        "volumeSlot": 15
+      },
+      "drySha256": "f075a66b695c9cb4e62de68cf9799679badd11446edf9055585335d553d51a4f",
+      "frames": 288000,
+      "nativeSha256": "26f6de88744091fd24f4b88d14c3f28fa32e39b642681817c613f021363164cf",
+      "portableFloatSha256": "467b354f85adc753903052a83015e133d887e27f185eda60f069f038fecf61a1",
+      "portableMeasurement": {
+        "alignedFrames": 96000,
+        "alignedResidualRms": 1.3774446638067293e-10,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          0.9999999999999999,
+          0.9999999999999998
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 3.725290298461914e-09,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 1.3774446638067293e-10
+      },
+      "sampleRate": 48000,
+      "timePad": 15,
+      "volumePad": 16
+    },
+    {
+      "bank": 8,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 180,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 14,
+        "volumeMix": 1,
+        "volumeSlot": 15
+      },
+      "drySha256": "1353d61e8a6fd978939cd4f5b1fb1c7451efcec8311a1b48eea5bd38500102d6",
+      "frames": 192000,
+      "nativeSha256": "08c737ef3389edc253988d14f3acf627b8e4073a600c7de8ec854bc55e8aa298",
+      "portableFloatSha256": "fdb68ab73778d5d0325395724a494ee35b8414cf1cca36b1eade388ed2563895",
+      "portableMeasurement": {
+        "alignedFrames": 64000,
+        "alignedResidualRms": 2.2423174563164618e-10,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 1.4901161193847656e-08,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 2.2423174563164618e-10
+      },
+      "sampleRate": 48000,
+      "timePad": 15,
+      "volumePad": 16
+    },
+    {
+      "bank": 15,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 75,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 29,
+        "volumeMix": 1,
+        "volumeSlot": 16
+      },
+      "drySha256": "5d0d76dd6c5e021a9ee02311e59c9f320d24505d78f462b8838a4ab1d1427131",
+      "frames": 460800,
+      "nativeSha256": "08abfb0ab5cfdf7f6afd148f77e37967ce31a6e9230c545b919119a29be1a3c7",
+      "portableFloatSha256": "3a5e86c6e5eaef382a83e5b002a1f5b59f92e71345ee5a8afe5e8ab243729d6b",
+      "portableMeasurement": {
+        "alignedFrames": 153600,
+        "alignedResidualRms": 0.0,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 0.0,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 0.0
+      },
+      "sampleRate": 48000,
+      "timePad": 30,
+      "volumePad": 17
+    },
+    {
+      "bank": 15,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 120,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 29,
+        "volumeMix": 1,
+        "volumeSlot": 16
+      },
+      "drySha256": "f075a66b695c9cb4e62de68cf9799679badd11446edf9055585335d553d51a4f",
+      "frames": 288000,
+      "nativeSha256": "c323313aec4625d2d646c2a2e0b346e19fceb80fb5389d9f21e34adf57bf47ef",
+      "portableFloatSha256": "c6cba7d08483b3bec0a7577dfdc3cfe2618083202b860f1f57ec7372604c6bab",
+      "portableMeasurement": {
+        "alignedFrames": 96000,
+        "alignedResidualRms": 0.0,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 0.0,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 0.0
+      },
+      "sampleRate": 48000,
+      "timePad": 30,
+      "volumePad": 17
+    },
+    {
+      "bank": 15,
+      "controls": {
+        "attack": 3,
+        "beats": 4,
+        "bpm": 180,
+        "compensate": false,
+        "dc": false,
+        "declick": true,
+        "hq": false,
+        "phase": 0,
+        "release": 8,
+        "sync": "now",
+        "tension": 0,
+        "timeMix": 1,
+        "timeSlot": 29,
+        "volumeMix": 1,
+        "volumeSlot": 16
+      },
+      "drySha256": "1353d61e8a6fd978939cd4f5b1fb1c7451efcec8311a1b48eea5bd38500102d6",
+      "frames": 192000,
+      "nativeSha256": "d1cab38deb918d2b9cd7f1360034e9922891d66e17f2d5131078a12edf424148",
+      "portableFloatSha256": "4f8ee7c18785a6bdbf36ef944c6a60bd62bc67bcc491a7d5bb6ac3161ecfef98",
+      "portableMeasurement": {
+        "alignedFrames": 64000,
+        "alignedResidualRms": 0.0,
+        "atSearchLimit": false,
+        "channelCorrelation": [
+          1.0,
+          1.0
+        ],
+        "estimatedLagFrames": 0,
+        "maxAbsoluteError": 0.0,
+        "peakLevelDifference": 0.0,
+        "rawResidualRms": 0.0
+      },
+      "sampleRate": 48000,
+      "timePad": 30,
+      "volumePad": 17
+    }
+  ]
+}

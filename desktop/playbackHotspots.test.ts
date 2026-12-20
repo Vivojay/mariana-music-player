@@ -18,7 +18,9 @@ describe('playback hotspot projection', () => {
     const projected = projectPlaybackHotspots({ ...payload, private_path: 'not projected' })
     expect(projected).toEqual(payload)
     expect(projected).not.toHaveProperty('private_path')
-    expect(hotspotAreaPoints(projected!, 20)).toContain('500,30 500,2 750,2 750,30')
+    // Only the bin containing deliberate seeks gets a narrow bar at its midpoint.
+    expect(hotspotAreaPoints(projected!, 20)).toBe('0,30 623.35,30 623.35,2 626.65,2 626.65,30 1000,30')
+    expect(hotspotAreaPoints(projected!, 10)).toBe('')
   })
 
   it.each([

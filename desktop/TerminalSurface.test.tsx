@@ -18,12 +18,15 @@ const state = vi.hoisted(() => ({
   observe: vi.fn(),
   disconnect: vi.fn(),
   resized: undefined as ResizeObserverCallback | undefined,
+  focus: vi.fn(),
+  created: 0,
   keyHandler: undefined as ((event: KeyboardEvent) => boolean) | undefined,
   selection: '',
 }))
 
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
+    constructor() { state.created += 1 }
     cols = 100
     rows = 30
     loadAddon() {}
@@ -32,7 +35,7 @@ vi.mock('@xterm/xterm', () => ({
       screen.className = 'xterm-screen'
       container.appendChild(screen)
     }
-    focus() {}
+    focus = state.focus
     clear = state.clear
     write = state.terminalWrite
     dispose = state.dispose
@@ -57,7 +60,7 @@ vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }))
 vi.mock('@xterm/addon-webgl', () => ({ WebglAddon: class { onContextLoss() {} dispose() {} } }))
 
 beforeEach(() => {
-  Object.assign(state, { input: undefined, output: undefined, keyHandler: undefined, selection: '' })
+  Object.assign(state, { input: undefined, output: undefined, keyHandler: undefined, selection: '', created: 0 })
   state.search.mockClear()
   state.searchPrevious.mockClear()
   state.clearSearch.mockClear()
@@ -69,6 +72,7 @@ beforeEach(() => {
   state.fit.mockClear()
   state.observe.mockClear()
   state.disconnect.mockClear()
+  state.focus.mockClear()
   Object.defineProperty(window, 'mariana', {
     configurable: true,
     value: {
@@ -153,4 +157,74 @@ it('bridges PTY input/output, strips ANSI for accessibility, searches, and dispo
   expect(state.resize).toHaveBeenCalledWith(100, 30)
   cleanup()
   expect(state.dispose).toHaveBeenCalled()
+})
+
+it('keeps output live but blocks hidden input without recreating the terminal', () => {
+  const { rerender } = render(
+    <TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} />,
+  )
+  act(() => state.input?.('hidden command\r'))
+  act(() => state.output?.('Background playback update\r\n'))
+  expect(state.write).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('Terminal output')).toHaveTextContent('Background playback update')
+  expect(state.focus).not.toHaveBeenCalled()
+  expect(state.created).toBe(1)
+
+  rerender(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive />)
+  expect(state.focus).toHaveBeenCalledOnce()
+  act(() => state.input?.('visible command\r'))
+  expect(state.write).toHaveBeenCalledWith('visible command\r')
+  expect(state.created).toBe(1)
+
+  rerender(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} />)
+  act(() => state.input?.('second hidden command\r'))
+  expect(state.write).toHaveBeenCalledTimes(1)
+  expect(state.created).toBe(1)
+})
+it('lets a closing modal restore focus without reopening the terminal input target', () => {
+  const destination = vi.fn(() => true)
+  const view = render(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} onActivateFocus={destination} />)
+  act(() => state.input?.('blocked input'))
+  expect(state.write).not.toHaveBeenCalled()
+  view.rerender(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive onActivateFocus={destination} />)
+  expect(destination).toHaveBeenCalledOnce()
+  expect(state.focus).not.toHaveBeenCalled()
+  act(() => state.input?.('normal input'))
+  expect(state.write).toHaveBeenCalledWith('normal input')
+})
+
+it('cancels deferred activation focus when an overlay reopens before the next frame', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
+  const cancel = vi.fn()
+  vi.stubGlobal('cancelAnimationFrame', cancel)
+  const view = render(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} />)
+  view.rerender(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive />)
+  view.rerender(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} />)
+  frames.forEach((callback) => callback(0))
+  expect(cancel).toHaveBeenCalled()
+  expect(state.focus).not.toHaveBeenCalled()
+})
+
+it('does not steal an overlay return-focus destination on deferred terminal activation', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const view = render(<><button>Return destination</button><TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive={false} /></>)
+  view.rerender(<><button>Return destination</button><TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} interactive /></>)
+  screen.getByText('Return destination').focus()
+  frames.forEach((callback) => callback(0))
+  expect(state.focus).not.toHaveBeenCalled()
+  expect(screen.getByText('Return destination')).toHaveFocus()
+})
+
+it('does not fit or focus a disposed terminal from a stale initial frame', () => {
+  const frames: FrameRequestCallback[] = []
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const view = render(<TerminalSurface theme={themes.aurora} fontSize={14} reducedMotion={false} />)
+  view.unmount()
+  frames.forEach((callback) => callback(0))
+  expect(state.fit).not.toHaveBeenCalled()
+  expect(state.focus).not.toHaveBeenCalled()
 })

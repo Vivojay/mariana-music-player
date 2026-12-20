@@ -7,6 +7,7 @@ from pathlib import Path
 
 from mariana.account_services import OAUTH, PROVIDERS
 from mariana.clips import FORMATS
+from mariana.fx_presets import CONTROLS, PRESET_GROUPS
 from mariana.theme_palette import PRESETS, color_keys
 from mariana.tones import CHORDS, WAVES
 
@@ -46,6 +47,11 @@ def test_theme_and_effect_choices_follow_the_runtime_registries():
     assert set(portable["clip export"]["flagValues"]["--format"]) == {"wav", "story", "video"}
     assert "--format" not in portable["clip share"].get("flags", [])
     for grammar in [native, portable]:
+        effects = {key.replace("_", "-") for key in CONTROLS}
+        assert set(grammar["fx set <effect>"]["values"]["effect"]) == effects
+        for action in ("add", "preset"):
+            choices = grammar[f"fx {action} <preset>"]["values"]["preset"]
+            assert sorted(choices) == sorted(key for group in PRESET_GROUPS.values() for key in group)
         assert set(grammar["tone harmony"]["flagValues"]["--chord"]) == set(CHORDS)
         assert set(grammar["tone sweep"]["flagValues"]["--wave"]) == set(WAVES)
         assert set(grammar["theme <preset>"]["values"]["preset"]) == set(PRESETS)
@@ -107,3 +113,19 @@ def test_rows_only_publish_explicit_literals_and_scoped_flags():
         for values in (*row.get("values", {}).values(), *row.get("flagValues", {}).values()):
             assert isinstance(values, list) and len(set(values)) == len(values)
             assert all(isinstance(value, str) and value and not re.search(r"\s", value) for value in values)
+
+
+def test_only_native_completion_advertises_grants_and_host_recognition():
+    from mariana.studio_api import PREFIX, ROUTES
+
+    native, portable = routes("native"), routes("portable")
+    key = "web services <access> <service>"
+    assert key not in portable and "web services" not in portable
+    assert set(native[key]["values"]["service"]) == {"all", *(route.removeprefix(PREFIX) for route in ROUTES)}
+    assert set(native[key]["values"]["access"]) == {"allow", "deny"}
+    assert set(native["speech listen <engine>"]["values"]["engine"]) == {"vosk", "whisper", "canary"}
+    assert native["speech listen <engine>"]["flags"] == ["--temporary"]
+    for form in ("speech whisper", "speech models", "speech preview"):
+        assert form in native and form not in portable
+    assert "accounts handoff youtube" in portable and "accounts handoff youtube" not in native
+    assert "dj mixxx external background" in native and "dj mixxx external background" not in portable

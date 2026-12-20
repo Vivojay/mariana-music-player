@@ -8,7 +8,31 @@ import re
 import socket
 import stat
 import sys
+from contextvars import ContextVar
 from pathlib import Path
+from time import monotonic
+
+_SEND_BY: ContextVar[float | None] = ContextVar("mixxx_send_by", default=None)
+
+
+def live_control(words: list[str]) -> str:
+    """Let the bridge finish its single accepted request without holding the command loop."""
+    from . import studio_jobs
+    from .mixxx_control import command
+
+    job = studio_jobs.mixxx
+    deadline = monotonic() + 0.04
+
+    def exchange():
+        job.phase("control")
+        token = _SEND_BY.set(deadline)
+        try:
+            return command(words)
+        finally:
+            _SEND_BY.reset(token)
+
+    return job.start(exchange)
+
 
 _MAX_MESSAGE = 65536
 _ADDRESS_FILE = "mariana-live-load.json"
@@ -85,6 +109,10 @@ def request(values: dict, *, controls: bool = True) -> dict:
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as connection:
             connection.settimeout(15)
+            # A delayed socket connection must never turn into a late deck or recording edit.
+            deadline = _SEND_BY.get()
+            if deadline is not None and monotonic() >= deadline:
+                raise ValueError("Mixxx was slow to connect. No command was sent. Check the bridge and retry.")
             connection.sendall(payload)
             with connection.makefile("rb") as stream:
                 reply = stream.readline(_MAX_MESSAGE)

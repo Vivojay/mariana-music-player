@@ -218,6 +218,7 @@ const miniPlayerSnapshot = (): MiniPlayerSnapshot => ({
   ready: backendReady,
   diagnostic: backendDiagnostic,
   playback: playbackStatus,
+  artwork: backendReady ? artworkStatus : null,
   hotspots: playbackHotspots?.media_id === playbackStatus?.media_id ? playbackHotspots : null,
   video: hasCurrentVideo(backendReady, playbackStatus?.media_id, localVideoStatus) ? localVideoStatus : null,
   videoTimestamp: localVideoTimestamp,
@@ -612,7 +613,7 @@ function handleBackendEvent(event: BackendEvent) {
       void getUpdater().then((autoUpdater) => autoUpdater.quitAndInstall(false, true))
     }, 1200)
   }
-  if (event.event === 'control-result' && event.payload.pulse) return
+  if (event.event === 'control-result' && (event.payload.pulse || event.payload.studio)) return
   if (event.event !== 'control-result') sendBackendEvent(forwardedEvent)
   sendMiniPlayerSnapshot(event.event)
   if (updateState.state === 'downloaded') setUpdateState(updateState)
@@ -1308,6 +1309,14 @@ function registerIpc() {
     if (!validateSender(event)) return { ok: false, error: 'Invalid playback request' }
     return requestBackendControl('playback.start-queue', {}, playbackControlMessages)
   })
+  ipcMain.handle('backend:theme-apply', (event, args: unknown) => {
+    const error = 'Could not save the theme. Try again.'
+    if (!validateSender(event) || !Array.isArray(args) || ![1, 3].includes(args.length)
+        || args.some(arg => typeof arg !== 'string' || arg.length > 64)) return { ok: false, error }
+    return requestBackendControl('theme.apply', { args },
+      { timeout: error, send: error, interrupted: error, safeError: error },
+      ({ name, colors }) => typeof name === 'string' ? { ok: true, palette: { name, colors } } : { ok: false, error })
+  })
   ipcMain.handle('backend:homepage-media', (event, id: unknown) => {
     if (!validateSender(event) || typeof id !== 'string' || !/^((related:)?(follow:)?editorial:[a-f0-9]{20}|destination:[a-z0-9-]{1,64})$/.test(id)
         || !homepageProjection?.online_enabled) return { ok: false }
@@ -1316,7 +1325,8 @@ function registerIpc() {
       if (!Array.isArray(payload.players) || payload.players.length > 12 ||
           payload.players.some(value => typeof value !== 'string' || value.length > 600)) return { ok: false }
       const labels = Array.isArray(payload.labels) ? payload.labels.slice(0, payload.players.length).map(
-        value => typeof value === 'string' && value.length <= 192 && !/[<>\u0000-\u001f]/.test(value) ? value : ''
+        value => typeof value === 'string' && value.length <= 192 && !/[<>]/.test(value)
+          && !Array.from(value).some(char => char.charCodeAt(0) < 32) ? value : ''
       ) : []
       const mediaStatus = typeof payload.mediaStatus === 'string' && /^[a-z]{2,14}$/.test(payload.mediaStatus)
         ? payload.mediaStatus : undefined
@@ -1514,6 +1524,12 @@ function registerIpc() {
           || payload.languageText.length > 128000) return {ok:false,error:'Lyrics changed.'}
       return {ok:true,languageText:payload.languageText,pending:payload.pending===true}
     })
+  })
+  ipcMain.handle('backend:studio', (event, kind: unknown) => {
+    if (!validateSender(event) || typeof kind !== 'string' || !['fx','xp','decks','pulse','presets','tables','voice'].includes(kind)) {
+      return {ok:false,error:'Invalid studio view.'}
+    }
+    return requestBackendControl('studio.read', {kind}, playbackControlMessages, data => ({ok:true,studio:data.studio}))
   })
   ipcMain.handle('backend:pulse', (event, request: unknown) => {
     const bad = {ok:false, error:'Invalid Pulse FX control.'}
@@ -1843,6 +1859,13 @@ function registerIpc() {
   ipcMain.handle('app:show-mini-player', async (event) => {
     if (!validateSender(event)) throw new Error('Invalid IPC sender')
     await showMiniPlayer()
+  })
+  ipcMain.handle('mini:artwork-data', (event, cacheKey: unknown): ArtworkDataResult => {
+    if (!miniPlayerWindow || miniPlayerWindow.isDestroyed() || event.sender !== miniPlayerWindow.webContents
+      || event.senderFrame !== event.sender.mainFrame) {
+      return { ok: false, error: 'Artwork request is invalid' }
+    }
+    return readCurrentArtwork(cacheKey)
   })
   ipcMain.handle('mini:snapshot', async (event) => {
     if (!validateMiniPlayerSender(event)) throw new Error('Invalid IPC sender')

@@ -1,5 +1,9 @@
 # Synchronized lyrics
 
+## Separate lyrics window
+
+For the separate native window and its cached HTML, a declared explicit recording gets a 🅴 in the headline. Unknown and clean values stay unmarked. Lyrics and titles are escaped before HTML rendering. The native attribution uses light pink on dark gray. The desktop synchronized panel below has its own presentation path.
+
 Mariana's desktop lyrics panel presents line-synchronized LRC lyrics using the
 authoritative playback source position. It does not create an audio player,
 independent playback clock, browser view, or external lyrics viewer. Pauses hold the current

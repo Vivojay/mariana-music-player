@@ -82,6 +82,7 @@ class SessionHistory(History):
         super().__init__()
         self.path = path if path is not None else runtime_paths().state("terminal", "history.sqlite3")
         self._entries = deque(maxlen=_LIMIT)
+        self._entries_lock = threading.Lock()
         self.error = ""
 
     def _connect(self, *, create=False):
@@ -109,8 +110,9 @@ class SessionHistory(History):
                 options = db.execute("SELECT 1 FROM sqlite_master WHERE name='recall_options'").fetchone()
                 searches, cleared = (db.execute("SELECT searches, cleared FROM recall_options WHERE id=1").fetchone()
                                      if options else (0, 0))
-                while self._entries and self._entries[0][0] <= cleared:
-                    self._entries.popleft()
+                with self._entries_lock:
+                    while self._entries and self._entries[0][0] <= cleared:
+                        self._entries.popleft()
                 if not enabled or not enabled[0]:
                     return False, False, []
                 rows = db.execute("SELECT entered, line FROM recent ORDER BY entered DESC, rowid DESC LIMIT ?", (_LIMIT,))
@@ -141,7 +143,8 @@ class SessionHistory(History):
                     db.execute("DELETE FROM recent")
                     db.execute("UPDATE recall_options SET cleared=? WHERE id=1", (time.time_ns(),))
             if not enabled:
-                self._entries.clear()
+                with self._entries_lock:
+                    self._entries.clear()
             return True
         except (sqlite3.Error, OSError):
             self.error = "Could not update saved command history."
@@ -151,7 +154,8 @@ class SessionHistory(History):
         return self._configure(bool(enabled))
 
     def clear(self):
-        self._entries.clear()
+        with self._entries_lock:
+            self._entries.clear()
         return self._configure()
 
     def manage(self, action="status", *, paired=False):
@@ -177,10 +181,14 @@ class SessionHistory(History):
         line = string.strip()
         if line.split(maxsplit=1)[0].casefold() == "recall" or _private(line):
             return
-        stamp = time.time_ns()
-        if self._entries and self._entries[-1][1] == line:
-            self._entries.pop()
-        self._entries.append((stamp, line))
+        # Repeating any line should refresh its position without displacing
+        # another distinct entry when the session is full.
+        with self._entries_lock:
+            stamp = time.time_ns()
+            previous = next((entry for entry in self._entries if entry[1] == line), None)
+            if previous is not None:
+                self._entries.remove(previous)
+            self._entries.append((stamp, line))
         ordinary = _ordinary(line)
         if not ordinary and not _search(line):
             return
@@ -200,7 +208,9 @@ class SessionHistory(History):
     def get_strings(self):
         _, _, saved = self._saved()
         by_line = {}
-        for stamp, text in (*saved, *self._entries):
+        with self._entries_lock:
+            entries = (*saved, *self._entries)
+        for stamp, text in entries:
             by_line[text] = max(stamp, by_line.get(text, 0))
         return sorted(by_line, key=by_line.__getitem__)[-_LIMIT:]
 

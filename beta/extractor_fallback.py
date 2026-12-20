@@ -8,6 +8,7 @@ import subprocess
 import threading
 from pathlib import Path
 
+from mariana.extractor_urls import is_web_media_url, youtube_recording_id
 from mariana.models import MediaSource, canonical_uri
 
 
@@ -58,6 +59,10 @@ def external_info(url: str, selector: str, profile: str | None) -> dict | None:
     if name == "yt-dlp":
         args += ["--extractor-retries", "0"]
     if profile:
+        # Preserve consent when the primary resolver times out. Never forward a
+        # selected profile to a redirect, generic extractor or ambiguous URL.
+        if not is_web_media_url(url) or not url.startswith("https://") or not youtube_recording_id(url):
+            return None
         args += ["--cookies-from-browser", profile]
     args += ["--", url]
     try:

@@ -203,6 +203,19 @@ class VideoWindowCache:
             raise OSError("Video window changed before writing")
         return os.fdopen(fd, "wb", buffering=0)
 
+    def read_window(self, path: Path) -> bytes:
+        self.validate(path)
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if _identity(info) != self._files.get(path.name) or info.st_size > 32 * 1024 * 1024:
+                raise ValueError("Window unavailable")
+            data = stream.read(info.st_size)
+            self.validate(path)
+            if len(data) != info.st_size:
+                raise ValueError("Window changed")
+            return data
+
     def validate(self, path: Path) -> None:
         self._check_root()
         if path.parent != self.root or self._files.get(path.name) != _identity(_plain(path)):

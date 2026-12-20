@@ -62,6 +62,8 @@ export function Fixture() {
     {homeOpen && <HomepagePanel homepage={home} onClose={() => {
       setHomeOpen(false); queueMicrotask(() => homeTrigger.current?.focus())
     }} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}}
+      onEnableDiscovery={() => {}} onOpenMedia={() => {}} onTransport={() => {}}
+      loadArtwork={async () => ({ ok: false, error: 'Offline' })}
       loadImage={async () => ({ ok: false, error: 'Offline' })} />}
     {captionsOpen && <section className="local-video-panel controls-visible">
       <div className="local-video-stage">

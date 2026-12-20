@@ -65,3 +65,21 @@ describe('caption selection', () => {
     expect(languages).not.toHaveBeenCalled()
   })
 })
+
+
+it('offers provider tracks only on request and sends the current catalogue revision', () => {
+  const select = vi.fn(async () => ({ ok: true }))
+  const apply = vi.fn(async (request: () => Promise<unknown>) => { await request() })
+  bridge({ videoCaptionSelect: select })
+  const data = captions({ revision: 9, tracks: [
+    { id: 'track-provider', label: 'English', language: 'en', source: 'provider', default: false, forced: false, codec: 'vtt' },
+    { id: 'track-auto', label: 'Hindi', language: 'hi', source: 'provider-generated', default: false, forced: false, codec: 'vtt' },
+  ] })
+  const view = render(<CaptionSelection captions={data} mediaId="clip" pending local={false} apply={apply} />)
+  expect(screen.getByLabelText('Caption track')).toBeDisabled()
+  expect(screen.queryByLabelText('Preferred caption languages')).toBeNull()
+  expect(select).not.toHaveBeenCalled()
+  view.rerender(<CaptionSelection captions={{ ...data, revision: 10 }} mediaId="clip" pending={false} local={false} apply={apply} />)
+  fireEvent.change(screen.getByLabelText('Caption track'), { target: { value: 'track-auto' } })
+  expect(select).toHaveBeenCalledExactlyOnceWith('clip', 10, 'track-auto')
+})

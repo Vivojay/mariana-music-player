@@ -9,6 +9,16 @@ export default tseslint.config(
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
+    files: ['desktop/launch/controller.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: globals.node },
+    rules: { '@typescript-eslint/no-require-imports': ['error', { allow: ['^electron$', '^node:path$'] }] },
+  },
+  {
+    files: ['desktop/launch/controls.cjs'],
+    languageOptions: { sourceType: 'commonjs', globals: { ...globals.browser, ...globals.commonjs } },
+    rules: { '@typescript-eslint/no-require-imports': ['error', { allow: ['^electron$'] }] },
+  },
+  {
     files: ['desktop/**/*.{ts,tsx}'],
     languageOptions: { globals: { ...globals.browser, ...globals.node } },
     plugins: { 'react-hooks': reactHooks, 'react-refresh': reactRefresh },

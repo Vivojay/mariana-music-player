@@ -7,6 +7,8 @@ Use `fx presets` to list factory racks and your saved racks, then try `fx preset
 | Command | Result |
 | --- | --- |
 | `fx preset vocal-booth` | All-media de-essing and short room reflections |
+| `fx preset glue-bus`, `fx set mid-threshold -24` | Apply three-band compression and adjust the middle threshold |
+| `fx set band-monitor low`, `fx set band-monitor all` | Isolate the bass in the wet path and restore the full spectrum |
 | `fx preset synth-voice` | Vocodes the input signal onto a 110 Hz sawtooth carrier and adds chorus |
 | `fx set pitch -3` | Shifts pitch down three semitones during playback, preserving the source playhead |
 | `fx set tune 75` | Set automatic pitch-correction strength for a single voice. Default scale is chromatic |
@@ -39,6 +41,10 @@ Use `fx presets FILTER` to narrow the catalogue and `fx controls` for parameter 
 | `fx bypass 2`, `fx remove 2` | Toggle bypass or remove the second layer |
 
 Reverb adds a feedback tail with adjustable decay. Room controls the spacing of short stereo reflections. Convolve applies a built-in synthetic stereo finite impulse response with adjustable size and blend. Tape and digital recipes combine noise, wobble, spectral loss, drive and bitcrush. Chromatic tuning estimates a monophonic 70–900 Hz fundamental. Dense backing tracks, polyphonic vocals and breaths can make its pitch estimates unreliable.
+
+### Multiband dynamics
+
+Use **Studio → Effects → Processor → Multiband** on the host or approved paired controller. The CLI and portable player expose the same settings. See [Three-band compression](STUDIO_FX_NEXT.md#three-band-compression) for all 16 controls, band audition, nine starting points and the gain-reduction meter.
 
 ### Vocal tuning
 
@@ -120,7 +126,11 @@ The Python tests send stereo samples through the native player's real output cal
 
 A Linux acceptance run drove the complete native application through first-run tool selection and the regular CLI prompt. It saved and loaded a choir rack, played the Twinkle arrangement through FFmpeg, changed its speed to 1.25×, paused, sought, inspected FX and profile status, and exited cleanly. The timed stereo PCM sink captured more than 72,000 non-silent frames. A separate terminal session opened the full TUI, searched its palette, inspected the rack and played the arrangement. The Linux system's audio device was simulated for these checks.
 
-Physical microphone and device-loopback latency, commercial plug-in interoperability, wearable effects, live VST hosting, MIDI instruments, selectable vocoder sidechains/carriers, real-device latency for the formant and tuning controls, persistent whole-song automation, multi-band mastering and spectral resonance suppression are pending. The factory racks are original algorithms and presets. Third-party product libraries and presets require their own installations and licenses.
+Physical microphone and device-loopback latency, commercial plug-in interoperability, wearable effects, live VST hosting, MIDI instruments, selectable vocoder sidechains/carriers, real-device latency for the formant and tuning controls, persistent whole-song automation, mastering-grade adjustable crossover slopes and spectral resonance suppression are pending. The factory racks are original algorithms and presets. Third-party product libraries and presets require their own installations and licenses.
+
+## Pulse FX in the portable player
+
+In **Studio → Sound design**, expand **Pulse · Time and volume banks**. Use a local audio file, select a bank, press **Load bank**, then **Enable**. Both 36-pad grids, point and step editing, tap tempo, live meters and the Pulse Console controls are available. The insert follows the ordinary effects rack. Remote links, local video and mic monitoring stay outside this insert. Save the rack explicitly before reloading the page. See [portable Pulse](STUDIO_FX_NEXT.md#pulse-in-the-portable-player) for a reproducible example and browser checks.
 
 ## Pulse FX on the desktop
 
@@ -145,7 +155,7 @@ fx pulse off
 | Command | Effect |
 | --- | --- |
 | `fx pulse help`, `fx pulse status` | Show the available controls or current settings. |
-| `fx pulse pads time`, `fx pulse presets volume gate` | List the current pads or search the factory library. Each lane has 36 editable pads and 132 factory presets. |
+| `fx pulse pads time`, `fx pulse presets volume gate` | List the current pads or search the factory library. Each lane has 36 editable pads and 216 assignable presets. |
 | `fx pulse assign time 12 lurch-8` | Replace pad 12 and select it. Save the rack first to keep the old curve. Selecting an existing pad leaves its curve intact. |
 | `fx pulse mix time 60`, `fx pulse set attack 5` | Use a 60% wet time mix and 5 ms attack. |
 | `fx pulse beats 4`, `fx pulse sync bar`, `fx pulse align` | Set a four-beat cycle, queue switches for a bar boundary and mark the downbeat while playing. |

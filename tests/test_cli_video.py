@@ -89,6 +89,18 @@ with Path(sys.argv[1]).open('a', encoding='utf-8') as out:
         self.assertIsNotNone(self.launched[0].poll())
         self.assertFalse(self.closed.is_set())
 
+    def test_heartbeat_uses_time_of_returned_status(self):
+        def status():
+            time.sleep(.02)
+            sampled = time.monotonic()
+            return {**self.status, "captions": {"enabled": True, "text": str(sampled)}}
+
+        self.host.video_status = status
+        self.helper()
+        self.host.open()
+        sample = self.wait_frame(lambda frame: bool(frame.get("caption")))
+        self.assertGreaterEqual(sample["sampled_at"], float(sample["caption"]))
+
     def test_unsafe_sources_never_leave_parent_or_surface_in_diagnostics(self):
         proxy = "http://127.0.0.1:50407/" + "u_"*16 + "/media"
         self.status.update(transport="source", resource=proxy)

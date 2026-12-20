@@ -36,7 +36,13 @@ export function useVideoFollower(
   // Prevent duplicate play() attempts on the same element across effect runs.
   const pendingRef = useRef<PendingPlay | null>(null)
   useEffect(() => {
-    if (!enabled || !handle) return
+    if (!enabled || !handle) {
+      // An inactive picture may have inherited a pending play from an earlier
+      // rendering of this element. It must not block a later explicit enable.
+      pendingRef.current = null
+      video.current?.pause()
+      return
+    }
     let stopped = false
     let active: HTMLVideoElement | null = null
     let previous: VideoClockSample | null = null
@@ -62,13 +68,15 @@ export function useVideoFollower(
     const timer = window.setInterval(() => {
       const element = video.current
       const sample = clock.current
-      if (stopped || !element) return
+      if (stopped) return
       if (element !== active) {
+        active?.pause()
         active = element
         align = true
         lastSeek = -Infinity
         failed = false
       }
+      if (!element) return
       const now = Date.now()
       if (!matches(sample) || !freshVideoClock(sample.timestamp, now)) {
         // Do not jump backward to an expired position when its extrapolation stops.

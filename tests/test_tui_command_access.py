@@ -16,7 +16,7 @@ def _state():
 
 
 def test_arbitrary_native_command_is_unmodified_and_dispatch_has_no_running_event_loop():
-    command = r'playlist add "old drafts" "D:\Vivo Jay\Odd Artist - q[t].flac"'
+    command = r'playlist add "old drafts" "D:\Demo User\Odd Artist - q[t].flac"'
     seen = []
     with create_pipe_input() as pipe:
         def dispatch(line):

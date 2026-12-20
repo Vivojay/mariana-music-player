@@ -275,8 +275,9 @@ export type PulseMeter = {
   hold?: boolean; notes?: number[]; ports?: string[]; midiError?: boolean
 }
 export type DesktopControlResult = {
+  palette?: { name: string; colors: unknown }
+  studio?: unknown
   pulse?: PulseMeter
-  stage?: StageData
   languageText?: string
   streams?: StreamPage
   capture?: boolean
@@ -289,6 +290,7 @@ export type DesktopControlResult = {
   pending?: boolean
 }
 
+export type PlayerStageResult = DesktopControlResult & { stage?: StageData }
 export type FavoriteToggleResult = DesktopControlResult
 
 export type SeekResult = DesktopControlResult
@@ -387,6 +389,7 @@ export type MarianaDesktopApi = {
   backend: DesktopVideoControls & {
     snapshot(): Promise<BackendSnapshot>
     startQueue(): Promise<DesktopControlResult>
+    applyTheme(args: string[]): Promise<DesktopControlResult>
     homepageMedia(itemId: string): Promise<DesktopControlResult>
     findPage(line:string, offset:number): Promise<DesktopControlResult & {rows?:FindRow[]; total?:number}>
     findAction(line:string, number:number, key:string, intent:FindIntent): Promise<DesktopControlResult>
@@ -420,8 +423,9 @@ export type MarianaDesktopApi = {
     mediaStudio?(intent: import('./mediaStudioProtocol.js').StudioAction): Promise<import('./mediaStudioProtocol.js').StudioResult>
     chapterLike(mediaId: string, start: number, liked: boolean): Promise<DesktopControlResult>
     languageText?(mediaId:string,ticket:number,target:string,start:boolean): Promise<DesktopControlResult>
+    studio?(kind: string): Promise<DesktopControlResult>
     pulse?(request: Record<string, unknown>): Promise<DesktopControlResult>
-    playerStage?(mediaId: string, action: 'status' | 'loop' | 'wave' | 'prepare'): Promise<DesktopControlResult>
+    playerStage?(mediaId: string, action: 'status' | 'loop' | 'wave' | 'prepare'): Promise<PlayerStageResult>
     streamTimes(mediaId: string, offset: number): Promise<DesktopControlResult>
     lyricsStatus(): Promise<DesktopControlResult>
     lyricsRequest(mediaId: string, refresh: boolean, extras?: boolean): Promise<DesktopControlResult>
@@ -458,7 +462,8 @@ export type MarianaDesktopApi = {
 }
 
 export type MarianaMiniPlayerApi = Required<DesktopVideoControls> & {
-  waveform?(mediaId: string, intent: 'wave' | 'prepare'): Promise<DesktopControlResult>
+  artworkData?(cacheKey: string): Promise<ArtworkDataResult>
+  waveform?(mediaId: string, intent: 'wave' | 'prepare'): Promise<PlayerStageResult>
   downloadCurrent(mediaId: string, format: 'mp3' | 'mp4'): Promise<DesktopControlResult>
   downloadStatus(): Promise<DesktopControlResult>
   snapshot(): Promise<MiniPlayerSnapshot>

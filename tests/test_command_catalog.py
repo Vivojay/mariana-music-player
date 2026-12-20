@@ -77,6 +77,9 @@ def test_command_catalog_covers_aliases_without_normally_suggesting_retired_or_c
 
 def test_command_catalog_preserves_scoped_argument_namespaces_and_risk():
     specs = {spec.canonical: spec for spec in COMMAND_CATALOG}
+    assert "200%" in specs["volume"].summary and "host prompt" in specs["volume"].summary
+    assert specs["volume"].risk is CommandRisk.STATE_CHANGING
+    assert "--yes" not in specs["volume"].forms[0].flags
     assert specs["play"].forms[0].argument_kinds == ("library-index",)
     assert specs["queue ys"].forms[0].argument_kinds == ("free-text",)
     assert specs["rm"].forms[0].argument_kinds == ("library-index",)

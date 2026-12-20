@@ -1,10 +1,9 @@
 import sqlite3
+from itertools import permutations
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from hypothesis import given, settings
-from hypothesis import strategies as st
 
 from mariana.database import SCHEMA_VERSION, MarianaDatabase
 from mariana.models import (
@@ -365,13 +364,12 @@ def test_queue_consume_and_previous_nonwrapping_branches(tmp_path: Path):
         assert queue.next() is None
 
 
-def test_queue_move_permutations_preserve_unique_order(tmp_path: Path):
-    with MarianaDatabase(tmp_path / "property.db") as database:
+def test_queue_move_permutations_preserve_unique_order():
+    # Exercise every ordering through real SQLite transactions. File durability
+    # is tested separately, so avoid a disk sync for each intermediate move.
+    with MarianaDatabase(":memory:") as database:
         queue = PersistentQueue(database)
-
-        @given(st.permutations((0, 1, 2, 3, 4)))
-        @settings(deadline=None)
-        def verify_permutation(permutation):
+        for permutation in permutations(range(5)):
             queue.clear()
             for index in range(5):
                 queue.add(media(str(index)))
@@ -382,4 +380,35 @@ def test_queue_move_permutations_preserve_unique_order(tmp_path: Path):
             assert [int(item.media.title) for item in items] == list(permutation)
             assert [item.position for item in items] == list(range(5))
 
-        verify_permutation()
+
+def test_consuming_last_item_wraps_to_first_remaining_occurrence(tmp_path):
+    with MarianaDatabase(tmp_path / "wrap.db") as db:
+        queue = PersistentQueue(db)
+        first, middle, _last = [queue.add(media(name)) for name in ("one", "two", "three")]
+        queue.set_repeat("all")
+        queue.set_consume(True)
+        queue.jump(2)
+        assert queue.next() == first
+        assert queue.current() == first
+        assert [item.queue_id for item in queue.items()] == [first.queue_id, middle.queue_id]
+
+
+def test_rebinding_a_queue_checks_both_paths_and_keeps_duplicate_occurrences(tmp_path):
+    with MarianaDatabase(tmp_path / "bind.db") as db:
+        queue = PersistentQueue(db)
+        path = str(tmp_path / "same.mp3")
+        old = MediaRef(MediaSource.LOCAL, path)
+        first = queue.add(old)
+        second = queue.add(old, allow_duplicate=True)
+        queue.jump(1)
+        indexed = MediaRef(MediaSource.LOCAL, path, stable_id="catalog-id")
+        wrong = MediaRef(MediaSource.LOCAL, str(tmp_path / "different.mp3"), stable_id=old.stable_id)
+        with pytest.raises(QueueError):
+            queue.bind_indexed_local(wrong, indexed)
+        with pytest.raises(QueueError):
+            queue.bind_indexed_local(wrong, MediaRef(MediaSource.LOCAL, wrong.original_uri, stable_id="bad"))
+        assert [item.media.stable_id for item in queue.items()] == [old.stable_id, old.stable_id]
+        queue.bind_indexed_local(old, indexed)
+        assert queue.current().queue_id == second.queue_id
+        assert [item.queue_id for item in queue.items()] == [first.queue_id, second.queue_id]
+        assert queue.playback_position(indexed.stable_id) == (2, 2)

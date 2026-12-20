@@ -166,7 +166,7 @@ def parse_search(tokens: list[str]) -> SearchRequest:
     if scope_flags:
         scope_index = scope_flags[0]
         if scope_index + 1 >= len(query):
-            raise ValueError("Search --in requires library, favs, blocked, queue, or playlist <name>")
+            raise ValueError("Search --in requires library, catalogue, favs, blocked, queue, or playlist <name>")
         raw_scope = query[scope_index + 1].casefold()
         aliases = {
             "catalogue": SearchScope.CATALOGUE,

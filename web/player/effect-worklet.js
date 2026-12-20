@@ -4,11 +4,11 @@ const impulse = [
   [.039,-.11,-.08], [.061,.09,.07], [.083,.07,-.05], [.112,-.05,.04],
   [.156,.035,.028], [.207,-.023,.02], [.267,.017,-.012], [.337,.01,.009],
 ];
-const nonEffectKeys = new Set(['chorus_rate','chorus_depth','delay_time','delay_repeats','room_size',
+const nonEffectKeys = new Set(['chorus_rate','chorus_depth','delay_time','delay_repeats','room_size','pan_rate',
   'convolve_size','reverb_decay','mix','retune_ms','tune_key','tune_notes','tune_scale','preserve_formants']);
 function audible(rack) {
   return rack.mix !== 0 && Object.entries(rack).some(([key,value]) =>
-    !nonEffectKeys.has(key) && (key === 'width' ? value !== 100 : value !== 0));
+    !nonEffectKeys.has(key) && !/^(low|mid|high|band)_/.test(key) && (key === 'width' ? value !== 100 : value !== 0));
 }
 
 class RadixFFT {
@@ -129,9 +129,60 @@ function scaleTarget(note,key,intervals) {
   return note-lower<=upper-note ? lower : upper;
 }
 
+// Same complementary crossover and stereo-linked RMS gain law as the native rack.
+// All buffers and coefficients are prepared outside the sample loop.
+class Multiband {
+  constructor(r) {
+    const pole=hz=>Math.exp(-2*Math.PI*Math.min(hz,.45*sampleRate)/sampleRate);
+    this.low=pole(r.low_split ?? 200);
+    this.high=pole(r.high_split ?? 3000);
+    this.detector=Math.exp(-1000/(sampleRate*(r.band_window ?? 10)));
+    this.release=12000/(sampleRate*(r.band_release ?? 150));
+    this.knee=r.band_knee ?? 6;
+    this.monitor=r.band_monitor || 0;
+    this.mix=r.multiband/100;
+    this.settings=['low','mid','high'].map(name=>({
+      threshold:r[name+'_threshold'] ?? -18,
+      slope:1-1/(r[name+'_ratio'] ?? 2),
+      trim:r[name+'_trim'] ?? 0,
+    }));
+    this.tails=new Float64Array(4);
+    this.bands=new Float64Array(6);
+    this.power=new Float64Array(3);
+    this.reduction=new Float64Array(3);
+  }
+  reset() {
+    this.tails.fill(0); this.power.fill(0); this.reduction.fill(0);
+  }
+  process(pair) {
+    const {tails,bands,power,reduction,knee,detector}=this;
+    for (let c=0;c<2;c++) {
+      const x=pair[c];
+      const bass=tails[c]=(1-this.low)*x+this.low*tails[c];
+      const body=tails[c+2]=(1-this.high)*x+this.high*tails[c+2];
+      bands[c]=bass; bands[c+2]=body-bass; bands[c+4]=x-body;
+    }
+    let left=0, right=0;
+    for (let i=0;i<3;i++) {
+      if (this.monitor && this.monitor!==i+1) continue;
+      const l=bands[2*i], r=bands[2*i+1];
+      const {threshold,slope,trim}=this.settings[i];
+      power[i]=.5*(1-detector)*(l*l+r*r)+detector*power[i];
+      const level=10*Math.log10(Math.max(1e-16,power[i]))-threshold;
+      const over=Math.abs(level)<knee/2 ? (level+knee/2)**2/(2*knee) : Math.max(0,level);
+      reduction[i]=Math.max(over*slope,reduction[i]-this.release);
+      const gain=10**((trim-reduction[i])/20);
+      left+=l*gain; right+=r*gain;
+    }
+    pair[0]+=(left-pair[0])*this.mix;
+    pair[1]+=(right-pair[1])*this.mix;
+  }
+}
+
 class EffectStage {
   constructor(config) {
     this.config = config;
+    this.multiband=config.multiband ? new Multiband(config) : null;
     this.length = Math.ceil(sampleRate * 1.36) + 2;
     this.history = [new Float32Array(this.length), new Float32Array(this.length)];
     const trackVoice=config.pitch || config.tune;
@@ -163,6 +214,7 @@ class EffectStage {
     for (const band of this.bands) band.mem.fill(0);
     this.voice?.fill(0);
     this.formants?.reset();
+    this.multiband?.reset();
     this.formantDry?.forEach(channel=>channel.fill(0));
     if (this.formants) {
       this.shapedHistory.forEach(channel=>channel.fill(0));
@@ -240,7 +292,11 @@ class EffectStage {
     const mix=(r.mix ?? 100)/100, gain=10**((r.gain ?? 0)/20);
     const interval=(r.delay_time ?? 225)/1000, repeats=(r.delay_repeats ?? 56)/100;
     const space=(r.room_size ?? 100)/100;
-    const width=(r.width ?? 100)/100;
+    const width=(r.width ?? 100)/100*(1-(r.swap || 0)/50);
+    const midGain=1-(r.center_cancel || 0)/100;
+    const clip=(r.soft_clip || 0)/100, knee=1-clip;
+    const balance=(r.balance || 0)/100, depth=(r.auto_pan || 0)/100;
+    const panSpeed=secs*(r.pan_rate ?? .5);
     const pair=this.pair ??= new Float64Array(2);
     const shifting=r.pitch || r.tune;
     for (let i=0;i<out[0].length;i++,this.pos++) {
@@ -361,10 +417,14 @@ class EffectStage {
         }
         pair[c]=x;
       }
+      this.multiband?.process(pair);
       const centre=(pair[0]+pair[1])/2;
+      const pan=depth ? Math.max(-1,Math.min(1,balance+depth*Math.sin(this.pos*panSpeed))) : balance;
       for (let ch=0;ch<out.length;ch++) {
         const dry=ch ? dryRight : dryLeft;
-        const wet=(centre+(pair[Math.min(ch,1)]-centre)*width)*gain;
+        let wet=(centre*midGain+(pair[Math.min(ch,1)]-centre)*width)*gain;
+        if (pan) wet*=1-Math.max(0,ch ? -pan : pan);
+        if (clip && Math.abs(wet)>knee) wet=Math.sign(wet)*(knee+clip*Math.tanh((Math.abs(wet)-knee)/clip));
         const result=Math.max(-1,Math.min(1,dry+(wet-dry)*mix));
         out[ch][i]=result;
         outputPeak=Math.max(outputPeak,Math.abs(result));
@@ -376,6 +436,125 @@ class EffectStage {
   }
 }
 
+// Local-file Pulse follows the monitor rack. The two prepared tables contain
+// cell values and first differences. The processor owns only live DSP state.
+class PulseInsert {
+  constructor(config,position) {
+    this.size=Math.ceil(sampleRate*12)+16; // Eight beats at 40 BPM, plus sinc guard.
+    this.left=new Float32Array(this.size);
+    this.right=new Float32Array(this.size);
+    this.ramp=Math.max(1,Math.round(.003*sampleRate));
+    this.dcDecay=Math.exp(-2*Math.PI*12/sampleRate);
+    this.request(config);
+    this.reset(position);
+  }
+  reset(position=0) {
+    this.position=Math.max(0,Math.round(position*sampleRate));
+    this.written=this.lastLag=this.fade=0;
+    this.lastGain=1;
+    this.tailL=this.tailR=this.biasL=this.biasR=0;
+    this.peakIn=this.peakOut=0;
+    this.current=this.next;
+    this.when=0;
+  }
+  request(config) {
+    const spb=sampleRate*60/config.bpm;
+    const grid=config.sync==='beat'?1:config.sync==='bar'?4:0;
+    const previous=this.current;
+    const changed=previous && (previous.timeSlot!==config.timeSlot || previous.volumeSlot!==config.volumeSlot);
+    const beat=this.position/spb-config.phase;
+    this.when=changed && grid ? Math.round((Math.ceil(beat/grid-1e-8)*grid+config.phase)*spb) : 0;
+    this.next={...config,spb,
+      shift:config.compensate?Math.round(config.attack*.0005*sampleRate/spb/config.beats*8192):0,
+      up:config.attack?1000/(sampleRate*config.attack):1,
+      down:config.release?1000/(sampleRate*config.release):1,
+      exponent:2**(2*config.tension)};
+  }
+  read(address,hi) {
+    const base=Math.floor(address), f=address-base, i=base%this.size;
+    if (!hi || !f) {
+      const j=(i+1)%this.size;
+      this.wetL=this.left[i]+f*(this.left[j]-this.left[i]);
+      this.wetR=this.right[i]+f*(this.right[j]-this.right[i]);
+      return;
+    }
+    let sum=0, l=0, r=0;
+    for (let tap=-3;tap<=4;tap++) {
+      const d=Math.PI*(f-tap);
+      const weight=Math.sin(d)*Math.sin(d*.25)*4/(d*d);
+      const j=Math.min(this.written,Math.max(0,base+tap))%this.size;
+      l+=weight*this.left[j];
+      r+=weight*this.right[j];
+      sum+=weight;
+    }
+    this.wetL=l/sum;
+    this.wetR=r/sum;
+  }
+  process(input,output) {
+    const right=input[1] || input[0];
+    // Match the native two-pass gain slew within each render quantum.
+    let rising=this.lastGain;
+    for (let i=0;i<output[0].length;i++,this.position++,this.written++) {
+      if (this.current!==this.next && this.position>=this.when) {
+        this.current=this.next;
+        rising=this.lastGain;
+      }
+      const c=this.current;
+      const l=input[0][i], r=right[i], index=this.written%this.size;
+      this.left[index]=l;
+      this.right[index]=r;
+      const cycle=(this.position/c.spb-c.phase)/c.beats;
+      this.phase=cycle-Math.floor(cycle);
+      const cell=this.phase*8192;
+      const j=Math.floor(cell)&8191, frac=cell-Math.floor(cell), offset=(j+c.shift)&8191;
+      let lag=Math.max(0,Math.min(8,c.time[offset]+frac*c.time[offset+8192]))*c.spb;
+      if (lag>this.written) lag=0;
+      if (lag) this.read(this.written-lag,c.hq);
+      else { this.wetL=l; this.wetR=r; }
+      const value=Math.max(0,Math.min(1,c.volume[j]+frac*c.volume[j+8192]));
+      const target=c.tension?value**c.exponent:value;
+      rising=Math.min(rising+c.up,target);
+      const level=Math.max(this.lastGain-c.down,rising);
+      const gain=1+(level-1)*c.volumeMix;
+      let a=(l+(this.wetL-l)*c.timeMix)*gain, b=(r+(this.wetR-r)*c.timeMix)*gain;
+      if (c.declick && (Math.abs(this.lastLag-lag)>Math.max(16,sampleRate*.0008) ||
+          Math.abs(this.lastGain-level)>.15)) {
+        this.anchorL=this.tailL;
+        this.anchorR=this.tailR;
+        this.fade=this.ramp;
+      }
+      if (!c.declick) this.fade=0;
+      if (this.fade>0) {
+        const mix=1-this.fade--/this.ramp;
+        a=this.anchorL+(a-this.anchorL)*mix;
+        b=this.anchorR+(b-this.anchorR)*mix;
+      }
+      this.lastLag=lag;
+      this.lastGain=level;
+      this.tailL=a;
+      this.tailR=b;
+      if (c.dc) {
+        this.biasL=this.dcDecay*this.biasL+(1-this.dcDecay)*a;
+        this.biasR=this.dcDecay*this.biasR+(1-this.dcDecay)*b;
+        a-=this.biasL;
+        b-=this.biasR;
+      } else this.biasL=this.biasR=0;
+      this.peakIn=Math.max(this.peakIn,Math.abs(l),Math.abs(r));
+      this.peakOut=Math.max(this.peakOut,Math.abs(a),Math.abs(b));
+      output[0][i]=Math.max(-1,Math.min(1,a));
+      if (output[1]) output[1][i]=Math.max(-1,Math.min(1,b));
+    }
+  }
+  meter() {
+    const c=this.current;
+    const reading={time:c.timeSlot+1,volume:c.volumeSlot+1,delay:this.lastLag/c.spb,
+      level:this.lastGain,phase:this.phase,pending:this.current!==this.next};
+    const result=[-1,this.peakIn,this.peakOut,null,null,reading];
+    this.peakIn=this.peakOut=0;
+    return result;
+  }
+}
+
 class MarianaEffects extends AudioWorkletProcessor {
   constructor() {
     super();
@@ -383,13 +562,24 @@ class MarianaEffects extends AudioWorkletProcessor {
     this.scratch=[new Float32Array(128),new Float32Array(128)];
     this.frames=0;
     this.port.onmessage=({data})=>{
+      if (data?.pulseTransport) {
+        this.pulsePaused=data.pulseTransport.paused;
+        if (!this.pulsePaused) this.pulse?.reset(data.pulseTransport.position);
+        return;
+      }
       if (data==='reset') {
+        this.pulse?.reset();
         for (const item of this.stages) {
           item.stage.stateReset();
           item.inputPeak=item.outputPeak=0;
         }
         this.frames=0;
       } else {
+        if (data?.pulse) {
+          if (this.pulse) this.pulse.request(data.pulse);
+          else this.pulse=new PulseInsert(data.pulse,data.position ?? 0);
+          this.pulsePaused=Boolean(data.paused);
+        } else this.pulse=null;
         const layers=Array.isArray(data?.layers) ? data.layers.slice(0,4) : [{rack:data || {}}];
         // Unchanged stages retain their delay tails when another stage is edited.
         const previous=[...this.stages];
@@ -407,7 +597,8 @@ class MarianaEffects extends AudioWorkletProcessor {
     let input=inputs[0];
     const output=outputs[0];
     if (!input?.length || !output?.length) return true;
-    if (!this.stages.length) {
+    const pulse=this.pulsePaused?null:this.pulse;
+    if (!this.stages.length && !pulse) {
       output.forEach((channel,index)=>channel.set(input[index] || input[0]));
       return true;
     }
@@ -419,17 +610,23 @@ class MarianaEffects extends AudioWorkletProcessor {
     const meters=publish ? [] : null;
     this.stages.forEach((item,position)=>{
       const {stage,index}=item;
-      const target=position===this.stages.length-1 ? output : this.scratch;
+      const target=!pulse && position===this.stages.length-1 ? output : this.scratch;
       stage.process(input,target);
       input=target;
       item.inputPeak=Math.max(item.inputPeak,stage.inputPeak);
       item.outputPeak=Math.max(item.outputPeak,stage.outputPeak);
       if (meters) {
         const voice=stage.config.tune ? [stage.tuning,stage.correction] : null;
-        meters.push([index,item.inputPeak,item.outputPeak,voice]);
+        const meter=[index,item.inputPeak,item.outputPeak,voice];
+        if (stage.multiband) meter.push(Array.from(stage.multiband.reduction));
+        meters.push(meter);
         item.inputPeak=item.outputPeak=0;
       }
     });
+    if (pulse) {
+      pulse.process(input,output);
+      if (meters) meters.push(pulse.meter());
+    }
     if (meters) { this.port.postMessage({meters}); this.frames=0; }
     return true;
   }

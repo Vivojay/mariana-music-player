@@ -106,7 +106,7 @@ def test_rendered_strudel_preview_is_verified_then_uses_ephemeral_local_playback
     supervisor.play.side_effect = failure
     monkeypatch.setattr(main.vas, "supervisor", supervisor)
     monkeypatch.setattr(main, "_queued_local_item", lambda _path: (None, None))
-    monkeypatch.setattr(main, "_indexed_local_playback_media", lambda media: media)
+    monkeypatch.setattr(main, "_indexed_local_playback_media", lambda media, *, queued=False: media)
     monkeypatch.setattr(main, "_ensure_media_playable", lambda _media: None)
     monkeypatch.setattr(main.vas, "set_media", lambda **_kwargs: None)
     monkeypatch.setattr(main.vas, "current_media", None)

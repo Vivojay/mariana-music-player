@@ -9,6 +9,8 @@ Mariana starts with the microphone off. Choose the source that you want in the r
 | A multi-person jam heard in a browser tab | **Microphone studio → Record a jam with other performers** on a desktop browser with tab-audio sharing | A stereo audio mix of the selected tab and your microphone. |
 | A performance on the portable DJ decks | Use the master recording control in the DJ panel | The deck master output. |
 
+For a seven-second voice command with a review step, use `speech listen vosk --temporary` to keep the audio in memory, or choose Whisper or Canary for recognition through a temporary file. Normal requests save the recording. See [Review one spoken request](VOICE_NEXT.md) for setup, rehearsal, confirmation and retention.
+
 ## Try the native recorder
 
 In the Mariana prompt, including the TUI command editor or Electron terminal, enter `speech record`, say a sentence, and enter `speech stop`. The result gives the path to a mono, 16 kHz PCM WAV under Mariana's `speech` state directory. Each take gets its own filename. Listen to it in the player or use `speech share` to open the system browser handoff. To make a separate copy, use a new destination name.

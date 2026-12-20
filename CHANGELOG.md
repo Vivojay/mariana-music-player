@@ -2,6 +2,11 @@
 
 ## Unreleased platform work
 
+- Added Pulse bank previews, pinned curves, MIDI input and effect comparisons to Flow.
+- Shared waveform calculations across views and added background Mixxx prompt recovery.
+- Bounded paired video retries and added recent listener and artist plays, collaboration totals, local voice previews and read-only audio reference services.
+- Reconciled playback, configuration, installer and download behavior with the regression checks in [the Studio tracker](docs/EIGHT_TASKS.md).
+
 Native and portable media forwarding, named listener workspaces, paired CLI completion and source/error display, recording advisories, artist wall articles, DJ beat-grid controls, catalog edition validation and unified release metadata. The Windows-tested crossfade and Strudel handoff fixes are included. [Features, evidence and outstanding releases](docs/MEDIA_PLATFORM_PLAN.md)
 
 ## Unreleased

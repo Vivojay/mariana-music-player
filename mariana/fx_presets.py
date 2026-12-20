@@ -16,15 +16,22 @@ CHOICES = {
     "tune_key": NOTES,
     "tune_scale": tuple(SCALES),
     "preserve_formants": ("off", "on"),
+    "band_monitor": ("all", "low", "mid", "high"),
 }
 CHOICE_ALIASES = {
     "tune_key": {"db": 1, "eb": 3, "gb": 6, "ab": 8, "bb": 10,
                  "cb": 11, "b#": 0, "e#": 5, "fb": 4},
     "tune_scale": {"natural-minor": 2, "aeolian": 2, "ionian": 1},
     "preserve_formants": {"true": 1, "false": 0},
+    "band_monitor": {"mix": 0, "bass": 1, "treble": 3},
 }
-UNITS = {"pitch": "st", "formant": "st", "retune_ms": "ms", "gain": "dB",
+UNITS = {"pitch": "st", "formant": "st", "retune_ms": "ms", "gain": "dB", "pan_rate": "Hz",
          "chorus_rate": "Hz", "chorus_depth": "ms", "delay_time": "ms", "reverb_decay": "s"}
+
+BAND_NAMES = ("low", "mid", "high")
+UNITS.update({"low_split": "Hz", "high_split": "Hz", "band_window": "ms", "band_release": "ms",
+              "band_knee": "dB", **{f"{band}_{knob}": unit for band in BAND_NAMES
+                                   for knob, unit in (("threshold", "dB"), ("ratio", ":1"), ("trim", "dB"))}})
 
 AMOUNTS = (
     "chorus", "delay", "room", "drive", "tremolo", "robot", "deess", "tune",
@@ -44,6 +51,21 @@ CONTROLS = {
     "room_size": (25, 210, 100),
     "reverb_decay": (.15, 8, 1.8),
     "convolve_size": (25, 200, 100),
+    "balance": (-100, 100, 0),
+    "auto_pan": (0, 100, 0),
+    "pan_rate": (.05, 12, .5),
+    "center_cancel": (0, 100, 0),
+    "swap": (0, 100, 0),
+    "soft_clip": (0, 100, 0),
+    "multiband": (0, 100, 0),
+    "low_split": (40, 800, 200),
+    "high_split": (1000, 12000, 3000),
+    "band_window": (1, 100, 10),
+    "band_release": (10, 2000, 150),
+    "band_knee": (0, 24, 6),
+    **{f"{band}_{knob}": bounds for band in BAND_NAMES for knob, bounds in (
+        ("threshold", (-60, 0, -18)), ("ratio", (1, 20, 2)), ("trim", (-24, 12, 0)),
+    )},
     "width": (0, 175, 100),
     "mix": (0, 100, 100),
     "gain": (-24, 6, 0),
@@ -58,6 +80,34 @@ PRESET_GROUPS = {
         "mono-check": {"width": 0},
         "side-tame": {"width": 72},
         "wide-stereo": {"width": 135, "gain": -2},
+    },
+    "Stereo and dynamics": {
+        "swap-speakers": {"swap": 100},
+        "side-solo": {"center_cancel": 100},
+        "backing-bed": {"center_cancel": 75, "room": 12},
+        "bias-left": {"balance": -50},
+        "bias-right": {"balance": 50},
+        "slow-orbit": {"auto_pan": 80, "pan_rate": .18},
+        "ping-pong-pan": {"auto_pan": 100, "pan_rate": 2, "delay": 34, "delay_time": 250},
+        "rotor": {"auto_pan": 94, "pan_rate": 6.8, "tremolo": 30},
+        "soft-peak": {"soft_clip": 90},
+        "crushed-bus": {"soft_clip": 98, "drive": 34, "mix": 60},
+    },
+    "Multiband dynamics": {
+        "glue-bus": {"multiband": 72, "mid_ratio": 1.4, "high_ratio": 1.6, "band_knee": 12, "band_release": 260},
+        "low-guard": {"multiband": 100, "low_split": 150, "low_threshold": -27, "low_ratio": 5,
+                      "mid_ratio": 1, "high_ratio": 1, "band_window": 4},
+        "presence-tame": {"multiband": 100, "low_ratio": 1, "mid_threshold": -25, "mid_ratio": 3,
+                          "high_ratio": 1, "low_split": 480, "high_split": 4500},
+        "bright-tame": {"multiband": 100, "low_ratio": 1, "mid_ratio": 1, "high_threshold": -38,
+                        "high_ratio": 6, "high_split": 4600, "band_window": 2, "band_release": 70},
+        "parallel-punch": {"multiband": 42, "low_ratio": 4, "mid_ratio": 6, "high_ratio": 3,
+                           "low_trim": 3, "mid_trim": 4, "high_trim": 2, "band_window": 18, "band_release": 90},
+        "smile-eq": {"multiband": 100, "low_ratio": 1, "mid_ratio": 1, "high_ratio": 1,
+                     "low_trim": 2, "mid_trim": -3, "high_trim": 2, "gain": -2},
+        "bass-check": {"multiband": 100, "band_monitor": 1, "low_ratio": 1},
+        "mid-check": {"multiband": 100, "band_monitor": 2, "mid_ratio": 1},
+        "treble-check": {"multiband": 100, "band_monitor": 3, "high_ratio": 1},
     },
     "Rooms and reflections": {
         "vocal-booth": {"deess": 65, "room": 13},

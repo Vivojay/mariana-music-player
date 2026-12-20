@@ -235,11 +235,37 @@ def test_download_rejects_empty_output_and_reports_process_errors(tmp_path: Path
         download_media("https://example.test/audio", tmp_path / "song.mp3")
 
 
-@pytest.mark.parametrize("stderr", [None, "text", "bytes"])
+@pytest.mark.parametrize("stream", [
+    "https://listener:secret-pass@media.test/audio.mp3?signature=private-token",
+    "https://media.test:99999/path",
+    "https://[broken/path",
+    "https://media.test/audio\nAuthorization: private-token",
+])
+def test_rejects_invalid_transport_before_processing(tmp_path, monkeypatch, stream):
+    def unexpected(*_args, **_kwargs):
+        pytest.fail("invalid URL reached the download backend")
+
+    monkeypatch.setattr("mariana.download._uses_extractor", unexpected)
+    monkeypatch.setattr("mariana.download.subprocess.run", unexpected)
+    with pytest.raises(DownloadError, match="valid HTTP") as error:
+        download_media(stream, tmp_path / "song.mp3")
+    rendered = "".join(traceback.format_exception(error.value))
+    assert all(value not in rendered for value in ("listener", "secret-pass", "private-token"))
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("stderr", [None, "text", "bytes", "oserror"])
 def test_ffmpeg_download_error_hides_private_transport_in_messages_and_tracebacks(tmp_path, monkeypatch, stderr):
-    stream = "https://listener:secret-pass@media.test/audio.mp3?signature=private-token&unusual=private-value#fragment"
+    stream = "https://media.test/audio.mp3?signature=private-token&unusual=private-value#fragment"
+    attempted = []
+
     def reject(command, **_kwargs):
-        detail = f"HTTP 403 while opening {stream}"
+        attempted.append(command[command.index("-i") + 1])
+        Path(command[-1]).write_bytes(b"partial")
+        redirect = stream.replace("media.test", "listener:secret-pass@redirect.test")
+        detail = f"HTTP 403 while opening {redirect}\nAuthorization: Bearer private-header"
+        if stderr == "oserror":
+            raise OSError(detail)
         if stderr == "bytes":
             detail = detail.encode()
         elif stderr is None:
@@ -253,11 +279,17 @@ def test_ffmpeg_download_error_hides_private_transport_in_messages_and_traceback
         download_media(stream, tmp_path / "song.mp3")
 
     rendered = "".join(traceback.format_exception(error.value))
-    for private in ("listener", "secret-pass", "private-token", "private-value", "#fragment"):
+    assert attempted == [stream]
+    for private in ("listener", "secret-pass", "private-token", "private-value", "#fragment",
+                    "private-header", ".partial.mp3", "redirect.test"):
         assert private not in str(error.value)
         assert private not in rendered
     assert "query omitted" in str(error.value)
     assert "media.test/audio.mp3" in str(error.value)
+    if stderr in ("bytes", "text"):
+        assert "HTTP 403" in str(error.value)
+    elif stderr is None:
+        assert "exit status 1" in str(error.value)
     assert not list(tmp_path.iterdir())
 
 

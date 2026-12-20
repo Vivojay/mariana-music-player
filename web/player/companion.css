@@ -206,7 +206,7 @@ body[data-mode=flow] #native-controls {
   border-block: .38rem solid transparent;
   border-inline-start: .56rem solid currentColor;
 }
-#native-play-pause[data-playing=true]::before { width: .6rem; height: .8rem; border: solid currentColor; border-width: 0 .19rem; }
+#native-play-pause[data-glyph=pause]::before { width: .6rem; height: .8rem; border: solid currentColor; border-width: 0 .19rem; }
 .skip-icon { position: relative; }
 .skip-icon::after { content: ""; position: absolute; left: 1px; top: -.38rem; height: .76rem; border-right: 2px solid currentColor; }
 button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
@@ -347,3 +347,34 @@ button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
   #pairing, .player-cover { grid-template-columns: 1fr; }
   #native-flow-nav button[aria-current=page], .top nav button[aria-pressed=true] { outline: 2px solid Highlight; outline-offset: -3px; }
 }
+
+#picture-output {
+  grid-column: 1 / -1;
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: .8rem;
+  overflow: hidden;
+  margin-bottom: .75rem;
+}
+#picture-viewport { overflow: hidden; line-height: 0; background: #090f16; }
+#picture-output:fullscreen #picture-viewport { display: flex; flex: 1; min-height: 0; }
+#picture-frames { position: absolute; pointer-events: none; }
+#picture-options { padding: 0 .75rem .75rem; }
+#picture-options summary { cursor: pointer; font-weight: 600; }
+#picture-options fieldset { border: 0; padding: .5rem 0 0; margin: 0; min-width: 0; }
+#picture-options legend { padding: .7rem 0 0; }
+#picture-options legend, #picture-track-info { color: var(--muted); font-size: .9rem; }
+#picture-options fieldset, #picture-options label, #picture-options [role=group] {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
+}
+#picture-options [hidden] { display: none; }
+#picture-options select { min-width: 0; max-width: 100%; }
+#picture-options [role=group] { flex: 1 1 21rem; padding: .45rem 0; }
+#picture-options output { font-variant-numeric: tabular-nums; }
+#picture-output:fullscreen #picture-options { overflow: auto; max-height: 40vh; }
+#picture-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .75rem; padding: .75rem; }
+#picture-status { margin-inline-end: auto; color: var(--muted); }
+#picture-output:fullscreen { display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+#picture-output:fullscreen #controller-picture { flex: 1; min-height: 0; max-height: none; object-fit: contain; }
+#picture-output:fullscreen #picture-caption { overflow: auto; max-height: 25vh; }

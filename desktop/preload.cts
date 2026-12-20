@@ -34,6 +34,7 @@ const api: MarianaDesktopApi = {
   backend: {
     snapshot: () => ipcRenderer.invoke('backend:snapshot'),
     startQueue: () => ipcRenderer.invoke('backend:start-queue'),
+    applyTheme: (args) => ipcRenderer.invoke('backend:theme-apply', args),
     homepageMedia: (id) => ipcRenderer.invoke('backend:homepage-media', id),
     findPage: (line, offset) => ipcRenderer.invoke('backend:find-page',line,offset),
     findAction: (line, number, key, intent) => ipcRenderer.invoke('backend:find-action',line,number,key,intent),
@@ -55,6 +56,7 @@ const api: MarianaDesktopApi = {
     mediaStudio: (intent) => ipcRenderer.invoke('backend:media-studio', intent),
     chapterLike: (mediaId, start, liked) => ipcRenderer.invoke('backend:chapter-like', mediaId, start, liked),
     languageText: (id,ticket,target,start) => ipcRenderer.invoke('backend:lyric-language',id,ticket,target,start),
+    studio: (kind) => ipcRenderer.invoke('backend:studio', kind),
     pulse: (request) => ipcRenderer.invoke('backend:pulse', request),
     playerStage: (mediaId, intent) => ipcRenderer.invoke('backend:player-stage', mediaId, intent),
     streamTimes: (mediaId, offset) => ipcRenderer.invoke('backend:stream-times', mediaId, offset),

@@ -20,6 +20,7 @@ import math
 import sys
 import threading
 import time
+from contextvars import ContextVar
 from dataclasses import replace
 from functools import lru_cache
 from typing import TYPE_CHECKING, TypedDict, cast
@@ -143,7 +144,7 @@ from mariana.chapters import normalize_chapters
 from mariana.canonical_media import find_canonical_media, find_duplicate_favorites
 from mariana.command_catalog import serialize_command_catalog
 from mariana.effect_studio import EffectStudio
-from mariana.extractor_urls import extractor_command, youtube_recording_id
+from mariana.extractor_urls import extractor_command, is_web_media_url, youtube_recording_id
 from mariana.equalizer import EqualizerService, command_intent as equalizer_command_intent
 from mariana.focus_mode import (
     FirebaseFocusTransport,
@@ -175,7 +176,7 @@ from mariana.database import MarianaDatabase
 from mariana.desktop_control import DesktopControl
 from mariana.discovery import DiscoverySelection
 from mariana.entertainment_catalog import BY_ID as ENTERTAINMENT_ENTRIES
-from mariana.entertainment_catalog import CatalogueReader
+from mariana.entertainment_catalog import CatalogueReader, catalogue_details, search_catalogue
 from mariana.download import DownloadError, download_media, prepare_download_target
 from mariana.download_jobs import DownloadJobError, DownloadManager
 from mariana.desktop_downloads import DesktopDownloads
@@ -654,6 +655,7 @@ AUTOPLAY_ENABLED = bool(SETTINGS.get('playback', {}).get('autoplay', True))
 TOOLCHAIN = ToolchainManager(RUNTIME_PATHS)
 DATABASE = MarianaDatabase(RUNTIME_PATHS.database)
 DATABASE.migrate_legacy_play_counts(RUNTIME_PATHS.user_data)
+from mariana import listening_xp, paired_picture, studio_jobs, studio_view, voice_actions
 from mariana.stream_engagement import StreamEngagement, describe_streams
 STREAM_TIME = StreamEngagement(DATABASE, SAMPLE_RATE)
 from mariana.chapter_likes import ChapterLikes
@@ -872,8 +874,15 @@ FX = EffectStudio(lambda: vas.controller, lambda: _video_executable('ffmpeg'),
                   notify=lambda view: DESKTOP_CONTROL.emit('fx-pulse', {'view': view}))
 EQUALIZER = EqualizerService(lambda: vas.controller.equalizer, SETTINGS.get('equalizer'), _persist_equalizer_configuration)
 DESKTOP_CONTROL = DesktopControl()
+
+
+def _emit_lyrics(payload: dict[str, object], target: DesktopControl = DESKTOP_CONTROL) -> None:
+    # A delayed resolver result belongs to the desktop that created this service.
+    target.emit('lyrics', payload)
+
+
 TIMED_LYRICS = LyricsPresentationService(
-    IDENTITY, database=DATABASE, on_change=lambda payload: DESKTOP_CONTROL.emit('lyrics', payload),
+    IDENTITY, database=DATABASE, on_change=_emit_lyrics,
     permitted=lambda media: not _is_media_blocked(media),
     snapshot=lambda: vas.controller.snapshot(),
 )
@@ -933,14 +942,17 @@ def _video_executable(name):
 
 
 CLI_VIDEO = CliVideoWindow(
-    video_status=lambda: VIDEO.host_status(), cache=RUNTIME_PATHS.state('cache', 'video'),
+    video_status=lambda: VIDEO.host_status(include_clock=True), cache=RUNTIME_PATHS.state('cache', 'video'),
     ffmpeg=lambda: _video_executable('ffmpeg'), on_close=_cli_picture_closed, allowed=_cli_video_allowed,
 )
 VIDEO = LocalVideo(
     RUNTIME_PATHS.state('cache', 'video'), lambda: vas.controller.snapshot(),
     _publish_video_state,
-    resolve_video=lambda media, resolved: vas.controller.resolvers.resolve_video(media, resolved),
-    enabled=lambda: DESKTOP_CONTROL.enabled or CLI_VIDEO.is_open,
+    resolve_video=lambda media, resolved: vas.controller.resolvers.resolve_video(
+        media, resolved, terminal_picture=not DESKTOP_CONTROL.enabled),
+    download_folder=lambda: _download_destination(),
+    local_viewer=lambda: "electron" if DESKTOP_CONTROL.enabled else "cli",
+    enabled=lambda: paired_picture.browser() is None and (DESKTOP_CONTROL.enabled or CLI_VIDEO.is_open),
     executable=_video_executable,
     youtube_cache_settings=SETTINGS.get('youtube video cache') if isinstance(SETTINGS.get('youtube video cache'), dict) else None,
     caption_preferences=CaptionPreferences(SETTINGS.get('captions'), _persist_caption_configuration),
@@ -961,7 +973,7 @@ def _connect_video_controller() -> None:
     def video_changed(media, resolved):
         if vas.controller is controller and _PRESENTATION_OBSERVER_GENERATION is generation:
             mode = VIDEO.activate(media, resolved)
-            if media is None or not _cli_video_allowed():
+            if paired_picture.browser() is not None or media is None or not _cli_video_allowed():
                 return
             if DESKTOP_CONTROL.enabled:
                 if mode == 'video' or (mode == 'auto' and VIDEO.auto_open_local(media)):
@@ -1436,7 +1448,7 @@ def reload_sounds(quick_load = True, full = False):
         indexed_paths = LIBRARY.paths()
         if indexed_paths:
             _sound_files = indexed_paths
-        elif SOUND_CACHE_PATH.is_file():
+        elif SOUND_CACHE_PATH.is_file() and not RUNTIME_PATHS.library_file.is_file():
             with SOUND_CACHE_PATH.open(encoding="utf-8") as fp:
                 _sound_files = json.load(fp)
 
@@ -1967,8 +1979,8 @@ def _library_media(index):
     return media
 
 
-def _indexed_local_playback_media(media):
-    """Attach trusted library metadata for local playback presentation only."""
+def _indexed_local_playback_media(media, *, queued=False):
+    """Resolve catalog metadata and migrate existing queue occurrences only when requested."""
     if media is None or media.source != MediaSource.LOCAL:
         return media
     info = LIBRARY.info(media.original_uri)
@@ -1992,7 +2004,7 @@ def _indexed_local_playback_media(media):
         MediaChapter.from_dict(item)
         for item in normalize_chapters(metadata.get('chapters'), media.duration or metadata.get('duration'))
     ]
-    return MediaRef(
+    indexed = MediaRef(
         MediaSource.LOCAL,
         canonical_path,
         stable_id=library_id,
@@ -2005,6 +2017,9 @@ def _indexed_local_playback_media(media):
         capabilities=media.capabilities,
         chapters=chapters,
     )
+    if queued and indexed.stable_id != media.stable_id:
+        QUEUE.bind_indexed_local(media, indexed)
+    return indexed
 
 
 def _media_for_local_match(media):
@@ -2087,9 +2102,9 @@ def _show_local_copy_hint(media):
     return result
 
 
-def _play_queue_item(item):
-    global currentsong, current_media_type, isplaying, currentsong_length
-    media = item.media
+def _start_queue_item(item):
+    media = _indexed_local_playback_media(item.media, queued=True)
+    item.media = media
     _ensure_media_playable(media)
     items = QUEUE.items()
     position = next((index for index, queued in enumerate(items) if queued.queue_id == item.queue_id), -1)
@@ -2105,29 +2120,40 @@ def _play_queue_item(item):
         and media.album
         and any(neighbor.album == media.album and neighbor.artist == media.artist for neighbor in neighbors)
     )
-    try:
-        if media.source == MediaSource.LOCAL:
-            play_local_default_player(media.original_uri, _songindex=None, is_queue=True, media=media)
-        else:
-            vas.supervisor.play(media, origin='automatic')
-            _set_current_media_state(media)
-            _record_queue_history(media)
-            _show_local_copy_hint(media)
-    except Exception:
-        playback_diagnostics.record(2, 'queue.play_failed')
-        RECOMMENDER.record_event(media, 'failure')
-        action = QUEUE.mark_failure(item.queue_id)
-        if action == 'retry':
-            playback_diagnostics.record(2, 'queue.retry')
-            return _play_queue_item(item)
-        if action == 'skip':
-            playback_diagnostics.record(2, 'queue.skip_failed')
-            next_item = _advance_queue_to_playable()
-            if next_item:
-                return _play_queue_item(next_item)
-        raise
-    _record_successful_start(media)
-    _prefetch_after(item)
+    if media.source == MediaSource.LOCAL:
+        play_local_default_player(media.original_uri, _songindex=None, is_queue=True, media=media)
+    else:
+        vas.supervisor.play(media, origin='automatic')
+        _set_current_media_state(media)
+        _record_queue_history(media)
+        _show_local_copy_hint(media)
+
+
+def _play_queue_item(item):
+    skipped = set()
+    while True:
+        try:
+            _start_queue_item(item)
+        except PlaybackBlockedError:
+            raise
+        except Exception:
+            playback_diagnostics.record(2, 'queue.play_failed')
+            RECOMMENDER.record_event(item.media, 'failure')
+            action = QUEUE.mark_failure(item.queue_id)
+            if action == 'retry':
+                playback_diagnostics.record(2, 'queue.retry')
+                continue
+            if action == 'skip':
+                playback_diagnostics.record(2, 'queue.skip_failed')
+                skipped.add(item.queue_id)
+                next_item = _advance_queue_to_playable()
+                if next_item is not None and next_item.queue_id not in skipped:
+                    item = next_item
+                    continue
+            raise
+        _record_successful_start(item.media)
+        _prefetch_after(item)
+        return
 
 
 def _set_current_media_state(media):
@@ -2181,7 +2207,7 @@ def _prefetch_after(item):
             _autofill_preview = (item.queue_id, media.stable_id)
         else:
             return
-        vas.controller.prefetch(_indexed_local_playback_media(media) or media)
+        vas.controller.prefetch(_indexed_local_playback_media(media, queued=candidate is not None) or media)
     except Exception:
         playback_diagnostics.record(3, 'queue.prefetch_unavailable')
 
@@ -2775,7 +2801,8 @@ def queue_command(arguments):
             if len(arguments) < 2:
                 raise QueueError('Usage: queue add <media>')
             position, value = None, ' '.join(arguments[1:])
-        item = QUEUE.add(_media_from_argument(value), position=position)
+        selected = _indexed_local_playback_media(_media_from_argument(value), queued=True)
+        item = QUEUE.add(selected, position=position)
         RECOMMENDER.record_event(item.media, 'manual_queue', candidate=Candidate(item.media))
         IPrint(f'Queued: {item.media.title or item.media.original_uri}', visible=visible)
     elif operation == 'remove':
@@ -4056,7 +4083,7 @@ def download_media_link_command(arguments):
     yes, values = _command_flag(values, '--yes')
     if len(values) not in (1, 2, 3):
         raise DownloadError(
-            'Usage: download-ml <current|URL> [mp3|flac|wav|m4a|opus] [output path] [--yes]'
+            'Usage: download-ml <current|URL> [mp3|flac|wav|m4a|opus|mp4|mkv] [output path] [--yes]'
         )
     media_url = values[0]
     output_format = values[1].lower() if len(values) >= 2 else 'mp3'
@@ -4075,10 +4102,11 @@ def download_media_link_command(arguments):
 
 
 def _current_youtube_media():
-    if current_media_type == 0 and isinstance(currentsong, (tuple, list)) and len(currentsong) > 1:
-        return MediaRef(MediaSource.YOUTUBE, str(currentsong[1]), title=str(currentsong[0]))
     media = vas.controller.snapshot().media
     if media is None:
+        # Older backends can expose a (title, page URL, stream URL) tuple only.
+        if current_media_type == 0 and isinstance(currentsong, (tuple, list)) and len(currentsong) > 1:
+            return MediaRef(MediaSource.YOUTUBE, str(currentsong[1]), title=str(currentsong[0]))
         raise DownloadJobError('No media is currently active')
     if media.source == MediaSource.LOCAL:
         raise DownloadJobError('The active track is already stored locally and will not be downloaded again')
@@ -4185,6 +4213,34 @@ def _download_album_job(reference, values, *, quality, destination, yes):
         missing_only=missing_only,
         output_targets=output_targets,
     )
+
+
+def download_video_command(arguments):
+    assume_yes, values = _confirmation_bypass(arguments)
+    if len(values) > 1:
+        raise DownloadJobError('Usage: download-yv [YouTube URL] [y|yes|--yes]')
+
+    media = None if values else _current_youtube_media()
+    page = media.original_uri if media is not None else values[0]
+    video_id = id_if_url_is_of_yt_format(page)
+    if not video_id or not re.fullmatch(r'[A-Za-z0-9_-]{11}', video_id):
+        raise DownloadJobError('Invalid YouTube URL for video download. Use a YouTube recording link.')
+    url = f'https://www.youtube.com/watch?v={video_id}'
+    label = media.title if media is not None and media.title else url
+    if not assume_yes:
+        answer = input(f'Download YouTube video "{label}"? (y/N): ').strip().casefold()
+        while answer not in {'', 'y', 'yes', 'n', 'no'}:
+            answer = input('Please enter yes or no: ').strip().casefold()
+        if answer not in {'y', 'yes'}:
+            IPrint('Video download cancelled.', visible=visible)
+            return
+
+    SAY(visible=visible, display_message='YouTube video download started in this Mariana session.',
+        log_message='Download confirmed and initiated', log_priority=3)
+    start_youtube_download({
+        'SETTINGS': SETTINGS, 'SYSTEM_SETTINGS': SYSTEM_SETTINGS, 'media_urls': url,
+        'typ': 1, 'quality': None, 'make_separate_mariana_dl_dir': None, 'dry_run': False,
+    })
 
 
 def download_audio_command(arguments):
@@ -4775,7 +4831,8 @@ def youtube_auth_command(arguments, *, for_retry=False):
     operation = arguments[0].lower() if arguments else 'status'
     current = youtube_browser_profile()
     if operation == 'status':
-        message = f'YouTube browser profile: {current or "not configured (anonymous access)"}'
+        message = ('YouTube browser profile configured.' if current else
+                   'YouTube browser profile not configured (anonymous access).')
         IPrint(message, visible=visible)
         return current
     if operation in {'set', 'signin'}:
@@ -4822,7 +4879,7 @@ def youtube_auth_command(arguments, *, for_retry=False):
             )
     elif profile:
         IPrint(
-            f'YouTube browser profile set to {profile}. Cookies are read by yt-dlp only during YouTube commands.',
+            'YouTube browser profile configured. Cookies are read by yt-dlp only during YouTube commands.',
             visible=visible,
         )
     else:
@@ -4966,8 +5023,8 @@ def radio_command(arguments):
             f'peak={vas.controller.live_true_peak_dbtp:g} dBTP; LRA={vas.controller.live_lra:g}',
             visible=visible,
         )
-    elif operation == 'credentials' and len(arguments) >= 3:
-        action = arguments[1].lower()
+    elif operation == 'credentials':
+        action = arguments[1].lower() if len(arguments) > 1 else ''
         values = list(arguments[2:])
         yes = False
         if action == 'delete':
@@ -6090,6 +6147,10 @@ def _advanced_scoped_search(request):
 
 def advanced_search_command(tokens):
     request = parse_search(tokens)
+    if request.scope == SearchScope.CATALOGUE:
+        if request.action != SearchAction.LIST or request.mode != SearchMode.ALL:
+            raise ValueError('Use find --in catalogue to list sources. Choose playback separately.')
+        return _search_entertainment_catalogue(list(request.query), request.limit)
     if request.scope != SearchScope.LIBRARY:
         return _advanced_scoped_search(request)
     results = _find_library_matches(request)
@@ -6632,8 +6693,89 @@ def _persist_playback_event_configuration(
     return PLAYBACK_EVENTS.status()
 
 
+def player_volume_command(arguments, *, native_terminal=False):
+    """Amplification requires an explicit decision at the standalone host prompt."""
+    global cached_volume
+    if not arguments:
+        IPrint(f'}}}} {cached_volume * 100:g} %', visible=visible)
+        return cached_volume
+    if (len(arguments) != 1 or not re.fullmatch(r'[0-9]{1,3}', arguments[0])
+            or int(arguments[0]) > 200):
+        raise ValueError('Use volume with a whole percentage from 0 to 100, or up to 200 at the host prompt.')
+    percent = int(arguments[0])
+    if percent > 100:
+        if (not native_terminal or not visible or DESKTOP_CONTROL.enabled or paired_picture.browser() is not None
+                or _WEB_SESSION_GATE.locked()):
+            raise ValueError('Volume above 100% requires the standalone host prompt.')
+        if not _confirm_action(f'Amplifying to {percent}% can cause clipping or distortion. Continue?'):
+            IPrint(f'Volume unchanged at {cached_volume * 100:g}%', visible=visible)
+            return cached_volume
+    try:
+        rejected = vas.player.audio_set_volume(percent) == -1
+    except Exception:
+        raise ValueError('The playback device rejected this volume.') from None
+    if rejected:
+        raise ValueError('The playback device rejected this volume.')
+    cached_volume = percent / 100
+    return cached_volume
+
+
 def streams_command(arguments):
     try:
+        if arguments and arguments[0] in {'xp', 'artists'}:
+            if len(arguments) == 1:
+                scores = listening_xp.totals(STREAM_TIME)
+            elif len(arguments) == 2 and arguments[1] in {'1d', '7d', '30d'}:
+                scores = listening_xp.totals(STREAM_TIME, periods=True)['periods'][arguments[1]]
+                duration = "24 hours" if arguments[1] == "1d" else arguments[1][:-1] + " days"
+                IPrint(f"Plays started in the last {duration}", visible=visible)
+            else:
+                raise ValueError('Use streams xp or streams artists with optional 1d, 7d or 30d.')
+            if scores.get('collaborationPlays', 0):
+                IPrint(f"Collaborations · {scores['collaborationPlays']} plays · "
+                       f"{scores['collaborationSeconds']/3600:.2f} h included in profile", visible=visible)
+            IPrint(f"Profile · {scores['seconds']/3600:.2f} h · {scores['xp']} XP", visible=visible)
+            if arguments[0] == 'artists':
+                if scores.get('artistCount', 0) > len(scores['artists']):
+                    IPrint(f"Top {len(scores['artists'])} of {scores['artistCount']} artists · "
+                           f"{scores['identifiedArtistCount']} identified across all plays", visible=visible)
+                for row in scores['artists']:
+                    name = ''.join(c for c in row['name'] if c.isprintable())
+                    plays = ""
+                    if "plays" in row:
+                        unit = "play" if row["plays"] == 1 else "plays"
+                        plays = f" · {row['plays']} {unit}"
+                    if row.get("collaborationPlays"):
+                        plays += f" ({row['collaborationPlays']} with other artists)"
+                    IPrint(f"{name} · {row['seconds']/3600:.2f} h · {row['xp']} XP{plays}", visible=visible)
+            return
+        if arguments and arguments[0] in {'share-xp', 'withdraw-xp', 'global', 'leaders', 'shared-xp', 'preview-plays', 'share-plays'}:
+            if paired_picture.browser() is not None or _WEB_SESSION_GATE.locked():
+                raise ValueError('Use the shared artist ledger from a standalone host terminal only.')
+            if arguments == ['leaders']:
+                result = listening_xp.leaders(STREAM_TIME)
+            elif arguments == ['shared-xp']:
+                result = listening_xp.shared_xp()
+            elif arguments == ['preview-plays']:
+                result = listening_xp.preview_plays(STREAM_TIME)
+            elif arguments == ['share-plays', 'confirm']:
+                result = listening_xp.share_plays(STREAM_TIME)
+            elif arguments == ['share-xp', 'confirm']:
+                result = listening_xp.contribute(STREAM_TIME)
+            elif arguments == ['withdraw-xp', 'confirm']:
+                result = listening_xp.withdraw()
+            elif arguments[0] == 'global' and len(arguments) == 2:
+                result = listening_xp.artist_total(arguments[1])
+            else:
+                raise ValueError('Use streams leaders, streams global ARTIST-UUID, streams shared-xp, streams preview-plays, streams share-plays confirm, streams share-xp confirm or streams withdraw-xp confirm.')
+            IPrint(result, visible=visible)
+            return
+        if arguments == ['export-xp']:
+            if paired_picture.browser() is not None:
+                raise ValueError('Export from the host only.')
+            path = listening_xp.export_xp(STREAM_TIME, RUNTIME_PATHS.state('artist-xp'))
+            IPrint(f'Private artist totals saved to {path}. Nothing was sent.', visible=visible)
+            return
         for line in describe_streams(STREAM_TIME, arguments, vas.controller.snapshot().media, _library_media):
             IPrint(line, visible=visible)
     except SQLiteError:
@@ -6856,6 +6998,21 @@ def _install_and_resume(app, label, resume):
         plan = external_app_install_plan(app)
         read = hooks.read if hooks else (host.prompt if host is not None else input)
         locations = review_install(plan, label, read)
+        if app == 'mixxx' and locations is not None and not _MIX_FOREGROUND.get():
+            def install():
+                job = studio_jobs.mixxx
+                job.checkpoint()
+                job.phase('install')
+                executable = install_reviewed_app(plan, job.progress, job.ask, locations)
+                job.checkpoint()
+                if executable is None:
+                    return 'Mixxx setup cancelled.'
+                return resume(executable)
+
+            result = studio_jobs.mixxx.start(install, grace=0, cancellable=True)
+            if hooks:
+                hooks.finish('Mixxx setup submitted. Check dj mixxx jobs.', ok=True)
+            return result
         executable = install_reviewed_app(plan, progress, read, locations) if locations is not None else None
         if executable is not None:
             progress(f'{label} is ready. Continuing the command…')
@@ -6875,24 +7032,109 @@ def _install_and_resume(app, label, resume):
     return result
 
 
-def dj_command(arguments):
+_MIX_FOREGROUND = ContextVar('mixxx_foreground', default=False)
+
+
+def dj_command(arguments, *, native_terminal=False):
     global _DJ_SESSION
+    mix_words = [word.casefold() for word in arguments]
+    if mix_words == ['mixxx', 'jobs']:
+        result = studio_jobs.mixxx.status(private=paired_picture.browser() is None)
+        IPrint(result, visible=visible)
+        return result
+    if mix_words in (['mixxx', 'continue'], ['mixxx', 'cancel']):
+        if not native_terminal or not visible or paired_picture.browser() is not None:
+            raise ValueError('Review setup decisions at the native terminal.')
+        result = studio_jobs.mixxx.respond(input if mix_words[1] == 'continue' else None)
+        IPrint(result, visible=visible)
+        return result
+    if mix_words[:1] == ['mixxx'] and studio_jobs.mixxx.active():
+        IPrint('A Mixxx operation is running. Try dj mixxx jobs.', visible=visible)
+        return 'A Mixxx operation is running.'
+    if mix_words == ['mixxx', 'external', 'foreground']:
+        if not native_terminal or paired_picture.browser() is not None:
+            raise ValueError('Use the native terminal for source review.')
+        token = _MIX_FOREGROUND.set(True)
+        try:
+            return dj_command(['mixxx', 'external'], native_terminal=True)
+        finally:
+            _MIX_FOREGROUND.reset(token)
+    if mix_words[:2] == ['mixxx', 'midi']:
+        if not native_terminal or not visible or paired_picture.browser() is not None:
+            raise ValueError('Run dj mixxx midi from the native terminal.')
+        from mariana import mixxx_control as bridge
+        from mariana import mixxx_setup
+        from mariana.external_app_setup import find_external_app
+
+        words = mix_words[2:]
+        if words in (['setup'], ['setup', 'background']):
+            job = studio_jobs.mixxx
+            deferred = words == ['setup', 'background']
+            approval = 'Start the Windows MIDI wizard and allow it to add the Mariana mapping?'
+
+            def configure_midi():
+                job.phase('midi')
+                job.checkpoint()
+                if deferred and not mixxx_setup._ask(job.ask, approval):
+                    raise studio_jobs.SetupCancelled
+                job.checkpoint()
+                return mixxx_setup.setup(find_external_app('mixxx'), job.ask, job.progress)
+
+            if deferred and sys.platform != 'win32':
+                raise ValueError('The standalone MIDI wizard requires Windows.')
+            if deferred:
+                result = job.start(configure_midi, grace=0, cancellable=True)
+            else:
+                result = job.start(configure_midi) if mixxx_setup._ask(input, approval) else 'MIDI setup cancelled.'
+        elif words == ['status']:
+            def read_midi():
+                studio_jobs.mixxx.phase('feedback')
+                return bridge.midi_command(words)
+
+            result = studio_jobs.mixxx.start(read_midi)
+        else:
+            result = bridge.midi_command(words)
+        IPrint(result, visible=visible)
+        return result
     external = [word.casefold() for word in arguments[:2]] == ['mixxx', 'external']
-    if external and len(arguments) != 2:
+    background = mix_words == ['mixxx', 'external', 'background'] or (
+        mix_words == ['mixxx', 'external'] and native_terminal and not _MIX_FOREGROUND.get()
+    )
+    if background and (not native_terminal or not visible or paired_picture.browser() is not None):
+        raise ValueError('Use the native terminal for background Mixxx setup.')
+    if external and len(arguments) != 2 and not background:
         raise ValueError('Use dj mixxx external with no additional arguments.')
     if not external and len(arguments) > 1 and arguments[0].casefold() == 'mixxx':
-        from mariana.mixxx_companion import connect, require_companion
+        from mariana.mixxx_companion import connect, ensure_ready, require_companion
         from mariana.mixxx_control import command as mixxx_control
 
         verb = arguments[1].casefold()
-        if verb in {'state', 'status', 'deck', 'mixer', 'fx', 'record', 'play', 'pause', 'cue', 'crossfader', 'volume'}:
-            connect()
+        origin = paired_picture.browser()
+        if origin is not None and verb in {'state', 'status'}:
+            if mix_words[1:] not in (['state'], ['status'], ['state', 'json']):
+                raise ValueError('Use dj mixxx state [json] or dj mixxx status.')
+            # Follow the same approval and revocation checks as the paired Studio tab.
+            code, view = origin.request('studio-decks', origin.token, {}, [])
+            if code != 200:
+                raise ValueError('Deck state unavailable. Check Studio permissions or retry the request.')
+            if mix_words[-1] == 'json':
+                result = json.dumps(view, ensure_ascii=False, allow_nan=False)
+            else:
+                result = 'Mixxx · ' + view['setup']
+                for row in view['decks']:
+                    transport = 'playing' if row['playing'] else 'paused' if row['track_loaded'] else 'empty'
+                    result += f"\nDeck {'ABCD'[row['deck'] - 1]} · {transport}"
+            IPrint(result, visible=visible)
+            return result
+        live = verb in {'state', 'status', 'deck', 'mixer', 'fx', 'record', 'play', 'pause', 'cue', 'crossfader', 'volume'}
+        if live:
+            ensure_ready()
         if arguments[1].casefold() == 'receive':
             from mariana.mixxx_deck_controls import loaded_path
 
             if len(arguments) != 4 or arguments[3].casefold() not in ('a', 'b'):
                 raise ValueError('Use dj mixxx receive <Mixxx deck A–D> <Mariana deck A|B>.')
-            connect()
+            ensure_ready()
             return dj_command(['load', arguments[3], str(loaded_path(arguments[2]))])
 
         if arguments[1].casefold() == 'load':
@@ -6908,14 +7150,14 @@ def dj_command(arguments):
             if media is None or media.source != MediaSource.LOCAL:
                 raise ValueError('Choose a local audio file, the current local track, or a local library index.')
             _ensure_media_playable(media)
-            connect()
+            ensure_ready()
             result = load(arguments[2], Path(media.original_uri))
             IPrint(result, visible=visible)
             return result
 
         mixxx_arguments = [word.casefold() for word in arguments[1:]]
         if mixxx_arguments in (['setup'], ['setup', 'companion']):
-            result = connect()
+            result = studio_jobs.mixxx.start(connect, grace=0, cancellable=True)
         elif mixxx_arguments in (['audio', 'repair'], ['audio', 'restore']):
             from mariana.install_prompt_context import current_install_prompt
             from mariana.terminal_io import current_session
@@ -6928,6 +7170,10 @@ def dj_command(arguments):
             progress = hooks.progress if hooks else lambda message: print(message, flush=True)
 
             result = mixxx_control(arguments[1:], executable=require_companion(), read=read, progress=progress)
+        elif live and (native_terminal or origin is not None):
+            from mariana.mixxx_live_load import live_control
+
+            result = live_control(arguments[1:])
         else:
             result = mixxx_control(arguments[1:])
         IPrint(result, visible=visible)
@@ -6947,7 +7193,9 @@ def dj_command(arguments):
             raise ValueError('Choose a local audio file, loaded local track or local library index.')
         _ensure_media_playable(media)
         arguments = [*arguments[:2], media.original_uri]
-    if external:
+    if background:
+        result = _DJ_SESSION.open_external_background()
+    elif external:
         from mariana.external_app_setup import MissingExternalApp
 
         try:
@@ -6955,7 +7203,7 @@ def dj_command(arguments):
         except MissingExternalApp as missing:
             result = _install_and_resume(missing.app, 'Mixxx', _DJ_SESSION.open_external_mixxx)
     elif len(arguments) == 1 and arguments[0].casefold() == 'mixxx':
-        result = _DJ_SESSION.open_mixxx()
+        result = studio_jobs.mixxx.start(_DJ_SESSION.open_mixxx)
     else:
         result = _DJ_SESSION.command(arguments)
     IPrint(result, visible=visible)
@@ -6967,6 +7215,38 @@ SPEECH = SpeechCapture(RUNTIME_PATHS.state('speech'))
 
 
 def speech_command(arguments):
+    if paired_picture.browser() is not None and arguments and arguments[0].casefold() in {
+        'start', 'record', 'stop', 'canary', 'whisper', 'suggest', 'confirm', 'review', 'cancel', 'listen',
+        'models', 'preview',
+    }:
+        raise ValueError('Microphone and voice actions require the native host.')
+    if arguments and arguments[0].casefold() in {'start', 'record'}:
+        voice_actions.assistant.handle('cancel', None, None, None)
+    if arguments and arguments[0].casefold() == 'preview':
+        message = voice_actions.assistant.preview(' '.join(arguments[1:]), vas.controller.snapshot().session_id)
+        IPrint(message, visible=visible)
+        return message
+    if len(arguments) > 1 and arguments[0].casefold() == 'actions':
+        message = voice_actions.search_actions(' '.join(arguments[1:]))
+        IPrint(message, visible=visible)
+        return message
+    if arguments and arguments[0].casefold() == 'listen':
+        if len(arguments) not in {2, 3} or (len(arguments) == 3 and arguments[2] != '--temporary'):
+            raise ValueError('Use speech listen vosk|canary|whisper [--temporary].')
+        flags = {'temporary': True} if len(arguments) == 3 else {}
+        message = voice_actions.assistant.listen(SPEECH, arguments[1].casefold(), vas.controller.snapshot().session_id, **flags)
+        IPrint(message, visible=visible)
+        return message
+    if len(arguments) == 2 and arguments[0] == 'confirm':
+        message = voice_actions.assistant.handle('confirm', SPEECH.take, vas.controller.snapshot().session_id,
+                                                 process, preview_id=arguments[1])
+        IPrint(message, visible=visible)
+        return message
+    if len(arguments) == 1 and arguments[0] in {'actions', 'suggest', 'canary', 'whisper', 'confirm', 'review', 'cancel', 'models'}:
+        message = voice_actions.assistant.handle(arguments[0], SPEECH.take,
+                                                  vas.controller.snapshot().session_id, process)
+        IPrint(message, visible=visible)
+        return message
     if arguments and arguments[0].casefold() == 'transcribe':
         from mariana.terminal_io import current_session
         from mariana.transcription import parse_request, transcribe
@@ -7771,6 +8051,21 @@ def _print_home_summary(projection, *, startup=False):
     IPrint('home full · all entries    home status · settings', visible=visible)
 
 
+def _search_entertainment_catalogue(arguments, limit=None):
+    """List only bundled sources. Browsing never starts playback or requests a feed."""
+    entries = search_catalogue(arguments)
+    if limit is not None:
+        entries = entries[:limit]
+    if not entries:
+        IPrint('No bundled programmes or stations matched.', visible=visible)
+        return []
+    IPrint(tbl([(entry.id, entry.title, entry.publisher, entry.language, entry.category)
+                for entry in entries], headers=('ID', 'Title', 'Provider', 'Language', 'Category'),
+               tablefmt='plain'), visible=visible)
+    IPrint('Use home details <ID> for source information and playback commands.', visible=visible)
+    return entries
+
+
 def home_command(arguments):
     """Show/configure the local-first homepage without conflating network consent."""
     normalized = [value.casefold() for value in arguments]
@@ -7779,6 +8074,14 @@ def home_command(arguments):
         DESKTOP_CONTROL.emit('homepage', {**projection, 'open_requested': True})
         _print_home_summary(projection)
         return projection
+    if normalized[0] == 'search':
+        return _search_entertainment_catalogue(arguments[1:])
+    if normalized[0] == 'details':
+        if len(normalized) != 2:
+            raise ValueError('Usage: home details <ID>')
+        details = catalogue_details(normalized[1])
+        IPrint(json.dumps(details, indent=2, ensure_ascii=False), visible=visible)
+        return details
     if normalized == ['full']:
         projection = HOMEPAGE.snapshot()
         _print_homepage(projection)
@@ -7832,7 +8135,7 @@ def home_command(arguments):
         IPrint('Homepage discovery refresh started in the background.', visible=visible)
         return HOMEPAGE.snapshot()
     raise ValueError(
-        'Usage: home [full|status|sources [query]|picks [query]|pick|choices|versions|play|queue|cancel|'
+        'Usage: home [full|status|search [query]|details <ID>|sources [query]|picks [query]|pick|choices|versions|play|queue|cancel|'
         'enable|disable|refresh|online enable|online disable]'
     )
 
@@ -7947,6 +8250,17 @@ def thumb_command(arguments):
 THEME_PRESETS = {key: value['name'] for key, value in THEME_PALETTES.items()}
 
 
+def _save_theme(arguments):
+    # Both callers hold the settings lock until the new palette has been published.
+    updated = change_theme(SETTINGS.get('appearance', {}), arguments)
+    save_user_settings({**SETTINGS, 'appearance': updated}, RUNTIME_PATHS.settings)
+    SETTINGS['appearance'] = updated
+    current = active_theme(updated)
+    colors = saved_colors(updated, current)
+    DESKTOP_CONTROL.emit('theme', {'name': current, **({'colors': colors} if colors else {})})
+    return current
+
+
 def theme_command(arguments):
     operation = arguments[0].casefold() if arguments else 'current'
     with _SETTINGS_WRITE_LOCK:
@@ -7965,13 +8279,7 @@ def theme_command(arguments):
                 IPrint(tbl([(f'{group}.{key}', value) for key, value in palette[group].items()],
                            tablefmt='plain'), visible=visible)
             return current
-        updated = change_theme(appearance, arguments)
-        # Persist a complete candidate before publishing it to concurrent readers.
-        save_user_settings({**SETTINGS, 'appearance': updated}, RUNTIME_PATHS.settings)
-        SETTINGS['appearance'] = updated
-        current = active_theme(updated)
-        colors = saved_colors(updated, current)
-        DESKTOP_CONTROL.emit('theme', {'name': current, **({'colors': colors} if colors else {})})
+        current = _save_theme(arguments)
     IPrint(f'Theme changed to {THEME_PRESETS[current]}', visible=visible)
     return current
 
@@ -7989,6 +8297,19 @@ def _cached_local_library_rows(paths, _refresh_interval):
 
 def _local_library_rows():
     return _cached_local_library_rows(tuple(_sound_files), int(time.monotonic()) // 5)
+
+
+def _paired_studio_view(kind):
+    """Read only the local service requested by an approved controller."""
+    if kind == 'broadcast':
+        status = BROADCASTER.snapshot()
+        return {'state': status.state.value, 'codec': status.codec, 'bitrate_kbps': status.bitrate_kbps,
+                'dropped_blocks': status.dropped_blocks, 'reconnects': status.reconnects}
+    if kind == 'sleep':
+        return SLEEP_TIMER.status().to_dict()
+    if kind == 'crossfade':
+        return _crossfade_projection()
+    return studio_view.studio_view(kind, FX, STREAM_TIME)
 
 
 def web_session_command(arguments):
@@ -8102,10 +8423,11 @@ def web_session_command(arguments):
         COMMAND_BUSY.clear()
         return serve_session(
             assets=RUNTIME_PATHS.resource('web', 'player'), catalog=serialize_command_catalog(include_compatibility=True),
+            studio_view=_paired_studio_view,
             project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control, lyrics_projection=shared_lyrics,
             dispatch_local=lambda command: dispatch(command, native_terminal=True),
             value_provider=make_value_provider(sys.modules[__name__]),
-            palette=lambda: resolved_theme(SETTINGS.get('appearance', {}))['chrome'],
+            palette=lambda: resolved_theme(SETTINGS.get('appearance', {})),
             view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output,
             homepage=lambda share: browser_homepage(HOMEPAGE, share, DISCOVERY),
             home_selection_id=lambda: DISCOVERY.snapshot().get('item_id'),
@@ -8529,6 +8851,14 @@ def media_command(arguments, *, native_terminal=False):
         'listen', 'start', 'status', 'stop', 'cancel',
     }:
         return _adhoc_identification_command(arguments[1:])
+    if operation == 'video-cache':
+        if len(arguments) != 2 or arguments[1].casefold() not in {'status', 'clear'}:
+            raise ValueError('Usage: media video-cache status|clear')
+        stats = VIDEO.cache_status(clear=arguments[1].casefold() == 'clear')
+        IPrint(f"Picture cache: {stats['cached_bytes']:,} of {stats['limit_bytes']:,} bytes"
+               f" | fetched {stats['downloaded_bytes']:,} | read ahead {stats['prefetched_bytes']:,}"
+               f" | reused {stats['reused_bytes']:,}", visible=visible)
+        return stats
     if operation == 'advisory':
         tail = arguments[1:]
         if tail and tail[0].casefold() == 'set':
@@ -8561,10 +8891,9 @@ def media_command(arguments, *, native_terminal=False):
                 IPrint(f'Local copy found: library item {result.library_index} - {label}', visible=visible)
             confidence = result.confidence.value if result.confidence else 'Strong match'
             IPrint(f'Confidence: {confidence}', visible=visible)
+            IPrint(f'Use "library info {result.library_id}" for this file. Its path is in canonical_path.', visible=visible)
             if result.library_index is None:
                 IPrint('Run "reload" to update library numbers, then try again.', visible=visible)
-            else:
-                IPrint(f'Use "path {result.library_index}" to reveal its local path.', visible=visible)
         elif result.status == LocalMatchStatus.AMBIGUOUS:
             IPrint('Multiple strong local candidates exist; no match was selected.', visible=visible)
         elif result.status == LocalMatchStatus.UNSUPPORTED:
@@ -8903,6 +9232,18 @@ def _desktop_control_request(action: str, payload: dict[str, object]) -> dict[st
         'homepage.open', 'autocomplete.catalog',
     }:
         return {'ok': False, 'error': 'Session replay owns playback; use session stop before other controls'}
+    if action == 'studio.read':
+        kind = payload.get('kind')
+        if payload == {'kind': 'voice'}:
+            return {'ok': True, 'studio': voice_actions.assistant.view(
+                SPEECH.take, vas.controller.snapshot().session_id, youtube_configured=bool(youtube_browser_profile())
+            )}
+        if set(payload) == {'kind'} and isinstance(kind, str) and kind in studio_view.VIEWS:
+            try:
+                return {'ok': True, 'studio': studio_view.studio_view(kind, FX, STREAM_TIME)}
+            except (ValueError, OSError, SQLiteError):
+                pass
+        return {'ok': False, 'error': 'Studio view unavailable.'}
     if action == 'playback.pulse':
         return _apply_desktop_control_request(action, payload)
     try:
@@ -9076,6 +9417,21 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
             except ValueError as exc:
                 return {'ok': False, 'error': str(exc)}
         return stage_info(snap, ONLINE_PREFETCH, mode, intent, getattr(vas.controller, 'ffmpeg_bin', None))
+    if action == 'theme.apply':
+        args = payload.get('args')
+        if (set(payload) != {'args'} or not isinstance(args, list) or len(args) not in (1, 3)
+                or any(not isinstance(word, str) or len(word) > 64 for word in args)
+                or (len(args) == 1 and args[0] not in {*THEME_PALETTES, 'reset'})
+                or (len(args) == 3 and args[0] != 'color')
+                or not FOCUS_MODE.allows_command(['theme', *args])):
+            return {'ok': False, 'error': 'Choose a valid theme setting.'}
+        try:
+            with _SETTINGS_WRITE_LOCK:
+                name = _save_theme(args)
+                return {'ok': True, 'name': name, 'colors': saved_colors(SETTINGS['appearance'], name)}
+        except (OSError, ValueError):
+            return {'ok': False, 'error': 'Could not save this theme.'}
+
     if action == 'homepage.media':
         return _home_media(payload.get('item_id'))
     if action == 'chapter.like':
@@ -9992,6 +10348,9 @@ def captions_command(parameters: list[str]) -> None:
     action = parameters[0].casefold() if parameters else 'status'
     snapshot = vas.controller.snapshot()
     try:
+        if (origin := paired_picture.browser()) is not None:
+            IPrint(paired_picture.caption_command(origin, parameters), visible=visible)
+            return
         if (not parameters) or (action in {'status', 'show'} and len(parameters) == 1):
             state = cast(dict[str, object], VIDEO.status()['captions'])
         elif action == 'tracks' and len(parameters) == 1:
@@ -10079,17 +10438,20 @@ def avsync_command(parameters: list[str]) -> None:
     action = parameters[0].casefold() if parameters else 'status'
     snapshot = vas.controller.snapshot()
     try:
+        origin = paired_picture.browser()
+        target = VIDEO if origin is None else paired_picture.active(origin)[0].player
         if (not parameters) or (action == 'status' and len(parameters) == 1):
-            state = VIDEO.status()
+            state = target.status()
         elif action == 'reset' and len(parameters) == 1:
-            state = VIDEO.configure_audio_offset(0, expected_media=snapshot.media)
+            state = target.configure_audio_offset(0, expected_media=snapshot.media)
         elif action in {'set', 'shift'} and len(parameters) == 2 and re.fullmatch(r'[+-]?\d{1,5}', parameters[1]):
-            state = VIDEO.configure_audio_offset(
+            state = target.configure_audio_offset(
                 int(parameters[1]), relative=action == 'shift', expected_media=snapshot.media,
             )
         else:
             raise VideoUnavailable(usage)
-        DESKTOP_CONTROL.emit('video', VIDEO.host_status())
+        if origin is None:
+            DESKTOP_CONTROL.emit('video', VIDEO.host_status())
         offset_value = state.get('audio_offset_ms')
         if type(offset_value) is not int:
             raise VideoUnavailable('Video synchronization status is unavailable')
@@ -10126,6 +10488,14 @@ def _status_progress_bar(percent: float | None, width: int = 20) -> str | None:
     return f"[{'#' * completed}{'-' * (width - completed)}]"
 
 
+def _status_diagnostic(status: PlaybackStatusProjection) -> str:
+    if not status.safe_error:
+        return ''
+    if status.state != 'failed' and status.safe_error == 'Audio output reported: output underflow':
+        return 'Audio warning: output buffer underrun'
+    return f'Error: {status.safe_error}'
+
+
 def _status_summary(status: PlaybackStatusProjection, *, detailed: bool = False) -> str:
     """Format status without exposing transport or resolver details."""
     parts = []
@@ -10152,8 +10522,8 @@ def _status_summary(status: PlaybackStatusProjection, *, detailed: bool = False)
         parts.append(f'queue {status.queue_position}/{status.queue_count}')
     if detailed or status.live or status.duration_seconds is None:
         parts.append('seekable' if status.seekable else 'nonseekable')
-    if status.safe_error:
-        parts.append(f'Error: {status.safe_error}')
+    if diagnostic := _status_diagnostic(status):
+        parts.append(diagnostic)
     return ' | '.join(parts)
 
 
@@ -10227,8 +10597,8 @@ def _playback_status_lines(
             f'{chapter_label} '
             f'({_status_time(status.chapter.start_time)}-{_status_time(status.chapter.end_time)})'
         )
-    if status.safe_error:
-        lines.append(f'Error: {status.safe_error}')
+    if diagnostic := _status_diagnostic(status):
+        lines.append(diagnostic)
     return lines
 
 
@@ -10655,6 +11025,18 @@ def navigation_command(command, arguments):
     raise ValueError(f'Unsupported navigation collection: {request.scope.value}')
 
 
+def _queue_preview_title(media):
+    fallback = None
+    if media.source == MediaSource.LOCAL:
+        path = Path(media.original_uri)
+        try:
+            if path.is_file():
+                fallback = path.stem
+        except OSError:
+            pass
+    return _blocked_label(_media_display_label(media, fallback), media)
+
+
 def _navigate_active_queue(command, offset):
     """Preview or play a queue-relative item when queue and playback agree."""
     current = QUEUE.current()
@@ -10695,10 +11077,7 @@ def _navigate_active_queue(command, offset):
     position_label = f'queue {target_position + 1}/{len(items)}'
     if library_index != 'N/A':
         position_label += f' (library #{library_index})'
-    title = _blocked_label(
-        _media_display_label(target.media),
-        target.media,
-    )
+    title = _queue_preview_title(target.media)
     IPrint(
         f'@{command[0]} {colored.fg("light_red")}{position_label}'
         f'{colored.fg("aquamarine_3")} | {title}{colored.attr("reset")}',
@@ -10714,6 +11093,7 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
 
     selected_path = None
     missing_file = False
+    audio_started = False
     try:
         selected_path = Path(songpath[0] if isinstance(songpath, list) else songpath)
         if not selected_path.is_file():
@@ -10726,19 +11106,23 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
             QUEUE.jump(queue_position)
         if media is None:
             media = MediaRef(MediaSource.LOCAL, str(selected_path.resolve()))
-        media = _indexed_local_playback_media(media)
+        if is_queue or (queue_item is not None and queue_item.media.stable_id == media.stable_id):
+            media = _indexed_local_playback_media(media, queued=True)
+        else:
+            media = _indexed_local_playback_media(media)
         _ensure_media_playable(media)
         vas.set_media(_type='local', localpath=songpath)
         # Preserve the library/queue stable ID through decoder completion.
         vas.current_media = media
         if media is not None:
-            VIDEO.expect(media, presentation)
+            _expect_video(media, presentation)
         if verified_duration is None:
             vas.media_player(action='play')
         else:
             # This WAV has already been opened and verified. The supervisor returns after
             # the decoder buffers and the controller accepts the audio output.
             vas.supervisor.play(media, probe=False, origin='cli')
+        audio_started = True
         _finish_cli_video_request(media, presentation)
         vas.player.audio_set_volume(int(cached_volume*100))
 
@@ -10822,8 +11206,11 @@ def play_local_default_player(songpath, _songindex, is_queue=False, media=None, 
         advice = 'The file is missing or unavailable. Check it and refresh the library.' if missing_file else (
             'Check the file and audio output, or choose another track.'
         )
+        message = f'Failed to play selected track “{title}”. {advice}'
+        if is_queue and not audio_started:
+            raise PlaybackError(message) from error
         SAY(visible=visible,
-            display_message=f'Failed to play selected track “{title}”. {advice}',
+            display_message=message,
             log_message=f'Local playback failed ({type(error).__name__})',
             log_priority=2,)
 
@@ -11063,6 +11450,11 @@ class _PresentationOptions(TypedDict, total=False):
 
 
 def _request_current_picture(media, mode):
+    if (origin := paired_picture.browser()) is not None:
+        return paired_picture.show(origin, RUNTIME_PATHS.state('cache', 'paired-video'),
+                                   lambda: vas.controller.snapshot(), _video_executable, media, mode,
+                                   resolve_video=lambda item, resolved: vas.controller.resolvers.resolve_video(
+                                       item, resolved, terminal_picture=False))
     if DESKTOP_CONTROL.enabled:
         state = VIDEO.request(mode, expected_media=media)
         DESKTOP_CONTROL.emit('video', VIDEO.host_status())
@@ -11096,7 +11488,26 @@ def _request_current_picture(media, mode):
         return VIDEO.request(mode, expected_media=media)
 
 
+def _expect_video(media, presentation):
+    if paired_picture.browser() is None:
+        VIDEO.expect(media, presentation)
+    else:
+        VIDEO.expect(media, presentation, controller_only=True)
+
+
 def _finish_cli_video_request(media, presentation):
+    if (origin := paired_picture.browser()) is not None:
+        automatic = (presentation in (None, 'auto') and media is not None
+                     and media.source == MediaSource.LOCAL and media.resolver_data.get('has_video_track') is True)
+        try:
+            if presentation == 'video' or automatic:
+                _request_current_picture(media, 'video')
+            elif origin.picture:
+                _request_current_picture(media, 'audio')
+        except VideoUnavailable as error:
+            # The audio decoder has already committed. Keep the play result intact.
+            IPrint(str(error), visible=visible)
+        return
     if presentation not in {'audio', 'video'} or DESKTOP_CONTROL.enabled:
         return
     if presentation == 'audio' and not CLI_VIDEO.is_open:
@@ -11130,7 +11541,8 @@ def local_play_commands(commandslist, _command=False):
                 active = vas.controller.snapshot().media
                 if active is None:
                     raise VideoUnavailable('No current media')
-                VIDEO.expect(active, mode)
+                if paired_picture.browser() is None:
+                    VIDEO.expect(active, mode)
                 _request_current_picture(active, mode or 'auto')
                 IPrint(f"Requested {mode or 'automatic'} presentation for the current recording.", visible=visible)
                 return
@@ -11289,13 +11701,15 @@ def song_seek(timeval=None, rel_val=None, *, start_playing=False, respect_region
                                     respect_region_start=respect_region_start)
             else:
                 vas.player.set_time(int(target * 1000))
+        except Exception:
+            return None
+        try:
             media = vas.controller.snapshot().media
             if media:
                 RECOMMENDER.record_event(media, 'seek', context={'target': target})
-            return True
         except Exception:
-            return None
-            # raise # TODO - remove all "raise"d exceptions?
+            playback_diagnostics.record(2, 'seek.history_write_failed')
+        return True
 
     elif not rel_val:
         SAY(visible=visible, display_message="Error: Can't seek in this audio",
@@ -11515,7 +11929,7 @@ def play_vas_media(media_url, single_video = None, media_name = None,
 
         # VAS Media Play
         if prepared_media is not None:
-            VIDEO.expect(prepared_media, presentation)
+            _expect_video(prepared_media, presentation)
         vas.media_player(action='play')
         if youtube_identity is not None:
             # Playback resolution populates the title on this request's MediaRef.
@@ -11969,6 +12383,9 @@ def video_command(arguments):
     """Open the separate video window, close it, or inspect video readiness."""
     operation = arguments[0].casefold() if arguments else 'status'
     usage = 'Usage: video [open|close|status|filter|detect]'
+    origin = paired_picture.browser()
+    if operation == 'detect' and origin is not None:
+        raise VideoUnavailable('Object detection belongs to the native terminal window.')
     if operation == 'detect':
         option = arguments[1].casefold() if len(arguments) > 1 else 'status'
         if DESKTOP_CONTROL.enabled:
@@ -11996,14 +12413,15 @@ def video_command(arguments):
         IPrint(messages[state], visible=visible)
         return {'detector': state}
     if operation == 'filter':
-        if len(arguments) <= 2 and (len(arguments) == 1 or arguments[1].casefold() == 'status'):
-            effect = VIDEO.status()['filter']
-        elif len(arguments) == 2 and arguments[1].casefold() == 'list':
+        if len(arguments) == 2 and arguments[1].casefold() == 'list':
             label = ', '.join(VIDEO_FILTERS)
             IPrint(label, visible=visible)
             return label
+        target = VIDEO if origin is None else paired_picture.active(origin)[0].player
+        if len(arguments) <= 2 and (len(arguments) == 1 or arguments[1].casefold() == 'status'):
+            effect = target.status()['filter']
         elif len(arguments) in {2, 3}:
-            effect = VIDEO.configure_filter(arguments[1], arguments[2] if len(arguments) == 3 else None)['filter']
+            effect = target.configure_filter(arguments[1], arguments[2] if len(arguments) == 3 else None)['filter']
         else:
             raise ValueError('Usage: video filter [list|status|preset] [threshold]')
         label = VIDEO_FILTERS[effect['preset']]['label']
@@ -12013,19 +12431,40 @@ def video_command(arguments):
         return effect
     if operation not in {'open', 'close', 'status'} or len(arguments) > 1:
         raise ValueError(usage)
+    if operation == 'status' and (origin := paired_picture.browser()) is not None:
+        state = paired_picture.status(origin)
+        IPrint(f'Controller video · {state}', visible=visible)
+        return {'state': state}
     if operation == 'status':
         state = VIDEO.status()
         if not DESKTOP_CONTROL.enabled:
             state = {**state, 'window': CLI_VIDEO.status()}
+        window = state.get('window', {})
+        measures = []
+        if window.get('revision') == state.get('revision'):
+            for key, label, unit in [('first_frame_ms', 'first picture', ' ms'),
+                                     ('last_seek_ms', 'seek to picture', ' ms'), ('stalls', 'picture stalls', ''),
+                                     ('decoder_starts', 'picture decoder starts', '')]:
+                if key in window:
+                    measures.append(f"{label} {window[key]}{unit}")
         IPrint(
             f"Video: {state['state']}"
             + (f" | {state['stage']} ({state.get('elapsed_seconds', 0)}s)" if state.get('stage') else '')
+            + (f" | picture {state['picture_height']}p" if state.get('picture_height') else '')
             + (f" | window {state['window']['state']}" if 'window' in state else '')
             + (f" | {state['error']}" if state.get('error') else '')
             + (f" | {state['window']['error']}" if state.get('window', {}).get('error') else '')
-            + (f" | {state['media_id'][:8]}" if state.get('media_id') else ''),
+            + (f" | {state['media_id'][:8]}" if state.get('media_id') else '')
+            + ''.join(f' | {measure}' for measure in measures),
             visible=visible,
         )
+        return state
+    if paired_picture.browser() is not None:
+        media = vas.controller.snapshot().media
+        if operation == 'open':
+            _ensure_media_playable(media)
+        state = _request_current_picture(media, 'video' if operation == 'open' else 'audio')
+        IPrint('Opening video in this controller.' if operation == 'open' else 'Controller picture closed.', visible=visible)
         return state
     if operation == 'open':
         snapshot = vas.controller.snapshot()
@@ -12409,7 +12848,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             'tone': tone_command,
             'speech': speech_command,
             'karaoke': karaoke_command,
-            'dj': dj_command,
+            'dj': lambda values: dj_command(values, native_terminal=native_terminal),
             'clip': clip_command,
             'fx': lambda args: IPrint(FX.command(args), visible=visible),
             'eq': eq_command,
@@ -12430,6 +12869,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             'station': station_command,
             'similar': similarity_command,
             'download-ya': download_audio_command,
+            'download-yv': download_video_command,
             'rate': rating_command,
             'rating': rating_command,
             '.rating': lambda values: rating_command(values, play=True),
@@ -12466,7 +12906,9 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             except (
                 AlbumError,
                 DownloadJobError,
+                FocusModeError,
                 LibraryError,
+                RadioError,
                 PlaybackError,
                 StationError,
                 StationSeedError,
@@ -13096,7 +13538,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                     if song_seek(timeval=target.seconds):
                         IPrint(f"Seeking to: {target.display}", visible=visible)
                     else:
-                        raise SeekSyntaxError("The current source rejected the seek operation")
+                        raise SeekSyntaxError(f"Could not seek to {target.display}.")
                 except SeekSyntaxError as error:
                     SAY(
                         visible=visible,
@@ -13131,85 +13573,6 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                 f'  {colored.fg("magenta_3a")}download-ml:{colored.fg("light_sky_blue_1")} Download custom media link'
                 f'{colored.attr("reset")}\n',
                 log_message="\"download-('ys'|'yv'|'ml')\" command assumed to be misspelled", log_priority=3)
-
-        # Download current/custom YouTube media (as video with audio)
-        elif commandslist[0].lower() == 'download-yv':
-            # TODO - Add way for user to customize download settings...
-            continue_dl = False
-            confirm_dl = False
-            url = None
-            try:
-                assume_yes, download_values = _confirmation_bypass(commandslist[1:])
-            except ValueError as error:
-                SAY(visible=visible, display_message=_command_rejection(raw_command, str(error)), log_message=str(error), log_priority=2)
-                return None
-            if len(download_values) > 1:
-                SAY(
-                    visible=visible,
-                    display_message='Usage: download-yv [YouTube URL] [y|yes|--yes]',
-                    log_message='Invalid video-download confirmation bypass',
-                    log_priority=2,
-                )
-                return None
-            commandslist = [commandslist[0], *download_values]
-
-            if len(commandslist) == 1: # Download current/custom YouTube media
-                if current_media_type is None:
-                    SAY(visible=visible,
-                        log_message='Cannot download locally available audios',
-                        display_message='Whoops! Looks like you\'re trying to download a audio already present in your local storage',
-                        log_priority = 3)
-
-                else:
-                    if currentsong is not None:
-                        url = currentsong[1]
-                        continue_dl = True
-                    else:
-                        url = None
-                        IPrint("No audio currently playing", visible=visible)
-
-            elif len(commandslist) == 2:
-                url = commandslist[1]
-                if id_if_url_is_of_yt_format(url) is not None:
-                    IPrint('Attempting to download YouTube video from:\n  '
-                          f'{colored.fg("sandy_brown")}@ {colored.fg("orchid_2")}{url}{colored.attr("reset")}',
-                          visible=visible)
-                    continue_dl = True
-                else:
-                    SAY(visible=visible,
-                        log_message=f'Invalid YouTube URL for video download: {url}',
-                        display_message=f'Invalid YouTube URL for video download: {url}',
-                        log_priority = 3)
-
-            if len(commandslist) in [1, 2] and url:
-                download_parmeters = {
-                    "SETTINGS": SETTINGS,
-                    "SYSTEM_SETTINGS": SYSTEM_SETTINGS,
-                    "media_urls": url,
-                    "typ": 1,
-                    "quality": None,
-                    "make_separate_mariana_dl_dir": None,
-                    "dry_run": False,
-                }
-
-                if continue_dl:
-                    confirm_dl = 'yes' if assume_yes else input(
-                        "Do you want to confirm VIDEO download? (y/n): "
-                    ).lower().strip()
-                    while confirm_dl not in ['y', 'n', 'yes', 'no']:
-                        confirm_dl = input("[INVALID RESPONSE] Do you want to confirm VIDEO download? (y/n): ").lower().strip()
-
-                    if confirm_dl in ['yes', 'y']:
-                        confirm_dl = True
-                    else:
-                        confirm_dl = False
-
-                if confirm_dl:
-                    SAY(visible=visible,
-                        log_message='Download confirmed and initiated',
-                        display_message='YouTube video download started in this Mariana session.',
-                        log_priority = 3)
-                    start_youtube_download(download_parmeters)
 
         elif commandslist[0].lower() == 'download-ya':
             # TODO - Add way for user to customize download settings...
@@ -13765,27 +14128,11 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
 
         elif commandslist[0].lower() in ['v', 'vol', 'volume']:
             try:
-                if len(commandslist) == 2 and commandslist[1].isnumeric():
-                    if '.' in commandslist[1]:
-                        SAY(visible=visible, display_message='Volume must not have decimal point precision',
-                            log_message='Volume set to decimal percentage', log_priority=2)
-                    else:
-                        volper = int(commandslist[1])
-                        if volper in range(101):
-                            vas.player.audio_set_volume(volper)
-                            cached_volume = volper/100
-                        else:
-                            SAY(visible=visible, display_message='Volume percentage is out of range, it must be between 0 and 100',
-                                log_message='Volume percentage out of range', log_priority=2)
-
-                elif len(commandslist) == 1:
-                    IPrint(f"}}}} {cached_volume*100} %", visible=visible)
-
+                player_volume_command(commandslist[1:], native_terminal=native_terminal)
+            except ValueError as error:
+                IPrint(str(error), visible=visible)
             except Exception:
-                SAY(visible=visible,
-                    display_message = 'Some internal issue occured while setting player volume',
-                    log_message = 'Some internal issue occured while setting player volume',
-                    log_priority = 2)
+                IPrint('Could not change playback volume.', visible=visible)
 
         elif commandslist[0].lower() in ['mv', 'mvol', 'mvolume']:
             # '''
@@ -13990,7 +14337,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
         elif commandslist[0] in ['/ml', '/media-link']:
             if len(commandslist) == 2:
                 user_aud_url = commandslist[1]
-                if url_is_valid(user_aud_url):
+                if is_web_media_url(user_aud_url):
                     try:
                         play_vas_media(media_url=commandslist[1], media_type='general',
                                        **_presentation_options(presentation))
@@ -14016,7 +14363,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                         )
                 else:
                     SAY(visible=visible,
-                        display_message = "Invalid or unreachable media link",
+                        display_message = "Enter a valid HTTP(S) media link without embedded credentials",
                         log_message = "Invalid or unreachable media link",
                         log_priority = 2)
             else:

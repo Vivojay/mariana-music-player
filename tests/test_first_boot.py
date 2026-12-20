@@ -293,3 +293,27 @@ def test_setup_lock_retries_stale_lock_rename_race(monkeypatch, tmp_path: Path):
     monkeypatch.setattr("mariana.setup.os.replace", replace)
     with store.lock():
         assert raced
+
+
+def test_first_boot_explains_home_and_network_defaults_without_an_extra_prompt(
+    monkeypatch, tmp_path: Path, capsys
+):
+    store = setup_store(tmp_path)
+    prompts = []
+    responses = iter(["n", "n", "n"])
+    monkeypatch.setattr(
+        first_boot_setup, "runtime_paths", lambda: SimpleNamespace(library_file=tmp_path / "lib.lib")
+    )
+
+    def answer(prompt=""):
+        prompts.append(prompt)
+        return next(responses)
+
+    monkeypatch.setattr("builtins.input", answer)
+
+    assert first_boot_setup.fbs({"ver": {"maj": 0, "min": 7, "rel": 0}}, store) is True
+
+    output = capsys.readouterr().out
+    assert "Home opens at startup by default" in output
+    assert "Online discovery and automatic online artwork stay off" in output
+    assert len(prompts) == 3

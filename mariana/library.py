@@ -39,7 +39,16 @@ from .playback import CREATE_NO_WINDOW, find_executable
 APP_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_LIBRARY_FILE = APP_DIR / "lib.lib"
 PROBE_VERSION = 3
+_REMOVED_ROOT = "removed from configured roots"
 _SCAN_BATCH_SIZE = 256
+# Some demuxers report the audio stream but omit the text in its ID3 chunk,
+# MP4 atoms or Vorbis comments. Keep this list limited to public text fields.
+_NATIVE_TAG_FIELDS = {
+    "tit2": "title", "©nam": "title", "title": "title",
+    "tpe1": "artist", "©art": "artist", "artist": "artist",
+    "talb": "album", "©alb": "album", "album": "album",
+    "tcon": "genre", "©gen": "genre", "genre": "genre",
+}
 
 
 class LibraryError(RuntimeError):
@@ -288,12 +297,12 @@ class LibraryCatalog:
             if configured_keys:
                 placeholders = ",".join("?" for _ in configured_keys)
                 connection.execute(
-                    f"UPDATE library_roots SET available=0, error='removed from configured roots' "
+                    f"UPDATE library_roots SET available=0, error=? "
                     f"WHERE path_key NOT IN ({placeholders})",
-                    tuple(configured_keys),
+                    (_REMOVED_ROOT, *configured_keys),
                 )
             else:
-                connection.execute("UPDATE library_roots SET available=0, error='removed from configured roots'")
+                connection.execute("UPDATE library_roots SET available=0, error=?", (_REMOVED_ROOT,))
         return self.roots()
 
     def _walk(self, root: Path) -> Iterable[tuple[Path, os.stat_result]]:
@@ -311,6 +320,11 @@ class LibraryCatalog:
                     path = Path(entry.path)
                     if entry.is_dir(follow_symlinks=False):
                         if path.name == ".mariana-partials" or re.fullmatch(r"\..+\.extract-[0-9a-f]{32}", path.name):
+                            continue
+                        name = path.name.casefold()
+                        if (name in {".venv", "site-packages", "dist-packages", "node_modules", ".pytest_cache"}
+                                or re.fullmatch(r"\.test-tmp(?:-\d+)?|pytest-of-.+", name)
+                                or (path / "pyvenv.cfg").is_file()):
                             continue
                         pending.append(path)
                     elif entry.is_file(follow_symlinks=False):
@@ -346,9 +360,9 @@ class LibraryCatalog:
         if existing and not changed:
             with self.database.transaction() as connection:
                 connection.execute(
-                    "UPDATE library_files SET state='available', missing_since=NULL, scan_generation=?, updated_at=? "
+                    "UPDATE library_files SET state='available', missing_since=NULL, root_id=?, scan_generation=?, updated_at=? "
                     "WHERE library_id=?",
-                    (generation, now, existing["library_id"]),
+                    (root_id, generation, now, existing["library_id"]),
                 )
                 if int(existing["probe_version"] or 0) < PROBE_VERSION:
                     self._schedule(connection, existing["library_id"], "probe", priority=100)
@@ -425,11 +439,11 @@ class LibraryCatalog:
                 if row is None or row["size"] != stat.st_size or row["mtime_ns"] != stat.st_mtime_ns:
                     pending.append((path, stat))
                     continue
-                seen.append((generation, now, row["library_id"]))
+                seen.append((root_id, generation, now, row["library_id"]))
                 if int(row["probe_version"] or 0) < PROBE_VERSION:
                     needs_probe.append(row["library_id"])
             connection.executemany(
-                "UPDATE library_files SET state='available',missing_since=NULL,scan_generation=?,updated_at=? "
+                "UPDATE library_files SET state='available',missing_since=NULL,root_id=?,scan_generation=?,updated_at=? "
                 "WHERE library_id=?", seen,
             )
             for library_id in needs_probe:
@@ -453,7 +467,7 @@ class LibraryCatalog:
             )
         discovered = changed = unavailable = errors = 0
         for root in self.sync_roots():
-            if root["error"] == "removed from lib.lib":
+            if root["error"] == _REMOVED_ROOT:
                 continue
             root_path = Path(root["path"])
             available, availability_error = directory_status(root_path)
@@ -497,6 +511,12 @@ class LibraryCatalog:
                     (time.time(), time.time(), root["root_id"], scan_id),
                 )
         with self.database.transaction() as connection:
+            # A removed root can still exist on disk. Retain its catalog IDs for re-inclusion.
+            connection.execute(
+                "UPDATE library_files SET state='missing', missing_since=COALESCE(missing_since, ?), updated_at=? "
+                "WHERE state='available' AND root_id IN (SELECT root_id FROM library_roots WHERE error=?)",
+                (time.time(), time.time(), _REMOVED_ROOT),
+            )
             connection.execute(
                 "UPDATE library_scan_runs SET status='complete', discovered=?, changed=?, unavailable_roots=?, "
                 "errors=?, finished_at=? WHERE scan_id=?",
@@ -697,7 +717,9 @@ class LibraryCatalog:
         streams = payload.get("streams") or []
         audio = next((stream for stream in streams if stream.get("codec_type") == "audio"), {})
         tags = {str(key).casefold(): _safe_text(value) for key, value in (format_info.get("tags") or {}).items()}
-        tags.update({str(key).casefold(): _safe_text(value) for key, value in (audio.get("tags") or {}).items()})
+        for key, value in (audio.get("tags") or {}).items():
+            if text := _safe_text(value):
+                tags[str(key).casefold()] = text
         loudness_tags: dict[str, Any] = dict(tags)
         embedded_lyrics = None
         artwork = bool(getattr(mutagen, "pictures", None)) or any(
@@ -707,6 +729,13 @@ class LibraryCatalog:
             for key, value in (getattr(mutagen, "tags", {}) or {}).items():
                 lowered = str(key).casefold()
                 loudness_tags[str(key)] = value
+                field = _NATIVE_TAG_FIELDS.get(lowered)
+                if reader == "ffprobe" and field and not tags.get(field):
+                    native = getattr(value, "text", value)
+                    if isinstance(native, (list, tuple)):
+                        native = next((item for item in native if isinstance(item, str) and item.strip()), None)
+                    if isinstance(native, str) and len(native) <= 1024:
+                        tags[field] = trusted_metadata_text(native)
                 if any(marker in lowered for marker in ("uslt", "sylt", "lyrics")):
                     embedded_lyrics = embedded_lyrics or _safe_text(value)
                 if lowered.startswith(("apic", "covr", "metadata_block_picture", "coverart")):
@@ -1124,14 +1153,14 @@ class LibraryCatalog:
         return {"database": integrity[0] if integrity else "unknown", "unavailable_paths": missing}
 
     def info(self, value: str) -> dict[str, Any] | None:
-        if value.isdigit():
+        if len(value) == 32 and value.isalnum():
+            row = self.database.fetchone("SELECT * FROM library_files WHERE library_id=?", (value,))
+        elif value.isdigit():
             rows = self.database.fetchall(
                 "SELECT * FROM library_files WHERE state='available' ORDER BY path_key LIMIT 1 OFFSET ?",
                 (int(value) - 1,),
             )
             row = rows[0] if rows else None
-        elif len(value) == 32 and value.isalnum():
-            row = self.database.fetchone("SELECT * FROM library_files WHERE library_id=?", (value,))
         else:
             row = self.database.fetchone("SELECT * FROM library_files WHERE path_key=?", (path_key(value),))
         if not row:

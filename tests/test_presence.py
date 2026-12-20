@@ -611,28 +611,39 @@ def test_configuration_change_wakes_dormant_projection(monkeypatch):
     publisher.close()
 
 
-def test_configuration_replacement_disconnects_old_application_and_dormant_invalid_id():
+def test_configuration_replacement_disconnects_old_application_and_dormant_invalid_id(monkeypatch):
     class BrokenCloseTransport(Transport):
         def close(self):
             super().close()
             raise OSError("private close diagnostic")
 
+    # A fake transport still goes through the SDK payload builder. Keep this
+    # lifecycle test independent of an installed Discord SDK and its cold import.
+    sdk = SimpleNamespace(ActivityType=SimpleNamespace(LISTENING="listening"))
+    monkeypatch.setattr(discord_presence, "importlib", SimpleNamespace(import_module=lambda _name: sdk))
     transport = BrokenCloseTransport()
     publisher = DiscordPresencePublisher(
         TEST_APPLICATION_ID,
         transport_factory=lambda _value: transport,
         minimum_interval=0,
     )
-    publisher.publish(PresenceProjection("Using Mariana"))
-    wait_until(lambda: transport.updates)
+    try:
+        publisher.publish(PresenceProjection("Using Mariana"))
+        # A transport update precedes the worker's status write. Wait for the
+        # completed publication so that configuration cannot race that write.
+        wait_until(lambda: publisher.status().last_success_at is not None)
+        assert transport.updates == [{"details": "Using Mariana", "activity_type": "listening"}]
 
-    publisher.configure_application_id("malformed")
-    publisher.publish(PresenceProjection("Still private"))
+        publisher.configure_application_id("malformed")
+        publisher.publish(PresenceProjection("Still private"))
 
+        assert transport.closed == 1
+        assert publisher.status().failure_code == DiscordPresenceFailureCode.NOT_CONFIGURED
+        assert publisher._pending is False
+    finally:
+        publisher.close()
     assert transport.closed == 1
-    assert publisher.status().failure_code == DiscordPresenceFailureCode.NOT_CONFIGURED
-    assert publisher._pending is False
-    publisher.close()
+    assert len(transport.updates) == 1
 
 
 def test_configuration_noop_and_valid_id_without_projection_do_not_start_worker():

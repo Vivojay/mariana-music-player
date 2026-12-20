@@ -116,7 +116,7 @@
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
-    token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
+    pictureRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
     flow?.setEnabled(false); home?.hide(); home?.clear(); collections?.clear(); similar?.clear();
     if (pendingControl) pendingControl.reject(Error(message));
     pendingControl = null;
@@ -127,11 +127,16 @@
     if (consoleView) consoleView.clear(); else output.textContent = '';
     byId('native-text').value = '';
   }
+  class StateNetworkError extends Error {}
   async function api(path, auth, data = {}, signal) {
     const response = await fetch('/api/' + path, {
       method:'POST', credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'same-origin', keepalive:path === 'close',
       headers:{'Content-Type':'application/json', Authorization:'Bearer ' + auth}, body:JSON.stringify(data), signal,
+    }).catch(error => {
+      if (path === 'state' && error?.name === 'TypeError') throw new StateNetworkError('Host unavailable.');
+      throw error;
     });
+    if (path === 'video-window' && data.ticket && response.ok) return response.blob();
     if (['homepage-image','current-image'].includes(path) && response.ok) return response.blob();
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Mariana could not complete this request.');
@@ -287,6 +292,7 @@
     const canFind = capabilities.similarity && state.occurrence && state.source === 'local' && state.library_index;
     byId('native-find-similar').hidden = !canFind;
     byId('native-find-similar').disabled = busy || !canFind;
+    globalThis.MarianaTerminalTranscript?.setPalette?.(state.terminalPalette);
     for (const key of ['accent','panel','text','muted','background','border','glow']) {
       const color = state.palette?.[key];
       if (/^#[a-f0-9]{6}(?:[a-f0-9]{2})?$/i.test(color || '')) document.documentElement.style.setProperty('--' + key,color);
@@ -339,21 +345,273 @@
       if (restoreFocus) consoleView?.focus();
     }
   }
+  let studioCleanup, pictureKey, pictureURL, pictureTask, pictureRevision, pictureGeneration = 0;
+  let pictureDeadline = 0;
+  function showCue(text) {
+    const caption = byId('picture-caption');
+    if (!caption) return;
+    caption.textContent = text || '';
+    caption.hidden = !text || !byId('picture-cc')?.checked;
+  }
+  if (byId('picture-cc')) byId('picture-cc').onchange = () => showCue(byId('picture-caption').textContent);
+  const picturePanel = byId('picture-output'), expand = byId('picture-expand');
+  if (expand && document.fullscreenEnabled && picturePanel?.requestFullscreen) {
+    expand.hidden = false;
+    document.addEventListener('fullscreenchange', () => {
+      expand.textContent = document.fullscreenElement === picturePanel ? 'Exit full screen' : 'Full screen';
+    });
+    expand.onclick = async () => {
+      try {
+        if (document.fullscreenElement === picturePanel) await document.exitFullscreen();
+        else await picturePanel.requestFullscreen();
+      } catch { expand.hidden = true; }
+    };
+  }
+  const pictureOptions = byId('picture-options'), trackSelect = byId('picture-track');
+  const pictureFilter = byId('picture-filter'), threshold = byId('picture-threshold');
+  const ccEnable = byId('picture-enable');
+  let trackList, filterList, transformKey, playAttempt;
+  if (trackSelect) trackSelect.onchange = () => {
+    const choice = trackSelect.value;
+    if (/^[1-9]\d? @\d+\.\d+$/.test(choice)) {
+      byId('picture-cc').checked = true;
+      return send('captions select ' + choice);
+    }
+  };
+  if (ccEnable) ccEnable.onclick = () => {
+    byId('picture-cc').checked = true;
+    return send('captions on');
+  };
+  if (pictureFilter) pictureFilter.onchange = () => send('video filter ' + pictureFilter.value);
+  if (threshold) {
+    threshold.oninput = () => { byId('picture-threshold-value').textContent = threshold.value + '%'; };
+    threshold.onchange = () => send('video filter threshold ' + threshold.value);
+  }
+  for (const button of document.querySelectorAll('[data-picture-action]')) {
+    button.onclick = () => send(button.dataset.pictureAction);
+  }
+  // A view transform only. Keep captions and the shared media clock outside the crop.
+  const zoom = byId('picture-zoom'), focusX = byId('picture-x'), focusY = byId('picture-y');
+  function framePicture(reset = false) {
+    const video = byId('controller-picture');
+    if (!zoom || !focusX || !focusY || !video?.style) return;
+    if (reset) {
+      zoom.value = '100';
+      focusX.value = focusY.value = '50';
+    }
+    const bound = (input, min, max) => Math.min(max, Math.max(min, Number(input.value) || min));
+    const percent = bound(zoom, 100, 300);
+    focusX.disabled = focusY.disabled = percent === 100;
+    video.style.transformOrigin = percent === 100 ? '' : bound(focusX, 0, 100) + '% ' + bound(focusY, 0, 100) + '%';
+    video.style.transform = percent === 100 ? '' : 'scale(' + percent / 100 + ')';
+    byId('picture-zoom-value').textContent = percent + '%';
+  }
+  if (byId('picture-center')) {
+    for (const input of [zoom, focusX, focusY]) input.oninput = () => framePicture();
+    byId('picture-center').onclick = () => framePicture(true);
+  }
+  function updatePictureControls(controls, video) {
+    if (!pictureOptions || !controls) return;
+    pictureOptions.hidden = false;
+    const {tracks, captionRevision, captionLoading, captionAvailable, captionEnabled, filter} = controls;
+    const stamp = '@' + pictureRevision + '.' + captionRevision;
+    const signature = stamp + JSON.stringify(tracks);
+    // Keep an open picker intact across ordinary timing polls.
+    const newChoices = trackList !== signature;
+    if (newChoices) {
+      trackList = signature;
+      const prompt = new Option(tracks.length ? 'Select a track' : 'No tracks', '');
+      prompt.disabled = true;
+      trackSelect.replaceChildren(prompt, ...tracks.map(({number,label}) => new Option(label, number + ' ' + stamp)));
+    }
+    byId('picture-actions').disabled = busy;
+    trackSelect.disabled = !tracks.length || captionLoading;
+    const selected = tracks.find(track => track.selected);
+    if (newChoices || (!busy && document.activeElement !== trackSelect)) {
+      trackSelect.value = selected ? selected.number + ' ' + stamp : '';
+    }
+    ccEnable.hidden = !captionAvailable || captionEnabled || captionLoading;
+    byId('picture-track-info').textContent = captionLoading ? 'Loading captions…'
+      : controls.captionError ? 'Could not load this track.' : !captionAvailable && tracks.length ? 'Choose a track to load it.' : '';
+    byId('picture-caption-group').hidden = !captionAvailable || captionLoading;
+    byId('picture-caption-delay').textContent = controls.captionOffsetMs + ' ms';
+    byId('picture-video-delay').textContent = -controls.audioOffsetMs + ' ms';
+    const menu = JSON.stringify(filter.choices);
+    if (menu !== filterList) {
+      filterList = menu;
+      pictureFilter.replaceChildren(...Object.entries(filter.choices).map(([key,label]) => new Option(label, key)));
+    }
+    if (!busy && document.activeElement !== pictureFilter) pictureFilter.value = filter.preset;
+    byId('picture-threshold-row').hidden = filter.preset !== 'threshold';
+    if (!busy && document.activeElement !== threshold) {
+      threshold.value = String(filter.threshold);
+      byId('picture-threshold-value').textContent = threshold.value + '%';
+    }
+    const key = filter.preset + '/' + filter.threshold;
+    if (key !== transformKey && globalThis.MarianaVideo) {
+      globalThis.MarianaVideo.setFilterDefinition(byId('picture-transform'), filter.spec, filter.threshold);
+      video.style.filter = filter.preset === 'off' ? '' : 'url(#picture-transform)';
+      transformKey = key;
+    }
+  }
+  function suspendPicture(video) {
+    playAttempt = null;
+    video.pause(); video.hidden = true; showCue('');
+    if (pictureOptions) pictureOptions.hidden = true;
+  }
+  function dropPicture() {
+    if (picturePanel && document.fullscreenElement === picturePanel) void document.exitFullscreen().catch(() => {});
+    showCue('');
+    framePicture(true);
+    pictureRevision = null;
+    playAttempt = trackList = filterList = transformKey = null;
+    if (pictureOptions) {
+      pictureOptions.hidden = true; pictureOptions.open = false;
+      trackSelect?.replaceChildren();
+      if (byId('picture-track-info')) byId('picture-track-info').textContent = '';
+    }
+    pictureGeneration++;
+    pictureTask?.abort(); pictureTask = null;
+    const video = byId('controller-picture');
+    if (video) video.hidden = true;
+    if (video?.style) video.style.filter = '';
+    if (video?.hasAttribute('src')) {
+      video.pause(); video.removeAttribute('src'); video.load();
+    }
+    if (pictureURL) URL.revokeObjectURL(pictureURL);
+    pictureURL = pictureKey = null;
+    if (byId('picture-output')) byId('picture-output').hidden = true;
+  }
+  function resetStudio() {
+    studioCleanup?.(); studioCleanup = null;
+    dropPicture();
+  }
+  async function followPicture(auth) {
+    const video = byId('controller-picture'), note = byId('picture-status');
+    if (pictureTask) {
+      if (performance.now() < pictureDeadline) return;
+      pictureTask.abort();
+      suspendPicture(video);
+      note.textContent = 'Refreshing the video window…';
+    }
+    // Retry a stalled browser transfer at the next state poll. An old fetch can
+    // resolve even after abort, so it must never clear or draw over its successor.
+    const generation = pictureGeneration;
+    const task = pictureTask = new AbortController();
+    pictureDeadline = performance.now() + 30000;
+    const {signal} = task;
+    const valid = () => !signal.aborted && generation === pictureGeneration && token === auth && !revoking;
+    try {
+      let sent = performance.now();
+      let data = await api('video-window', auth, {}, signal);
+      if (!valid()) return;
+      function ready(sample) {
+        if (sample.state === 'off') { dropPicture(); return false; }
+        byId('picture-output').hidden = false;
+        if (sample.state === 'ready') return true;
+        suspendPicture(video);
+        note.textContent = sample.state === 'preparing' ? 'Preparing video…' : 'Video unavailable for this item.';
+        return false;
+      }
+      if (!ready(data)) return;
+      const newWindow = pictureKey !== data.ticket;
+      if (newWindow) {
+        suspendPicture(video);
+        note.textContent = 'Synchronizing with host…';
+        const ticket = data.ticket;
+        const blob = await api('video-window',auth,{ticket},signal);
+        if (!valid()) return;
+        if (blob.type !== 'video/mp4') throw Error('Unexpected picture format');
+        // A seek or pause can land during the download. Recheck before showing any frame.
+        sent = performance.now();
+        data = await api('video-window',auth,{},signal);
+        if (!valid() || !ready(data) || data.ticket !== ticket) return;
+        if (pictureURL) URL.revokeObjectURL(pictureURL);
+        pictureKey=data.ticket; pictureURL=URL.createObjectURL(blob);
+        video.muted=true; video.src=pictureURL;
+      }
+      updatePictureControls(data.controls, video);
+      showCue(data.caption);
+      video.hidden=false;
+      const clock = globalThis.MarianaPairedFlow.pictureClock(data, video.currentTime, (performance.now() - sent) / 1000);
+      if (!data.playing) { playAttempt = null; video.pause(); }
+      if (newWindow || clock.seek) video.currentTime = clock.seconds;
+      video.playbackRate = clock.rate;
+      note.textContent='Sound plays on the host.';
+      if (data.playing && video.paused && !playAttempt) {
+        // A background tab can defer play() indefinitely. Keep polling for seeks, pauses and revocation.
+        const attempt = playAttempt = Promise.resolve(video.play());
+        void attempt.catch(() => {
+          if (playAttempt !== attempt || !valid()) return;
+          suspendPicture(video);
+          note.textContent = 'Picture playback is unavailable. Check browser playback settings.';
+        }).finally(() => { if (playAttempt === attempt) playAttempt = null; });
+      }
+    } catch {
+      if (valid()) { suspendPicture(video); note.textContent='Picture unavailable. Reopen for the current track.'; }
+    } finally { if (pictureTask === task) pictureTask=null; }
+  }
+  let lastServiceRevision;
+  function updateStudio(result, auth) {
+    if (result.serviceRevision !== lastServiceRevision) {
+      lastServiceRevision = result.serviceRevision;
+      if (result.studio) studioCleanup?.servicesChanged?.();
+    }
+    if (!result.studio) { studioCleanup?.(); studioCleanup = null; }
+    if (result.studio && !studioCleanup && globalThis.MarianaStudioDesk && byId('native-studio-desk')) {
+      studioCleanup = globalThis.MarianaStudioDesk(byId('native-studio-desk'),
+        kind => api('studio-'+kind,auth), command => {
+          if (busy || !token || token!==auth || revoking) throw Error('Busy');
+          return send(command,true);
+        },true, name => {
+          if (!token || token!==auth || revoking || !/^[a-z][a-z-]{0,31}$/.test(name)) throw Error('Unavailable');
+          return api('studio/v1/'+name,auth);
+        });
+    }
+    if (result.picture) {
+      // Two browser opens can land between state polls, even for the same recording.
+      if (pictureRevision != null && result.pictureRevision !== pictureRevision) dropPicture();
+      pictureRevision = result.pictureRevision;
+      void followPicture(auth);
+    } else if (pictureTask || pictureURL || !byId('picture-output')?.hidden) dropPicture();
+  }
+  if(byId('picture-open')) byId('picture-open').onclick=()=>send('video open',true);
+  if(byId('picture-close')) byId('picture-close').onclick=()=>send('video close',true);
+  window.addEventListener('pagehide',resetStudio);
   let pollVersion = 0, submitting = false, expectedId = null, pendingControl = null;
+  let pictureRetries = 0;
   async function poll() {
     const version = pollVersion, policy = policyVersion, auth = token;
     try {
       const result = await api('state', auth, lyricView?.opened() ? {lyrics:true} : {});
       if (!token || token !== auth) return;
+      if (pictureRetries) {
+        pictureRetries = 0;
+        byId('picture-output').hidden = true;
+        byId('picture-status').textContent = '';
+      }
       if (version === pollVersion) draw(result);
       if (policy === policyVersion && !revoking) {
         drawSession(result.session);
+        if (version === pollVersion) updateStudio(result, auth);
         if (version === pollVersion) lyricView?.update(result.lyrics, result.playback);
       }
       receiveBrowserAction(result.browserAction, auth);
       timer = setTimeout(poll, busy ? 220 : 450);
     } catch (error) {
-      if (token) finish('Connection ended. Run web session in Mariana to reconnect. ' + error.message);
+      if (!token || token !== auth) return;
+      // Drop stale frames immediately. Reopen only from an authenticated state
+      // poll, including when the host closed or replaced the video in between.
+      if (error instanceof StateNetworkError && !revoking && (pictureRevision != null || pictureRetries) &&
+          pictureRetries < 2) {
+        dropPicture();
+        byId('picture-output').hidden = false;
+        byId('picture-status').textContent = 'Reconnecting video to host…';
+        const delay = 500 * ++pictureRetries;
+        timer = setTimeout(() => { if (auth === token) return poll(); }, delay);
+        return;
+      }
+      finish('Connection ended. Run web session in Mariana to reconnect. ' + error.message);
     }
   }
   async function submitJob(endpoint, payload) {
@@ -535,7 +793,7 @@
     revoking = true;
     allowHistory(false);
     lyricView?.allow(false);
-    revoke.disabled = true;
+    resetStudio(); revoke.disabled = true;
     try {
       const result = await api('revoke', auth);
       if (token === auth) {

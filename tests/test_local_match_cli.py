@@ -62,7 +62,7 @@ def test_media_local_match_prints_safe_selected_result(monkeypatch, local_match_
     assert output == [
         "Local copy found: library item 7 - Artist - Track",
         "Confidence: Exact source",
-        'Use "path 7" to reveal its local path.',
+        'Use "library info library-safe-id" for this file. Its path is in canonical_path.',
     ]
     joined = " ".join(output).casefold()
     assert "youtube.com" not in joined
@@ -245,7 +245,11 @@ def test_queue_online_playback_requests_hint_after_start(monkeypatch, local_matc
     order = []
     monkeypatch.setattr(main.QUEUE, "items", lambda: [item])
     monkeypatch.setattr(main.LIBRARY.loudness, "get", lambda _media_id: None)
-    monkeypatch.setattr(main.vas.supervisor, "play", lambda candidate, **_kwargs: order.append(("play", candidate)))
+    def play(candidate, *, origin):
+        assert origin == "automatic"
+        order.append(("play", candidate))
+
+    monkeypatch.setattr(main.vas.supervisor, "play", play)
     monkeypatch.setattr(main, "_set_current_media_state", lambda candidate: order.append(("state", candidate)))
     monkeypatch.setattr(main, "_show_local_copy_hint", lambda candidate: order.append(("hint", candidate)))
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda candidate, event: order.append((event, candidate)))

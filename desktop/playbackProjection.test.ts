@@ -59,10 +59,10 @@ describe('playback projection boundary', () => {
     }))
 
     expect(projected).not.toBeNull()
-    expect(projected).toMatchObject({ title: 'Track', media_id: 'track-1', percent: 10 })
+    expect(projected).toMatchObject({ title: 'Track', media_id: 'track-1', percent: 10, playback_rate: 1 })
     expect(Object.keys(projected ?? {})).toEqual([
       'schema_version', 'state', 'display_state', 'media_id', 'title', 'artist', 'source',
-      'position_seconds', 'duration_seconds', 'percent', 'buffered_seconds', 'finite', 'live',
+      'position_seconds', 'duration_seconds', 'percent', 'buffered_seconds', 'playback_rate', 'finite', 'live',
       'seekable', 'library_index', 'queue_position', 'queue_count', 'favorite', 'chapter',
       'chapter_markers', 'replaygain_db', 'live_leveling', 'safe_error', 'policy', 'region',
     ])

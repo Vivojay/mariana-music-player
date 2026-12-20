@@ -164,3 +164,85 @@ test('named browser listeners keep private native sessions out of portable setup
   assert.equal(form.elements.catalog.value, 'book');
   assert.equal(focused,true);
 });
+
+test('Android offers a visible YouTube Music destination without linking to a Mariana account',async()=>{
+  const appView=app({href:'https://app.mariana.invalid/index.html'});
+  const picker=appView.elements.get('account-provider');
+  picker.value='youtube';picker.onchange();
+  const detail=appView.elements.get('account-detail');
+  const handoff=detail.children[1].children[0];
+  assert.match(detail.children[0].textContent,/outside Mariana/);
+  assert.equal(handoff.href,'https://music.youtube.com/');
+  assert.equal(handoff.target,'_self');
+  assert.equal(handoff.rel,'noopener noreferrer');
+  assert.equal(appView.redirected(),'');
+  assert.equal(appView.local.map.size,0);
+  assert.equal(appView.session.map.size,0);
+  await appView.run(['link','youtube','UC'+'a'.repeat(22)]);
+  assert.equal(detail.children[1].children[0].href,'https://music.youtube.com/');
+  assert.match(detail.children.at(-1).children[0].href,/\/channel\/UCa+/);
+});
+
+test('YouTube recording handoff needs a tap, supports discard and never reuses a stale destination',async()=>{
+  const id='aBcDeFg_-09';
+  const player=app({href:'https://app.mariana.invalid/index.html'});
+  await Promise.resolve();
+  const message=await player.run(['handoff','youtube',id]);
+  assert.match(message,/Tap Open/);
+  const detail=player.elements.get('account-detail');
+  const form=detail.children.find(row=>row.children[0]?.textContent==='Listen in YouTube Music');
+  assert.equal(form.open,true);
+  const [, ,field,result]=form.children;
+  const input=field.children[0].children[0], prepare=field.children[1];
+  const dest='https://music.youtube.com/watch?v='+id;
+  assert.equal(result.children[0].href,dest);
+  assert.equal(result.children[0].target,'_self');
+  assert.equal(result.children[0].rel,'noopener noreferrer');
+  await result.children[1].onclick();
+  assert.equal(input.value,'');
+  assert.equal(result.children.length,0);
+  for(const link of ['https://youtu.be/'+id,'https://www.youtube.com/watch?v='+id,dest,id]){
+    input.value=link;input.oninput();
+    assert.equal(result.children.length,0);
+    await prepare.onclick();
+    assert.equal(result.children[0].href,dest);
+  }
+  for(const link of [dest+'&list=foo',dest+'#f','https://example.invalid/watch?v='+id,'https://evil@music.youtube.com/watch?v='+id,
+      'https://music.youtube.com:555/watch?v='+id,'javascript:alert(0)',id+'a',id.slice(1)]){
+    input.value=link;input.oninput();await prepare.onclick();
+    assert.match(result.textContent,/clean HTTPS/);
+    assert.equal(result.children.length,0);
+  }
+  assert.equal(player.redirected(),'');
+  assert.equal(player.session.map.size,0);
+  assert.equal(player.local.map.size,0);
+  for(const args of [['youtube',id,id],['youtube',dest],['spotify',id],['youtube','invalid']]){
+    await assert.rejects(player.run(['handoff',...args]),/11-character/);
+  }
+});
+
+test('HTTPS browser handoffs open outside the player and Android only accepts a canonical target',async()=>{
+  const id='aBcDeFg_-09', url='https://music.youtube.com/watch?v='+id;
+  const player=app();
+  await Promise.resolve();
+  await player.run(['handoff','youtube']);
+  const detail=player.elements.get('account-detail');
+  const form=detail.children.find(row=>row.children[0]?.textContent==='Listen in YouTube Music');
+  assert.equal(form.children[3].children.length,0);
+  form.children[2].children[0].children[0].value=id;
+  await form.children[2].children[1].onclick();
+  assert.equal(form.children[3].children[0].target,'_blank');
+  assert.equal(form.children[3].children[0].href,url);
+  for(const options of [{href:'http://insecure.test/'},{windowFeatures:{MarianaNativeShell:'ios'}}]){
+    await assert.rejects(app(options).run(['handoff','youtube',id]),/requires Android/);
+  }
+  const activity=readFileSync(new URL('../mobile/android/app/src/main/java/org/marianaplayer/app/MainActivity.java',import.meta.url),'utf8');
+  const literal=activity.match(/isYouTubeRecording\(Uri url\)[^}]*?\.matches\(("[^"]+")\)/)[1];
+  const accepted=new RegExp('^(?:'+JSON.parse(literal)+')$');
+  assert.ok(accepted.test(url));
+  for(const other of [url+'#s',url+'&list=x',url.slice(1),url.replace('music.',''),url.replace('music','user@music'),
+      url.replace('https','http'),url.replace('music.','musicX'),url.replace('watch?','watchX'),url+'a']){
+    assert.equal(accepted.test(other),false);
+  }
+  assert.match(activity,/request\.isForMainFrame\(\) && request\.hasGesture\(\).*isYouTubeRecording\(url\)/);
+});

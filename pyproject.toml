@@ -60,6 +60,8 @@ venvPath = "."
 venv = ".venv"
 include = ["mariana", "recommendation_engine", "tools"]
 exclude = ["tools/soak_test.py"]
+# Direct script entry points can import their siblings, just as python tools/name.py does.
+extraPaths = ["tools"]
 
 [tool.mutmut]
 source_paths = ["mariana"]

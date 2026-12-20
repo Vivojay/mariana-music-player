@@ -36,7 +36,7 @@ function host() {
     mainWindow: desktop, miniPlayerWindow: mini, videoWindow: video,
     ipcMain: { handle: (channel: string, handler: Handler) => handlers.set(channel, handler), on: vi.fn() },
     protocol: { handle: vi.fn() },
-    requestBackendControl: request, validateSeekIntent: validateSeek,
+    scheduleHotspotRefresh: vi.fn(), requestBackendControl: request, validateSeekIntent: validateSeek,
     BrowserWindow: { fromWebContents: (sender: object) => [desktop, mini, video].find((window) => window.webContents === sender) },
     dialog: { showOpenDialog },
     playbackStatus: playback, backendReady: true, seekControlMessages: {}, playbackControlMessages: {},

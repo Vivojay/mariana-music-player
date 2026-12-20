@@ -1,5 +1,7 @@
 # Mariana Studio Workbench
 
+See [current work by task](EIGHT_TASKS.md) for test scope and device checks.
+
 See [studio and output milestones](STUDIO_AND_SYNCHRONIZED_OUTPUT.md) for beat-grid, composition, multi-singer and casting acceptance, and the [platform ledger](MEDIA_PLATFORM_PLAN.md) for implemented source changes.
 
 For the newer browser library, video defaults, on-demand plug-ins and scope by platform, see the [studio follow-up](STUDIO_NEXT.md).

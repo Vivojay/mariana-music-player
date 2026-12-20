@@ -1,5 +1,7 @@
 # Mariana Product Roadmap
 
+See the [eight-task review](docs/EIGHT_TASKS.md) for the combined Studio and Phase 2 changes, remaining work and release checks.
+
 The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) maps current implementations to the next artist, catalog, studio and device milestones. Current commands and unshipped product proposals are identified individually.
 
 Implementation and outstanding product, device and distribution work for the player expansion are tracked in the [Studio Workbench ledger](docs/STUDIO_WORKBENCH.md).

@@ -1,12 +1,14 @@
 # Mariana studio follow-up
 
+See the [eight-task review](EIGHT_TASKS.md) for the combined Studio and Phase 2 changes, remaining work and release checks.
+
 Track the current release sequence and open platform work in the [platform delivery ledger](MEDIA_PLATFORM_PLAN.md).
 
 For the latest paired Flow controls, restored Electron Home and terminal-style Console, see [native command coverage](CLI_FLOW_COVERAGE.md).
 
 ## Windows development and the Linux preview
 
-Apply this source update on top of the Studio Workbench in the existing Windows checkout. The earlier Linux x86-64 preview archive is a standalone Linux build of the earlier workbench. It belongs outside the Windows checkout. On Linux, extract the entire archive and launch `./mariana-cli --tui` from the extracted program directory. Apply this follow-up to a source checkout to use its new commands.
+Use the [isolated verification procedure](TESTING.md) for this update. Preserve the live working copies and the earlier checkpoint while verification is underway. The earlier Linux x86-64 preview archive is a standalone Linux build of the earlier workbench. It belongs outside the Windows checkout. On Linux, extract the entire archive and launch `./mariana-cli --tui` from the extracted program directory. Apply this follow-up to a source checkout to use its new commands.
 
 ## Browser library and native commands
 
@@ -49,3 +51,7 @@ npm run pack:lite
 ```
 
 Resulting output goes to `build/electron-lite-release`. Use `node tools/package_electron_lite.mjs --stage-only` to check exactly what the recipe stages and its raw app payload size without fetching the Electron runtime. The preview workflow has separate jobs for Windows, macOS and Linux. It does not publish installers or modify the full Electron release workflow. [Electron scheme API](https://www.electronjs.org/docs/latest/api/protocol)
+
+## Native Studio preview
+
+The [preview checklist](STUDIO_PREVIEW.md) covers the new rack, bank selector, paired screens and outstanding work.

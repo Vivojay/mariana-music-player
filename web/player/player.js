@@ -656,9 +656,43 @@ function mode(value, remember = true) {
   if (remember) { saved.viewMode = value; persist(); }
 }
 for (const btn of document.querySelectorAll('.top nav button[data-mode]')) btn.onclick = () => mode(btn.dataset.mode);
+function themeCommand(args) {
+  const key = saved.theme;
+  const op = args[0]?.toLowerCase();
+  if (!args.length || op === 'current' || op === 'status') return key;
+  if (op === 'list' || op === 'ls') return Object.keys(window.MARIANA_THEMES).join(', ');
+  if (args.length === 1 && Object.hasOwn(window.MARIANA_THEMES, op)) {
+    applyTheme(op);
+    return saved.theme;
+  }
+  if (op === 'reset' && args.length === 1) {
+    if (saved.overrides) delete saved.overrides[key];
+    applyTheme(key);
+    return 'Preset colors restored';
+  }
+  const preset = window.MARIANA_THEMES[key];
+  const entries = ['chrome','terminal'].flatMap(group => Object.entries(preset[group] || {}).map(([name, color]) => ({
+    token: group + '.' + name, field: group === 'chrome' ? name : group + '.' + name, color,
+  })));
+  if (op === 'colors') return entries.map(({token, field, color}) =>
+    token + ' ' + (saved.overrides?.[key]?.[field] || color)).join('\n');
+  const entry = entries.find(row => row.token.toLowerCase() === args[1]?.toLowerCase());
+  if (op !== 'color' || args.length !== 3 || !entry || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(args[2]))
+    throw Error('Use theme colors, theme color TOKEN #RRGGBB, theme reset or theme NAME.');
+  saved.overrides = saved.overrides || {};
+  saved.overrides[key] = saved.overrides[key] || {};
+  saved.overrides[key][entry.field] = args[2];
+  applyTheme(key);
+  return entry.token + ' ' + args[2];
+}
 function applyTheme(key) {
   const preset = window.MARIANA_THEMES[key]; if (!preset) return false;
   document.body.dataset.preset = key;
+  const terminal = {...preset.terminal};
+  for (const name of Object.keys(terminal)) {
+    terminal[name] = saved.overrides?.[key]?.['terminal.' + name] || terminal[name];
+  }
+  globalThis.MarianaTerminalTranscript?.setPalette?.(terminal);
   saved.theme = key; el('theme').value = key; el('colors').replaceChildren();
   for (const [name, defaultColor] of Object.entries(preset.chrome)) {
     const label = document.createElement('label'), input = document.createElement('input');
@@ -837,7 +871,7 @@ async function command(text) {
     case 'seek': if (!arg || !Number.isFinite(Number(arg))) return 'Use seek SECONDS.'; engagement.deliberate(Number(arg)); break;
     case 'speed': if (![...el('rate').options].some(o => o.value===arg)) return 'Choose an available playback speed.'; el('rate').value=arg; el('rate').onchange(); break;
     case 'bookmark': el('bookmark').click(); break;
-    case 'theme': if (!arg || !applyTheme(arg.toLowerCase())) return Object.keys(window.MARIANA_THEMES).join(', '); break;
+    case 'theme': return themeCommand(args);
     case 'console': case 'flow': mode(cmd.toLowerCase()); break;
     default: return 'Unknown browser command. Type help, or run web session in native Mariana to use its full command catalog.';
   }

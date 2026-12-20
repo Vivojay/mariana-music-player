@@ -1,5 +1,5 @@
-import {useEffect, useRef, useState} from 'react'
-import type {PlaybackStatus, StageData} from './shared'
+import {useCallback, useEffect, useRef, useState} from 'react'
+import type {PlaybackStatus, StageData, PlayerStageResult} from './shared'
 
 export function FrameControls() {
   if (window.mariana.platform === 'darwin') return null
@@ -39,7 +39,8 @@ export function TrackTools({status, error}: {status:PlaybackStatus; error:(s:str
       if (alive) timer = window.setTimeout(refresh,wait)
     }
     void refresh()
-    return () => { alive=false; token.current++; window.clearTimeout(timer) }
+    const invalidate = () => { token.current++ }
+    return () => { alive=false; invalidate(); window.clearTimeout(timer) }
   },[id,eligible,api])
   if (!id || !eligible) return null
   const mode = info?.mode ?? 'off'
@@ -53,7 +54,7 @@ export function TrackTools({status, error}: {status:PlaybackStatus; error:(s:str
     setDownloadNote('')
     error('')
     try {
-      const result = action === 'loop' ? await api.playerStage?.(id,'loop') : await api.downloadCurrent(id,action)
+      const result: PlayerStageResult | undefined = action === 'loop' ? await api.playerStage?.(id,'loop') : await api.downloadCurrent(id,action)
       if (revision !== token.current) return
       if (result?.stage) setInfo(result.stage)
       if (action !== 'loop') {
@@ -107,7 +108,7 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
   const [query,setQuery] = useState('')
   const label = window.mariana.platform === 'darwin' ? '⌘ K' : 'Ctrl + K'
   function show() { setQuery(''); dialog.current?.showModal(); dialog.current?.querySelector('input')?.focus() }
-  function invoke(action:string) {
+  const invoke = useCallback((action:string) => {
     if (dialog.current?.open) dialog.current.close()
     if (action === 'waveform') {
       window.dispatchEvent(new Event('mariana:toggle-waveform'))
@@ -125,15 +126,16 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
       if (node instanceof HTMLInputElement) node?.focus()
       else node?.click()
     }
-  }
+  }, [status, seek])
   const current = useRef(invoke)
   useEffect(()=>{ current.current = invoke },[invoke])
   useEffect(()=>{
     const key = (e:KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing || e.altKey) return
       const k=e.key.toLowerCase()
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && k==='k') {
-        if (document.querySelector('dialog[open]:not(.shortcut-list)')) return
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (k==='k' || k==='/')) {
+        if (document.querySelector('dialog[open]:not(.shortcut-list), [aria-modal="true"]:not(.shortcut-list)')) return
+        if (k==='/' && e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable],.xterm')) return
         e.preventDefault()
         if (!e.repeat) { if (dialog.current?.open) dialog.current.close(); else show() }
         return
@@ -154,7 +156,7 @@ export function Shortcuts({status,seek}: {status:PlaybackStatus|null;seek:(secon
     return ()=>window.removeEventListener('keydown',key,true)
   },[])
   return <>
-    <button type="button" title={'Keyboard shortcuts · '+label} aria-label="Keyboard shortcuts" aria-keyshortcuts="Control+k Meta+k" onClick={show}>⌨</button>
+    <button type="button" title={'Keyboard shortcuts · '+label} aria-label="Keyboard shortcuts" aria-keyshortcuts="Control+k Meta+k Control+/ Meta+/" onClick={show}>⌨</button>
     <dialog ref={dialog} className="stage-dialog shortcut-list" aria-label="Keyboard shortcuts">
       <header>Keyboard shortcuts <kbd>{label}</kbd><button type="button" aria-label="Close keyboard shortcuts" onClick={()=>dialog.current?.close()}>Close</button></header>
       <input type="search" aria-label="Filter shortcuts" value={query} placeholder="Find an action" onChange={e=>setQuery(e.target.value)} />

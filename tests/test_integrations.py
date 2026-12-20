@@ -113,3 +113,12 @@ def test_downloader_dry_run_preserves_quality_settings(tmp_path: Path):
         dry_run=True,
     )
     assert "[video]" in video_options["outtmpl"]
+
+
+def test_bravo_and_vanderpump_podcast_vendors_keep_configured_feed_addresses():
+    assert podcasts.vendors["bravo_daily_dish"] == "https://rss.art19.com/the-daily-dish"
+    assert podcasts.vendors["bravo_hot_mic"] == "https://rss.art19.com/bravos-hot-mic-previews"
+    assert (
+        podcasts.vendors["vanderpump_rules_party"]
+        == "https://feeds.captivate.fm/vanderpumprulesparty/"
+    )

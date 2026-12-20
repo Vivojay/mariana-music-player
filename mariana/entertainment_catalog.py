@@ -16,9 +16,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
-from .artwork import ArtworkCancelled, SafeArtworkFetcher
 from .models import MediaRef
-from .podcast_feeds import MAX_PODCAST_BYTES, episode_media, parse_podcast_feed
 
 VALIDATED_AT = "2026-09-11"
 
@@ -144,6 +142,8 @@ class CatalogueReader:
     """
 
     def __init__(self, *, fetcher=None, now: Callable[[], float] = time.monotonic) -> None:
+        from .artwork import SafeArtworkFetcher
+
         self.fetcher = fetcher or SafeArtworkFetcher(
             accept="application/rss+xml,application/atom+xml,application/xml,text/xml",
             total_timeout=25,
@@ -156,6 +156,9 @@ class CatalogueReader:
     def episodes(self, entry: CatalogueEntry, cancelled: Callable[[], bool]) -> list[MediaRef]:
         if not entry.native or entry.kind != "programme" or not entry.endpoint:
             raise ValueError("This catalogue entry has no verified public episode feed")
+        from .artwork import ArtworkCancelled
+        from .podcast_feeds import MAX_PODCAST_BYTES, episode_media, parse_podcast_feed
+
         cached = self.cache.get(entry.endpoint)
         if cached and self.now() - cached[0] < 900:
             records = copy.deepcopy(cached[1])

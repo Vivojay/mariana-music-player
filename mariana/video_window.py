@@ -11,14 +11,19 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
 from .video_detection import LiveDetection
 from .video_filters import DEFAULT as DEFAULT_FILTER
 from .video_filters import filter_image, parse_filter
+from .video_view import PictureNavigation
 
 FPS = 25
+MAX_FRAME_LAG = .30
+MAX_FRAME_LEAD = .18
+MAX_SEQUENTIAL_ADVANCE = 2.0
 # CachedVideoProxy creates its token with secrets.token_urlsafe(24).
 _PROXY = re.compile(r"http://127\.0\.0\.1:([1-9][0-9]{0,4})/[A-Za-z0-9_-]{32}/media")
 
@@ -47,6 +52,7 @@ class Clock:
     position: float
     sampled_at: float
     rate: float
+    timeline: tuple[str, int] | None = None
 
     @classmethod
     def read(cls, sample, now):
@@ -55,15 +61,81 @@ class Clock:
         speed = float(sample.get("rate", 1))
         if not all(map(math.isfinite, (position, when, speed))):
             raise ValueError("Invalid clock")
-        return cls(max(0., position), min(now, when), max(0., speed) if sample["state"] == "playing" else 0.)
+        clock_id, offset = sample.get("audio_clock_id"), sample.get("audio_offset_ms", 0)
+        timeline = (clock_id, offset) if isinstance(clock_id, str) and type(offset) is int else None
+        return cls(max(0., position), min(now, when), max(0., speed) if sample["state"] == "playing" else 0., timeline)
 
     def at(self, now):
         # Hold the last authoritative clock if the host stops sending heartbeats.
         return self.position + min(.4, max(0., now - self.sampled_at)) * self.rate
 
     def jumped(self, previous):
+        if self.timeline is not None and previous.timeline is not None:
+            # Output callbacks can arrive in bursts. A decoder clock advances
+            # monotonically between seeks, regardless of heartbeat spacing.
+            return self.timeline != previous.timeline or self.position + .5 / FPS < previous.position
+        # Two audio samples can span missed heartbeats. Only the display
+        # extrapolation is capped. Audio can advance throughout that interval.
+        elapsed = max(0., self.sampled_at - previous.sampled_at)
+        expected = previous.position + elapsed * previous.rate
         tolerance = .14 if previous.rate else .5 / FPS
-        return abs(self.position - previous.at(self.sampled_at)) > tolerance
+        return abs(self.position - expected) > tolerance
+
+
+def _handoff_shift(previous, current, old_clock, new_clock):
+    """Translate a frame stamp only for continuous playback between two cached windows."""
+    if (previous is None or old_clock is None or previous.get("state") != "playing"
+            or current.get("state") != "playing" or not current.get("media_id")
+            or old_clock.timeline != new_clock.timeline
+            or previous.get("media_id") != current["media_id"]
+            or previous.get("revision") != current.get("revision")
+            or previous.get("source") == current.get("source")):
+        return None
+    old_start, new_start = previous.get("window_start"), current.get("window_start")
+    if old_start is None or new_start is None:
+        return None
+    shift = old_start - new_start
+    translated = Clock(old_clock.position + shift, old_clock.sampled_at, old_clock.rate)
+    return None if new_clock.jumped(translated) else shift
+
+
+class PictureTiming:
+    """Time until a displayed frame, per playback revision, using the viewer's monotonic clock."""
+
+    def __init__(self, start):
+        self.start = start
+        self.first_ms = None
+        self.seek_start = None
+        self.seek_ms = None
+        self.gap_start = None
+        self.stalls = 0
+        self.decoder_starts = 0
+        self.reported_starts = 0
+
+    def seek(self, now):
+        self.seek_start = now
+        self.gap_start = None
+
+    def sample(self, now, *, visible, advancing):
+        changed = self.reported_starts != self.decoder_starts
+        self.reported_starts = self.decoder_starts
+        if visible:
+            if self.first_ms is None:
+                self.first_ms = round(1000 * (now - self.start))
+                changed = True
+            if self.seek_start is not None:
+                self.seek_ms = round(1000 * (now - self.seek_start))
+                self.seek_start = None
+                changed = True
+        if visible or not advancing or self.first_ms is None or self.seek_start is not None:
+            self.gap_start = None
+        elif self.gap_start is None:
+            self.gap_start = now
+        elif now - self.gap_start >= .5:
+            self.stalls += 1
+            self.gap_start = math.inf
+            changed = True
+        return changed
 
 
 class PictureBudget:
@@ -75,21 +147,21 @@ class PictureBudget:
     def limits(self):
         return (1280 >> self.level, 720 >> self.level)
 
-    def should_downsize(self, delay, now):
-        if delay < .30:
+    def needs_recovery(self, delay, now, *, can_rejoin=False):
+        if delay <= MAX_FRAME_LAG:
             self.behind_since = None
         elif self.behind_since is None:
             self.behind_since = now
-        elif self.level < 2 and now - self.behind_since >= 1.25:
-            self.level += 1
+        elif (self.level < 2 or can_rejoin) and now - self.behind_since >= 1.25:
+            self.level = min(2, self.level + 1)
             self.behind_since = None
             return True
         return False
 
 
 class Decoder:
-    """Backpressure at the picture clock; retain just the newest frame ready to paint."""
-    def __init__(self, executable, source, start, size: tuple[int, int]):
+    """Decode a short bounded runway and present only frames due on the audio clock."""
+    def __init__(self, executable, source, start, size: tuple[int, int], *, online=False):
         self.size = size
         self.start = start
         self.target = start
@@ -98,15 +170,19 @@ class Decoder:
         self.closed = False
         self.error = False
         self.exhausted = False
-        self.frame = None
+        self.frames: deque[tuple[float, bytes]] = deque()
+        max_frames, max_mib = (32, 64) if online else (12, 16)
+        self.capacity = max(1, min(max_frames, (max_mib * 1024 * 1024) // (size[0] * size[1] * 3)))
         self.thread = threading.Thread(target=self._decode, args=(executable, source), daemon=True)
         self.thread.start()
 
     def advance(self, target):
         with self.condition:
             self.target = target
+            frame = None
+            while self.frames and self.frames[0][0] <= target + .5 / FPS:
+                frame = self.frames.popleft()
             self.condition.notify()
-            frame, self.frame = self.frame, None
             return frame
 
     def close(self):
@@ -127,7 +203,7 @@ class Decoder:
                        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
             args = [executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist",
                     protocols, "-format_whitelist", "mov,mp4,matroska,webm", "-ss", f"{self.start:.6f}",
-                    "-i", source, "-map", "0:v:0", "-an", "-sn", "-dn", "-filter_threads", "1",
+                    "-i", source, "-map", "0:V:0", "-an", "-sn", "-dn", "-filter_threads", "1",
                     "-vf", filters, "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
             # The only network endpoint is Mariana's own range server. Never route its
             # capability through a proxy configured for unrelated Internet traffic.
@@ -152,10 +228,10 @@ class Decoder:
                     return
                 stamp = self.start + index / FPS
                 with self.condition:
-                    self.condition.wait_for(lambda frame_time=stamp: self.closed or frame_time <= self.target + .5 / FPS)
+                    self.condition.wait_for(lambda: self.closed or len(self.frames) < self.capacity)
                     if self.closed:
                         return
-                    self.frame = (stamp, raw)
+                    self.frames.append((stamp, raw))
                 index += 1
         except (OSError, ValueError):
             self.error = True
@@ -209,6 +285,8 @@ def main(argv=None):
     root.minsize(180, 110)
     canvas = tk.Canvas(root, background="#08090c", highlightthickness=0)
     canvas.pack(expand=True, fill="both")
+    navigation = PictureNavigation(root, canvas, lambda: _size(canvas.winfo_width(), canvas.winfo_height(), (2560, 1440)))
+    drawn_view = navigation.view
     picture = canvas.create_image(0, 0, anchor="center")
     message = canvas.create_text(0, 0, text="Preparing video…", fill="white", justify="center")
     caption = tk.Label(canvas, bg="#141414", fg="white", font=("TkDefaultFont", 14),
@@ -220,6 +298,10 @@ def main(argv=None):
     last_size = render_size = None
     resized = 0.
     budget = PictureBudget()
+    opened_at = 0.
+    startup_delay = None
+    warmup_seconds = 0.
+    rejoined = False
     photo = shown_at = last_frame = None
     selection = drawn_filter = DEFAULT_FILTER
     announced = reported = False
@@ -230,29 +312,51 @@ def main(argv=None):
     latest_probe = None
     overlay_drawn = None
     last_offer = 0.
+    timing = PictureTiming(time.monotonic())
 
-    def reset():
+    def reset(handoff_shift=None):
         nonlocal decoder, photo, shown_at, last_frame, reported, announced
         nonlocal overlay_epoch
         if decoder is not None:
             decoder.close()
             decoder = None
-        canvas.itemconfigure(picture, image="")
+        if handoff_shift is not None and last_frame is not None and shown_at is not None:
+            last_frame = (last_frame[0] + handoff_shift, last_frame[1])
+            shown_at += handoff_shift
+        else:
+            canvas.itemconfigure(picture, image="")
+            photo = shown_at = last_frame = None
         canvas.delete("detections")
         overlay_epoch += 1
-        photo = shown_at = last_frame = None
         announced = reported = False
 
+    def start_decoder(source, target, rate, duration, size, now):
+        nonlocal opened_at, startup_delay
+        start = target
+        if duration and rate and warmup_seconds:
+            lead = min(3., warmup_seconds * rate)
+            if target + lead + MAX_FRAME_LAG < duration:
+                start += lead
+        opened_at, startup_delay = now, None
+        timing.decoder_starts += 1
+        if duration:
+            return Decoder(args.ffmpeg, source, start, size, online=True)
+        return Decoder(args.ffmpeg, source, start, size)
+
     def tick():
-        nonlocal decoder, previous, identity, clock, photo, shown_at, last_size, render_size, resized
-        nonlocal reported, announced, budget, last_frame, selection, drawn_filter
-        nonlocal detector, detector_setting, detection_status, overlay_drawn, latest_probe, last_offer
+        nonlocal decoder, previous, identity, clock, photo, shown_at, last_size, render_size, resized, timing
+        nonlocal reported, announced, budget, last_frame, selection, drawn_filter, startup_delay, warmup_seconds, rejoined
+        nonlocal detector, detector_setting, detection_status, overlay_drawn, latest_probe, last_offer, drawn_view
         if inbox.ended.is_set():
             root.destroy()
             return
         now = time.monotonic()
         sample = inbox.latest
         width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width <= 1 or height <= 1:
+            # Tk can report a placeholder size before its first geometry pass.
+            root.after(12, guarded_tick)
+            return
         canvas.coords(picture, width // 2, height // 2)
         canvas.coords(message, width // 2, height // 2)
         size = _size(width, height, budget.limits())
@@ -266,11 +370,20 @@ def main(argv=None):
             if sample is not previous:
                 new_clock = Clock.read(sample, now)
                 key = (sample.get("source"), sample.get("media_id"), sample.get("revision"))
-                if key != identity or (clock is not None and new_clock.jumped(clock)):
-                    reset()
+                jumped = clock is not None and new_clock.jumped(clock)
+                if identity is None or key[1:] != identity[1:]:
+                    timing = PictureTiming(now)
+                elif key == identity and jumped:
+                    timing.seek(now)
+                if key != identity:
+                    warmup_seconds = 0.
+                if key != identity or jumped:
+                    reset(_handoff_shift(previous, sample, clock, new_clock))
                     budget.behind_since = None
+                    rejoined = False
                 if identity is not None and key[1] != identity[1]:
                     budget = PictureBudget()
+                    navigation.reset()
                 identity, clock, previous = key, new_clock, sample
                 effect = sample.get("filter")
                 if isinstance(effect, dict):
@@ -299,27 +412,47 @@ def main(argv=None):
             source = sample.get("source")
             if source and clock is not None and sample.get("state") != "idle":
                 target = clock.at(now)
+                # After a long suspension the sequential decoder would otherwise
+                # have to read every skipped frame before showing a picture again.
+                online_end = sample.get("online_duration_seconds")
+                if decoder is not None and (target - decoder.target > MAX_SEQUENTIAL_ADVANCE
+                        or (online_end and not clock.rate and target + .5 / FPS < decoder.start)):
+                    reset()
                 if decoder is None:
-                    decoder = Decoder(args.ffmpeg, source, target, render_size or size)
+                    decoder = start_decoder(source, target, clock.rate, online_end, render_size or size, now)
                 frame = decoder.advance(target)
                 if frame is not None:
-                    stamp, raw = frame
-                    if budget.should_downsize(target - stamp, now):
+                    if startup_delay is None:
+                        startup_delay = now - opened_at
+                    can_rejoin = bool(online_end and clock.rate and not rejoined)
+                    if budget.needs_recovery(target - frame[0], now, can_rejoin=can_rejoin):
                         reset()
                         last_size = render_size = _size(width, height, budget.limits())
-                        root.after(12, guarded_tick)
-                        return
-                    # Never paint obsolete frames while the decoder catches up after a seek.
-                    if abs(target - stamp) <= .18:
-                        last_frame = frame
+                        if online_end and clock.rate:
+                            # Reuse the measured startup cost on later playing seeks to this source.
+                            warmup_seconds = startup_delay + .2
+                            rejoined = True
+                        decoder = start_decoder(source, target, clock.rate, online_end, render_size, now)
                     else:
-                        frame = None
-                if last_frame is not None and (frame is not None or selection != drawn_filter):
-                    stamp, raw = last_frame
+                        last_frame = frame
+                        if abs(target - frame[0]) <= MAX_FRAME_LAG:
+                            rejoined = False
+                # Check held frames too, including the final frame after decoder EOF.
+                visible_frame = last_frame
+                if visible_frame is not None and not -MAX_FRAME_LEAD <= target - visible_frame[0] <= MAX_FRAME_LAG:
+                    visible_frame = None
+                view = navigation.view
+                if visible_frame is not None and (
+                    visible_frame[0] != shown_at or selection != drawn_filter or view != drawn_view
+                ):
+                    stamp, raw = visible_frame
                     img = filter_image(Image.frombytes("RGB", decoder.size, raw), selection)
                     display_size = _size(width, height, (2560, 1440))
-                    if decoder.size != display_size:
+                    if view.zoom > 1:
+                        img = img.resize(display_size, Image.Resampling.BILINEAR, box=view.source_box(decoder.size))
+                    elif decoder.size != display_size:
                         img = img.resize(display_size, Image.Resampling.BILINEAR)
+                    drawn_view = view
                     photo = ImageTk.PhotoImage(img)
                     shown_at = stamp
                     drawn_filter = selection
@@ -327,14 +460,12 @@ def main(argv=None):
                         _event("showing")
                         announced = True
                     canvas.itemconfigure(picture, image=photo)
-                if shown_at is not None and not decoder.exhausted and target - shown_at > .30:
-                    # The CPU or network may be stalled. Hide stale pictures until
-                    # the decoder delivers a frame near the authoritative playhead.
+                elif visible_frame is None and photo is not None:
                     canvas.itemconfigure(picture, image="")
-                    photo = shown_at = last_frame = None
-                if (detector and detector.snapshot()[0] == "ready" and last_frame is not None
+                    photo = shown_at = None
+                if (detector and detector.snapshot()[0] == "ready" and visible_frame is not None
                         and detector_setting[1] and now - last_offer >= .25):
-                    stamp, raw = last_frame
+                    stamp, raw = visible_frame
                     sample_key = (detector_setting[0], overlay_epoch, stamp)
                     if sample_key != latest_probe and detector.offer(Image.frombytes("RGB", decoder.size, raw), overlay_epoch, stamp):
                         latest_probe, last_offer = sample_key, now
@@ -346,6 +477,11 @@ def main(argv=None):
                 if decoder is not None:
                     reset()
                 notice = str(sample.get("message") or "Waiting for video…")
+            updated_at = time.monotonic()
+            if timing.sample(updated_at, visible=photo is not None,
+                             advancing=bool(clock and clock.rate and updated_at - clock.sampled_at < .5)):
+                _event("picture_timing", revision=sample.get("revision"), first_frame_ms=timing.first_ms,
+                       last_seek_ms=timing.seek_ms, stalls=timing.stalls, decoder_starts=timing.decoder_starts)
             canvas.itemconfigure(message, text=notice, width=max(100, width - 36))
             if detector:
                 state, result = detector.snapshot()
@@ -353,17 +489,21 @@ def main(argv=None):
                 if status != detection_status:
                     _event("detector", version=status[0], state=status[1])
                     detection_status = status
-                if (not source or last_frame is None or not result or result[0] != overlay_epoch
+                if (not source or photo is None or not result or result[0] != overlay_epoch
                         or abs(target - result[1]) > .75):
                     result = None
-                displayed = (result, width, height, overlay_epoch)
+                displayed = (result, width, height, overlay_epoch, drawn_view)
                 if displayed != overlay_drawn:
                     canvas.delete("detections")
                     overlay_drawn = displayed
                     if result:
                         frame_width, frame_height = _size(width, height, (2560, 1440))
                         left, top = (width - frame_width) / 2, (height - frame_height) / 2
-                        for _category, label, confidence, (x0, y0, x1, y1) in result[2]:
+                        for _category, label, confidence, bounds in result[2]:
+                            projected = drawn_view.project(bounds)
+                            if projected is None:
+                                continue
+                            x0, y0, x1, y1 = projected
                             x, y = left + x0 * frame_width, top + y0 * frame_height
                             canvas.create_rectangle(x, y, left + x1 * frame_width, top + y1 * frame_height,
                                                     outline="#f4df68", width=2, tags="detections")
@@ -391,6 +531,8 @@ def main(argv=None):
     try:
         root.mainloop()
     finally:
+        if detector is not None:
+            detector.close()
         if decoder is not None:
             decoder.close()
             decoder.thread.join(timeout=1)

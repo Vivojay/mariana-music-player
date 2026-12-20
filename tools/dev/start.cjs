@@ -13,6 +13,9 @@ app.name = metadata.build?.productName || metadata.name
 if (process.platform === 'win32') app.setAppUserModelId(metadata.build.appId)
 app.setVersion(metadata.version)
 if (process.platform === 'linux') app.setDesktopName(metadata.desktopName || app.name.toLowerCase() + '.desktop')
+if (process.env.MARIANA_STUDIO_PROFILE && path.isAbsolute(process.env.MARIANA_STUDIO_PROFILE)) {
+  app.setPath('userData', process.env.MARIANA_STUDIO_PROFILE)
+}
 if (process.env.MARIANA_E2E === '1') {
   app.setPath('userData', process.env.MARIANA_E2E_DATA_DIR || path.join(app.getPath('temp'), 'mariana-e2e-' + process.pid))
 }

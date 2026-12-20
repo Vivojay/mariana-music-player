@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import os
 import re
 import secrets
 import socket
 import ssl
+import stat
 import threading
 import time
 from collections.abc import Iterator
@@ -28,6 +30,10 @@ _RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 
 class VideoSourceError(ValueError):
     """A static, display-safe video-source error."""
+
+
+class VideoRangeUnavailable(VideoSourceError):
+    """A finite file should use the existing window transport instead."""
 
 
 class VideoAccessExpired(VideoSourceError):
@@ -198,9 +204,8 @@ def fetch_video_file(track: VideoTrack, destination: Path, cancel: threading.Eve
         raise VideoSourceError("Video retrieval failed; audio playback is unchanged") from None
 
 
-class _TrackProxy:
-    def __init__(self, track: VideoTrack, cancel: threading.Event) -> None:
-        self.track = track
+class _VideoServer:
+    def __init__(self, cancel: threading.Event) -> None:
         self.cancel = cancel
         self.token = secrets.token_urlsafe(24)
         self.transferred = 0
@@ -209,6 +214,14 @@ class _TrackProxy:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = 15
+
+            def handle_one_request(self) -> None:
+                try:
+                    super().handle_one_request()
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    # A loopback reader can close during request parsing or a reply.
+                    self.close_connection = True
 
             def do_HEAD(self) -> None:
                 owner.handle(self, include_body=False)
@@ -221,19 +234,111 @@ class _TrackProxy:
 
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
-        self.thread = threading.Thread(target=self.server.serve_forever, name="mariana-video-transport", daemon=True)
+        self.thread = threading.Thread(target=self.server.serve_forever, args=(.05,), name="mariana-video-transport", daemon=True)
 
     @property
     def url(self) -> str:
         return f"http://127.0.0.1:{self.server.server_port}/{self.token}/media"
 
     def start(self) -> None:
-        self.thread.start()
+        try:
+            self.thread.start()
+        except RuntimeError:
+            self.close()
+            raise
 
     def close(self) -> None:
-        self.server.shutdown()
+        if self.thread.is_alive():
+            self.server.shutdown()
+            self.thread.join(timeout=3)
         self.server.server_close()
-        self.thread.join(timeout=3)
+
+    def handle(self, handler: BaseHTTPRequestHandler, *, include_body: bool) -> None:
+        raise NotImplementedError
+
+
+class LocalFileProxy(_VideoServer):
+    """Serve only the opened recording, including for concurrent seeks. Never resolve request paths."""
+
+    def __init__(self, path: Path, mime: str, cancel: threading.Event) -> None:
+        flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
+        self.file = os.fdopen(os.open(path, flags), "rb")
+        try:
+            original = os.fstat(self.file.fileno())
+            if not stat.S_ISREG(original.st_mode) or not original.st_size:
+                raise VideoSourceError("The selected local video is unavailable")
+            self.size = original.st_size
+            self.mtime = original.st_mtime_ns
+            self.mime = mime
+            self.clients = threading.BoundedSemaphore(4)
+            super().__init__(cancel)
+        except BaseException:
+            self.file.close()
+            raise
+
+    def close(self) -> None:
+        self.cancel.set()
+        try:
+            super().close()
+        finally:
+            with self.lock:
+                self.file.close()
+
+    def handle(self, handler: BaseHTTPRequestHandler, *, include_body: bool) -> None:
+        if self.cancel.is_set() or handler.path != f"/{self.token}/media":
+            handler.send_error(404)
+            return
+        if not self.clients.acquire(blocking=False):
+            handler.send_error(503)
+            return
+        try:
+            raw = handler.headers.get("Range")
+            start, end = 0, self.size - 1
+            if raw is not None:
+                match = _RANGE.fullmatch(raw) if len(raw) <= 64 else None
+                if not match or not any(match.groups()):
+                    handler.send_error(416)
+                    return
+                first, last = match.groups()
+                start = int(first) if first else max(0, self.size - int(last))
+                if first and last:
+                    end = min(end, int(last))
+                if not 0 <= start <= end:
+                    handler.send_error(416)
+                    return
+            handler.close_connection = True
+            handler.send_response(206 if raw else 200)
+            handler.send_header("Content-Type", self.mime)
+            handler.send_header("Content-Length", str(end - start + 1))
+            handler.send_header("Accept-Ranges", "bytes")
+            handler.send_header("Cache-Control", "no-store")
+            handler.send_header("Connection", "close")
+            if raw:
+                handler.send_header("Content-Range", f"bytes {start}-{end}/{self.size}")
+            handler.end_headers()
+            while include_body and start <= end and not self.cancel.is_set():
+                with self.lock:
+                    if self.cancel.is_set() or self.file.closed:
+                        return
+                    current = os.fstat(self.file.fileno())
+                    if (current.st_size, current.st_mtime_ns) != (self.size, self.mtime):
+                        return
+                    self.file.seek(start)
+                    data = self.file.read(min(64 * 1024, end - start + 1))
+                if not data:
+                    return
+                handler.wfile.write(data)
+                start += len(data)
+        except OSError:
+            return
+        finally:
+            self.clients.release()
+
+
+class _TrackProxy(_VideoServer):
+    def __init__(self, track: VideoTrack, cancel: threading.Event) -> None:
+        self.track = track
+        super().__init__(cancel)
 
     def handle(self, handler: BaseHTTPRequestHandler, *, include_body: bool) -> None:
         if handler.path != f"/{self.token}/media" or self.cancel.is_set():

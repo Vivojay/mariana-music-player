@@ -18,16 +18,20 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from . import paired_picture, studio_api
 from .browser_assets import browser_surface_assets
 from .command_diagnostics import capture_command_failure
 from .command_parser import split_command
 from .install_prompt_context import InstallPrompt, bind_install_prompt
+from .studio_view import VIEWS as STUDIO_VIEWS
 from .terminal_player import _TERMINAL_CODES, _OutputTail
 from .web_console_style import styled_console_output
 from .web_transport import prepare as prepare_control
 
 # These exact noninteractive commands can run without additional approval.
 TRANSPORT = frozenset(("p", ".next", ".prev", "seek -10s", "seek +10s", "now", "progress"))
+STUDIO_ROUTES = studio_api.ROUTES | frozenset(("video-window", *("studio-" + name for name in STUDIO_VIEWS)))
+STUDIO_PATHS = frozenset("/api/" + route for route in STUDIO_ROUTES)
 SESSION_LIMIT = 8 * 3600
 ACTION_LIMIT = 20
 BROWSER_VIEWS = frozenset(("console", "flow"))
@@ -40,6 +44,7 @@ PLAYBACK_CONTROLS = ("cover_key", "chapter_markers", "occurrence", "playback_rat
 FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
          "/command-input.js": ("command-input.js", "text/javascript"),
          "/command-input.css": ("command-input.css", "text/css"),
+         "/video-filters.js": ("video-filters.js", "text/javascript"),
          "/companion-flow.js": ("companion-flow.js", "text/javascript"),
          "/companion-similar.js": ("companion-similar.js", "text/javascript"),
          "/companion-similar.css": ("companion-similar.css", "text/css"),
@@ -49,11 +54,13 @@ FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
          "/companion-home.css": ("companion-home.css", "text/css"),
          "/companion-collections.js": ("companion-collections.js", "text/javascript"),
          "/companion-collections.css": ("companion-collections.css", "text/css"),
+         "/studio-desk.js": ("studio-desk.js", "text/javascript"),
+         "/studio-desk.css": ("studio-desk.css", "text/css"),
          "/companion.js": ("companion.js", "text/javascript"),
          "/platform.js": ("platform.js", "text/javascript"),
          "/companion.css": ("companion.css", "text/css"), "/player.css": ("player.css", "text/css")}
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; font-src 'self'; frame-src https:; "
-       "media-src https://www.brooklynvegan.com https://cdn.brooklynvegan.com https://media.pitchfork.com https://pitchfork.com https://daily.bandcamp.com; "
+       "media-src blob: https://www.brooklynvegan.com https://cdn.brooklynvegan.com https://media.pitchfork.com https://pitchfork.com https://daily.bandcamp.com; "
        "form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'")
 
 
@@ -140,6 +147,16 @@ class NativeSession:
         self.lyrics_projection = None
         self.current_cover = None
         self.stream_page = None
+        self.picture: Any = None
+        self.studio_view: Any = None
+        self.studio_epoch = 0
+        self.picture_revision = 0
+        self.service_routes = studio_api.ROUTES
+        self.service_revision = 0
+        self.service_start = self.started
+        self.service_count = 0
+        self.studio_lock = threading.Lock()
+        self.picture_lock = threading.Lock()
         self.history_page = None
         self.recall_requested = False
         self.share_library = False
@@ -191,6 +208,10 @@ class NativeSession:
 
     def _change_policy(self, trusted, share_output=False):
         if not (trusted and share_output):
+            self.studio_epoch += 1
+            picture, self.picture = self.picture, None
+            if picture:
+                threading.Thread(target=picture.player.close, daemon=True).start()
             self.recall_requested = False
         if not trusted:
             self.install_revocations += 1
@@ -305,7 +326,108 @@ class NativeSession:
                 return 409, {"error": "Playback changed. Choose the recording again."}
         return 200, page
 
+    def services(self, value):
+        """Restrict the paired v1 adapters for this invitation from the owner prompt."""
+        words = value.split()
+        with self.lock:
+            if words:
+                if len(words) != 2 or words[0] not in ("allow", "deny"):
+                    raise ValueError("Use web services [allow|deny NAME|all].")
+                names = studio_api.ROUTES if words[1] == "all" else frozenset({studio_api.PREFIX + words[1]})
+                if not names <= studio_api.ROUTES:
+                    raise ValueError("Unknown service. Use web services to list adapters.")
+                routes = self.service_routes | names if words[0] == "allow" else self.service_routes - names
+                if routes != self.service_routes:
+                    self.service_revision += 1
+                    self.service_routes = routes
+
+            def listing(paths):
+                return ", ".join(sorted(name.removeprefix(studio_api.PREFIX) for name in paths)) or "none"
+
+            return (f"Allowed v1 services: {listing(self.service_routes)}. "
+                    f"Denied: {listing(studio_api.ROUTES - self.service_routes)}.")
+
+    def publish_playback(self, playback):
+        """Retire the controller picture when its playback occurrence ends."""
+        with self.lock:
+            if not self.share_library:
+                playback.pop("cover_key", None)
+            self.playback = playback
+            picture = self.picture
+            if picture is None or picture.occurrence == playback.get("occurrence"):
+                return
+            self.picture = None
+            self.picture_revision += 1
+        # Closing may wait on the decoder. Keep the foreground prompt responsive.
+        threading.Thread(target=picture.player.close, daemon=True).start()
+
+    def _studio(self, route, bearer, data):
+        def approved():
+            token = self.token
+            return (token is not None and self._recall_allowed() and isinstance(bearer, str)
+                    and bearer.isascii() and hmac.compare_digest(token, bearer))
+
+        with self.lock:
+            if not approved():
+                return 403, {"error": "Session, output and library approval required."}
+            routes, revision = self.service_routes, self.service_revision
+            if route in studio_api.ROUTES:
+                if route not in routes:
+                    return 403, {"error": "The owner disabled this service."}
+                if data != {}:
+                    return 400, {"error": "Expected an empty object."}
+                now = self.clock()
+                if now - self.service_start >= studio_api.PERIOD:
+                    self.service_start, self.service_count = now, 0
+                if self.service_count >= studio_api.BURST:
+                    return 429, {"error": "Retry after one second."}
+                self.service_count += 1
+                self.last_contact = now
+            epoch, picture, reader = self.studio_epoch, self.picture, self.studio_view
+            picture_revision = self.picture_revision
+            playback, controls = self.playback, self.controls
+        guard = self.picture_lock if route == "video-window" else self.studio_lock
+        if not guard.acquire(blocking=False):
+            return 409, {"error": "Another studio request is running."}
+        try:
+            if route in studio_api.ROUTES:
+                showing = route == "studio/v1/transport" and picture is not None and picture.current()
+                reply = 200, studio_api.describe(route, similarity=self.similarity is not None, routes=routes,
+                                                 playback=playback, controls=controls, picture=showing,
+                                                 reader=reader)
+            elif route == "video-window" and picture and isinstance(data, dict) and (not data or (
+                set(data) == {"ticket"} and isinstance(data["ticket"], str) and re.fullmatch(r"[0-9a-f]{64}", data["ticket"])
+            )):
+                reply = picture.read(data.get("ticket"))
+            elif route != "video-window" and reader and not data:
+                reply = 200, reader(route.removeprefix("studio-"))
+            else:
+                return 400, {"error": "Unavailable request."}
+        except Exception:
+            return 409, {"error": "The studio state changed. Retry from the player."}
+        finally:
+            guard.release()
+        with self.lock:
+            if not approved() or epoch != self.studio_epoch or picture is not self.picture:
+                return 403, {"error": "Session changed."}
+            if route in studio_api.ROUTES and revision != self.service_revision:
+                return 403, {"error": "Service permissions changed."}
+            if route in studio_api.PLAYBACK_ROUTES and playback.get("occurrence") != self.playback.get("occurrence"):
+                return 409, {"error": "Playback changed. Refresh the player."}
+            if route in ("video-window", "studio/v1/transport") and self.picture_revision != picture_revision:
+                # A failed replacement may retain the same player. Its old response
+                # must not hide a newly requested picture or reapply an old window.
+                return 409, {"error": "Picture changed. Refresh the player."}
+            if route == "video-window" and picture is not None and reply == (200, {"state": "off"}):
+                # An automatic probe can discover an audio-only file after opening.
+                self.picture = None
+                self.picture_revision += 1
+                threading.Thread(target=picture.player.close, daemon=True).start()
+        return reply
+
     def request(self, route, bearer, data, catalog):
+        if route in STUDIO_ROUTES:
+            return self._studio(route, bearer, data)
         lyrics = None
         if route == "state" and data.get("lyrics") is True:
             with self.lock:
@@ -343,9 +465,13 @@ class NativeSession:
             self.last_contact = self.clock()
             if route == "state":
                 self._expire_action()
-                reply = {"playback": self.playback, "job": self.job, "session": self._policy(),
+                picture = self.picture is not None and self._recall_allowed()
+                reply = {"picture": picture, "pictureRevision": self.picture_revision if picture else None,
+                         "studio": self.studio_view is not None and self._recall_allowed(), "playback": self.playback, "job": self.job, "session": self._policy(),
                          "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
                          "terminalError": self.terminal_error}
+                if reply["studio"]:
+                    reply["serviceRevision"] = self.service_revision
                 if (self.trusted and self.share_output and self.share_library and isinstance(lyrics, dict)
                         and revision == self.install_revocations and occurrence == self.playback.get("occurrence")
                         and lyrics.get("visible") is True and lyrics.get("media_id")
@@ -417,6 +543,7 @@ class NativeSession:
                 except ValueError as error:
                     return 400, {"error": str(error)}
             if route == "close":
+                self._change_policy(False)
                 self.closed = True
                 self.wake.set()
                 return 200, {"closed": True}
@@ -584,7 +711,8 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
                 self.reply(403, {})
                 return
-            if self.path not in {"/api/pair", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
+            if self.path not in STUDIO_PATHS and self.path not in {
+                                 "/api/pair", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
                                  "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
                                  "/api/similarity", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
                 self.reply(404, {})
@@ -600,7 +728,9 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
                 self.reply(410, {"error": "Native session closed."})
                 return
             reply = session.request(self.path[5:], authorization[7:], data, catalog)
-            if self.path in {"/api/similarity", "/api/homepage-image", "/api/current-image"} and not available():
+            if (self.path in STUDIO_PATHS or self.path in {
+                "/api/similarity", "/api/homepage-image", "/api/current-image",
+            }) and not available():
                 self.reply(410, {"error": "Native session closed."})
                 return
             self.reply(*reply)
@@ -697,6 +827,8 @@ def terminal_control(session, line, write):
         elif verb == "approve" and option in {"", "private", "share"}:
             session.approve(share_output=option == "share")
             write(session.status())
+        elif verb == "services":
+            write(session.services(option))
         elif verb == "revoke" and not value:
             session.review()
             write(session.status())
@@ -723,7 +855,7 @@ def terminal_control(session, line, write):
             write("Browser transcript clear queued.")
         else:
             write("Paired controls: web status | web approve [private|share] | web revoke | "
-                  "web view flow|console | web focus command|search|library|now | web library [QUERY] | "
+                  "web services [allow|deny NAME|all] | web view flow|console | web focus command|search|library|now | web library [QUERY] | "
                   "web draft COMMAND | web notice TEXT | web clear | web close")
     except ValueError as error:
         write(str(error))
@@ -750,7 +882,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
                   value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None,
-                  home_selection_id=lambda: None):
+                  home_selection_id=lambda: None, studio_view=None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -762,6 +894,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
     session = NativeSession(trusted=trusted, share_output=share_output)
     session.lyrics_projection = lyrics_projection
     session.current_cover = current_cover
+    session.studio_view = studio_view
     session.stream_page = stream_page
     session.history_page = history_page
     session.library, session.library_path = library, library_path
@@ -831,11 +964,11 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         playback = ({name: projection.get(name) for name in (*PUBLIC_STATE, *PLAYBACK_CONTROLS)}
                     if isinstance(projection, dict)
                     else {name: getattr(projection, name, None) for name in PUBLIC_STATE})
-        playback["palette"] = palette()
-        with session.lock:
-            if not session.share_library:
-                playback.pop("cover_key", None)
-            session.playback = playback
+        colors = palette()
+        playback["palette"] = colors.get("chrome", colors)
+        if "terminal" in colors:
+            playback["terminalPalette"] = colors["terminal"]
+        session.publish_playback(playback)
         next_update = now + .45
 
     def idle():
@@ -954,12 +1087,13 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                 try:
                     with capture_command_failure() as failure, stdout_context:
                         if intent is None:
-                            with bind_install_prompt(install_prompt):
+                            with bind_install_prompt(install_prompt), paired_picture.from_controller(session):
                                 result = dispatch(command)
                         elif control is None:
                             result = "Playback control is unavailable."
                         else:
-                            response = control(intent)
+                            with paired_picture.from_controller(session):
+                                response = control(intent)
                             if not response.get("ok"):
                                 result = str(response.get("error", "Playback control failed."))
                 except (KeyboardInterrupt, EOFError):
@@ -995,6 +1129,8 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         finally:
             with session.lock:
                 session.closed = True
+            if session.picture:
+                session.picture.player.close()
             server.shutdown()
             thread.join(timeout=2)
     return None

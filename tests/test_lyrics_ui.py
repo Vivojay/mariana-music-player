@@ -178,3 +178,34 @@ def test_tui_lyrics_opens_existing_workspace_reader(monkeypatch, lyrics_paths):
     with TerminalIO(lambda: None, lambda text: None).worker():
         get_lyrics.show_window(5, True, False, refresh_lyrics=False)
     assert views == [("Late set", "Verse one\nVerse two")]
+
+
+@pytest.mark.parametrize("value, prefix", [(True, "🅴 "), ("explicit", "🅴 "), (False, ""), ("unknown", ""), (None, "")])
+def test_lyrics_heading_uses_declared_advisory(monkeypatch, value, prefix):
+    from types import SimpleNamespace
+
+    from mariana.models import MediaRef, MediaSource
+
+    episode = MediaRef(MediaSource.PODCAST, "episode", resolver_data={"explicit": value})
+    service = SimpleNamespace(
+        identify=lambda media, pcm=None: TrackIdentity(IdentityStatus.IDENTIFIED, title="Track"),
+        lyrics=lambda media, identity: LyricsResult(IdentityStatus.IDENTIFIED, plain="one", provider="LRCLIB"),
+    )
+    player = SimpleNamespace(snapshot=lambda: SimpleNamespace(media=episode), fingerprint_pcm=lambda: None)
+    monkeypatch.setattr(get_lyrics, "IDENTIFICATION_SERVICE", service)
+    monkeypatch.setattr(get_lyrics, "PLAYBACK_CONTROLLER", player)
+    monkeypatch.setattr(get_lyrics, "get_settings", lambda: ([], {}))
+    assert get_lyrics.get_lyrics(5, False, weblink="episode") == ("one", prefix + "Track")
+
+
+def test_cached_lyrics_escape_header_and_verses_and_keep_separators(lyrics_paths):
+    temp, *_ = lyrics_paths
+    separator = "-" * 80
+    cache = temp / "lyrics.txt"
+    cache.write_text("incomplete", encoding="utf-8")
+    assert get_lyrics.create_lyrics_html() == 1
+    cache.write_text(f"{separator}\n<Artist>\n{separator}\n<verse>&\n{separator}\nlast", encoding="utf-8")
+    assert get_lyrics.create_lyrics_html() == 0
+    html = (temp / "lyrics.html").read_text(encoding="utf-8")
+    assert "&lt;Artist&gt;" in html and "&lt;verse&gt;&amp;" in html and "<p>last</p>" in html
+    assert html.count("<div>") == html.count("</div>")

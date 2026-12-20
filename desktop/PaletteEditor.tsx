@@ -19,7 +19,12 @@ export function PaletteEditor({ theme, onSave, onReset }: Props) {
   }}>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>Colors</button>
     {open && <form className="palette-controls" aria-label="Customize theme colors"
-      onSubmit={event => { event.preventDefault(); if (validColor.test(color)) onSave(key, color) }}>
+      onSubmit={event => {
+        event.preventDefault()
+        if (!validColor.test(color)) return
+        onSave(key, color)
+        setEdited(null)
+      }}>
       <label>Theme color
         <select value={key} onChange={event => { setKey(event.target.value); setEdited(null) }}>
           {Object.keys(tokens).map(token => <option key={token}>{token}</option>)}
@@ -31,6 +36,7 @@ export function PaletteEditor({ theme, onSave, onReset }: Props) {
       </label>
       <input aria-label="Pick color" type="color" value={validColor.test(color) ? color.slice(0, 7) : '#000000'}
         onChange={event => setEdited(event.target.value)} />
+      <small>{key.startsWith('terminal.') ? 'Applies to Console' : 'Applies to the workspace'}</small>
       <button disabled={!validColor.test(color)}>Apply color</button>
       <button type="button" onClick={() => { setEdited(null); onReset() }}>Reset this preset</button>
     </form>}

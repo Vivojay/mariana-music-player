@@ -1485,23 +1485,75 @@ def test_seek_clean_eof_at_safe_end_completes_without_false_failure(controller, 
     }
 
 
-def test_seek_unbuffered_before_end_still_reports_decoder_failure(controller, monkeypatch):
+@pytest.mark.parametrize("original_state", [PlaybackState.PLAYING, PlaybackState.PAUSED])
+@pytest.mark.parametrize("failure", ["early-eof", "timeout", "start"])
+def test_seek_unbuffered_before_end_still_reports_decoder_failure(controller, monkeypatch, original_state, failure):
     media = finite(duration=100)
-    controller._active = Session(media)
-    controller._state = PlaybackState.PLAYING
-    replacement = Session(media)
-    replacement.eof = True
+    original = Session(media, start_at=10)
+    queued = Session(finite("next"))
+    controller._active, controller._next = original, queued
+    controller._state = original_state
+    completed = []
+    controller.on_complete = completed.append
+
+    replacement = Session(media, start_at=99.74)
     replacement.buffered_seconds = 0
+    replacement.eof = failure == "early-eof"
     replacement.error = "seek failed"
-    replacement.wait_for_buffer = lambda *_args, **_kwargs: False
+
+    def before_failure():
+        # A render callback during preroll still belongs to the original audio.
+        assert controller._active is original
+        controller._audio_callback(bytearray(80), 10, None, None)
+        if failure == "start":
+            raise playback.PlaybackError("seek failed")
+        return False
+
+    if failure == "start":
+        monkeypatch.setattr(replacement, "start", before_failure)
+    else:
+        monkeypatch.setattr(replacement, "wait_for_buffer", before_failure)
     monkeypatch.setattr(controller, "_new_session", lambda *_args, **_kwargs: replacement)
 
     with pytest.raises(playback.PlaybackError, match="seek failed"):
         controller.seek(99.74)
+    controller._finish_active(replacement)  # A late EOF from the discarded candidate.
     snapshot = controller.snapshot()
-    assert snapshot.state == playback.PlaybackState.FAILED
-    assert snapshot.media is media
-    assert "Could not rewind or seek" in snapshot.error
+    assert controller._active is original and controller._next is queued
+    assert snapshot.state == original_state and snapshot.media is media and snapshot.error is None
+    assert snapshot.position == (10 if original_state == PlaybackState.PAUSED else 10 + 10 / playback.SAMPLE_RATE)
+    assert replacement.stopped and not original.stopped and not queued.stopped
+    assert completed == []
+
+
+def test_failed_seek_from_completed_media_retains_replay_position(controller, monkeypatch):
+    media = finite(duration=30)
+    controller._active = Session(media)
+    controller._promote_next(controller._active)
+    monkeypatch.setattr(Session, "wait_result", False)
+    with pytest.raises(playback.PlaybackError, match="no audio"):
+        controller.seek(2, start_playing=True)
+    snapshot = controller.snapshot()
+    assert snapshot.state == PlaybackState.IDLE and snapshot.position == 30 and snapshot.media is media
+    assert controller._active is None and snapshot.error is None
+    monkeypatch.setattr(Session, "wait_result", True)
+    controller.seek(2, start_playing=True)
+    assert controller.snapshot().state == PlaybackState.PLAYING and controller.snapshot().position == 2
+
+
+def test_seek_honors_pause_during_preparation(controller, monkeypatch):
+    controller.play(finite(duration=20), probe=False)
+    original = controller._active
+
+    def pause_then_buffer(candidate):
+        assert controller._active is original and candidate is not original
+        controller.pause()
+        return True
+
+    monkeypatch.setattr(Session, "wait_for_buffer", pause_then_buffer)
+    controller.seek(4)
+    assert original.stopped
+    assert controller.snapshot().state == PlaybackState.PAUSED and controller.snapshot().position == 4
 
 
 def test_stop_close_recover_fingerprint_and_snapshot(controller):

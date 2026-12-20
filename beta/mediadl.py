@@ -172,6 +172,11 @@ def media_DL(SETTINGS,
         'add_chapters': True,
     })
 
+    # Preserve opt-in cover art after extraction and metadata have finished.
+    if typ == 0 and SETTINGS["download"].get("embed audio thumbnail") is True:
+        ydl_opts["writethumbnail"] = True
+        ydl_opts["postprocessors"].append({"key": "EmbedThumbnail"})
+
     if type(media_urls) != list:
         media_urls = [media_urls]
 

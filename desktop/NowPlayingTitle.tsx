@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ArtworkStatus, MarianaDesktopApi } from './shared'
 
+import { coverMessage } from './coverMessage'
+
 const END_HOLD_MS = 4500
 const PIXELS_PER_SECOND = 32
 
@@ -10,7 +12,8 @@ export function NowPlayingTitle({ title, animate }: { title: string; animate: bo
   useLayoutEffect(() => {
     const frame = viewport.current
     const label = text.current
-    if (!animate || !frame || !label) return
+    if (!animate || !frame || !label || typeof ResizeObserver === 'undefined'
+      || typeof window.matchMedia !== 'function' || typeof label.animate !== 'function') return
 
     const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
     let animation: Animation | undefined
@@ -54,20 +57,6 @@ export function NowPlayingTitle({ title, animate }: { title: string; animate: bo
 }
 
 type LoadArtwork = MarianaDesktopApi['backend']['artworkData']
-
-const saveNotes: Record<string, string> = {
-  embedded: 'Front cover embedded in the audio file.',
-  cached: 'Cover saved in Mariana’s cache. The source file is unchanged.',
-  readonly: 'Cover cached. This file is read-only.',
-  changed: 'The source file changed. No tags were written.',
-  locked: 'Cover cached. Mariana will retry embedding when this track is released.',
-  unavailable: 'No reliable front cover was found.',
-}
-
-export function coverMessage(art: ArtworkStatus) {
-  if (art.save_result === 'unavailable') return art.unavailable_reason || saveNotes.unavailable
-  return art.save_result ? saveNotes[art.save_result] : ''
-}
 
 export function CurrentCover({ artwork, load, mediaId, local, blocked }: {
   artwork: ArtworkStatus | null; load: LoadArtwork; mediaId: string; local: boolean; blocked: boolean

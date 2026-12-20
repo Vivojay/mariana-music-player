@@ -66,14 +66,14 @@ function useNearViewport(enabled: boolean) {
   useEffect(() => {
     const target = ref.current
     if (!enabled || visible || !target) return
-    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return }
+    if (typeof IntersectionObserver === 'undefined') return
     const observer = new IntersectionObserver(([entry]) => {
       if (entry.isIntersecting) setVisible(true)
     }, { rootMargin: '180px' })
     observer.observe(target)
     return () => observer.disconnect()
   }, [enabled, visible])
-  return { ref, visible }
+  return { ref, visible: visible || (enabled && typeof IntersectionObserver === 'undefined') }
 }
 
 const marks = {
@@ -366,7 +366,7 @@ export function HomepagePanel({
             {allSections.some(section => section.key === 'on-tour') && <a href="#home-on-tour">On tour</a>}
             {desks.some(item => item.id !== 'destination:sxsw-schedule' && !leadKeys.has(item.link || item.id)) &&
               <a href="#home-publisher-editions">Publishers</a>}
-            <button type="button" onClick={onOpenMedia} disabled={!backendReady}>Queue &amp; collections</button>
+            <button type="button" onClick={() => onOpenMedia('queue')} disabled={!backendReady}>Queue &amp; collections</button>
             <button type="button" onClick={onClose}>Commands</button>
           </nav>
           <div className="editorial-toolbar">

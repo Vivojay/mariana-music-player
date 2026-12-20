@@ -84,3 +84,13 @@ Thumbs.db
 /*.p12
 /*.pem
 /*.pfx
+
+# Local handoff notes and device-specific Focus configuration
+/._handoff/
+/companion/focus/config.js
+/.firebaserc
+/.firebase/
+/firebase-debug*.log
+/firebase/functions/.env
+/firebase/functions/.env.*
+/firebase/functions/*service-account*.json

@@ -1,4 +1,4 @@
-body[data-mode=console] #native-controls > :not(#native-console),
+body[data-mode=console] #native-controls > :not(#native-console):not(#picture-output),
 body[data-mode=flow] #native-console { display: none; }
 
 #native-console {
@@ -133,4 +133,9 @@ body[data-mode=flow] #native-console { display: none; }
 #native-console .native-terminal-viewport {
   font-family: var(--terminal-font);
   scrollbar-color: var(--border) transparent;
+}
+
+body[data-mode=console] #picture-output:not([hidden]) ~ #native-console {
+  height: 40dvh;
+  min-height: 18rem;
 }

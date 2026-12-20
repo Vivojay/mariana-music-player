@@ -62,6 +62,9 @@ public final class MainActivity extends Activity {
         ASSETS.put("tone-bank.js","application/javascript");
         ASSETS.put("tone-procedures.js","application/javascript");
         ASSETS.put("effect-studio.js","application/javascript");
+        ASSETS.put("portable-pulse.js","application/javascript");
+        ASSETS.put("studio-desk.js","application/javascript");
+        ASSETS.put("studio-desk.css","text/css");
         ASSETS.put("video-presets.js","application/javascript");
         ASSETS.put("video-filters.js","application/javascript");
         ASSETS.put("video-filters.css","text/css");
@@ -109,6 +112,10 @@ public final class MainActivity extends Activity {
         ASSETS.put("icon-192.png","image/png");
         ASSETS.put("icon-512.png","image/png");
     }
+    private static boolean isYouTubeRecording(Uri url) {
+        // Match only the canonical external address prepared by Connections.
+        return url.toString().matches("https://music\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}");
+    }
     private static boolean isVoiceInvite(Uri url) {
         return "https".equals(url.getScheme()) && "meet.jit.si".equalsIgnoreCase(url.getEncodedAuthority())
             && url.getEncodedQuery() == null && url.getEncodedFragment() == null
@@ -149,7 +156,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
-                if (request.isForMainFrame() && request.hasGesture() && (directoryLinks.contains(directoryKey(url)) || isProviderProfile(url) || isVoiceInvite(url))) {
+                if (request.isForMainFrame() && request.hasGesture() && (directoryLinks.contains(directoryKey(url)) || isProviderProfile(url) || isYouTubeRecording(url) || isVoiceInvite(url))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW,url).addCategory(Intent.CATEGORY_BROWSABLE)); }
                     catch (android.content.ActivityNotFoundException ignored) {
                         android.widget.Toast.makeText(MainActivity.this,"Copy the address to open it in a browser.",android.widget.Toast.LENGTH_LONG).show();

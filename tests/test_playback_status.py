@@ -432,7 +432,7 @@ def test_projection_accepts_library_index_only_for_indexed_local_media():
 def test_projection_rejects_unsafe_indexed_local_display_title():
     indexed = media(title=None)
     indexed.provenance = "library"
-    indexed.resolver_data["library_display_title"] = r"C:\\Users\\Vivan\\private-song.mp3"
+    indexed.resolver_data["library_display_title"] = r"C:\\Users\\Example\\private-song.mp3"
 
     projected = project_playback_status(PlaybackSnapshot(PlaybackState.PLAYING, media=indexed))
 

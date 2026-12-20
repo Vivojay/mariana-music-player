@@ -52,6 +52,7 @@ function factory(options: { usesVite?: boolean, loading?: Promise<void> } = {}) 
     },
     path: { join: (...parts: string[]) => parts.join('/') },
     __dirname: '/app',
+    windowIcon: () => '/app/icon.png',
     showWindow: vi.fn(),
     configureRestrictedNavigation: vi.fn(),
     handleAuxiliaryWindowClose: vi.fn(),

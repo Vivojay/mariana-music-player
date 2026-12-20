@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { lanesFor, progress, voiceSlots } from './LyricSweep'
+import { lanesFor, progress, voiceSlots } from './lyricTiming'
 
 describe('listening lyrics', () => {
   const word = { text: 'रात', start_ms: 300, end_ms: 700 }

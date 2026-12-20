@@ -10,7 +10,18 @@ def test_build_writes_config_and_offline_assets(tmp_path, monkeypatch):
     player.build(tmp_path)
     assert json.loads((tmp_path / "manifest.webmanifest").read_bytes())
     assert '"https://meet.example.org"' in (tmp_path / "meeting-config.js").read_text()
-    assert b"__REVISION__" not in (tmp_path / "sw.js").read_bytes()
+    shell = (tmp_path / "sw.js").read_text(encoding="utf-8")
+    assert "__REVISION__" not in shell
+    html = (tmp_path / "index.html").read_text(encoding="utf-8")
+    for name in ("studio-desk.js", "studio-desk.css", "portable-pulse.js"):
+        assert (tmp_path / name).stat().st_size > 0
+        assert f"./{name}" in shell
+        assert f'"{name}"' in html
+    catalog = (player.ROOT / "mariana/pulse_presets.json").read_bytes()
+    assert catalog in (tmp_path / "portable-pulse.js").read_bytes()
+    grammar = (tmp_path / "command-grammar.js").read_text(encoding="utf-8")
+    assert "fx pulse steps <lane> <pad>" in grammar
+    assert "fx plugin install" not in grammar
     assert (tmp_path / "icon-192.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
 
 

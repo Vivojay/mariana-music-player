@@ -45,7 +45,8 @@ def test_pause_resume_seek_reset_stop_and_rejection_are_diagnostic_only(monkeypa
     controller._state = PlaybackState.PLAYING
     targets = []
 
-    def session(_media, *, start_at):
+    def session(_media, *, start_at, resolved=None):
+        assert resolved is None
         targets.append(start_at)
         return SimpleNamespace(
             media=media, position=float(start_at), start=lambda: None, stop=lambda: None,

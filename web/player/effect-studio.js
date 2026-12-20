@@ -4,10 +4,10 @@
   const {groups,controls,choices={},aliases={},scales=[],units={}}=globalThis.MarianaFxCatalogue;
   const presets=Object.assign(Object.create(null),...Object.values(groups));
   const maxLayers=4;
-  const nonEffectKeys=new Set(['chorus_rate','chorus_depth','delay_time','delay_repeats','room_size',
+  const nonEffectKeys=new Set(['chorus_rate','chorus_depth','delay_time','delay_repeats','room_size','pan_rate',
     'convolve_size','reverb_decay','mix','retune_ms',...Object.keys(choices)]);
   const audible=layer=>!layer.bypass && layer.rack.mix!==0 && Object.entries(layer.rack)
-    .some(([key,value])=>!nonEffectKeys.has(key) && value!==controls[key][2]);
+    .some(([key,value])=>!nonEffectKeys.has(key) && !/^(low|mid|high|band)_/.test(key) && value!==controls[key][2]);
   const layerFor=name=>({name,rack:{...presets[name]},bypass:false});
   const label=key=>key.replaceAll('_','-');
   const showValue=(key,value)=>choices[key]?.[value] ?? value;
@@ -33,16 +33,32 @@
   function mount(el, audio, active) {
     let layers=[layerFor('dry')], mic=null, ticket=0, pending=false, enabled=false, meters=[];
     let changes=Promise.resolve();
+    const pulse=globalThis.MarianaPortablePulse?.create();
+    const editor=el('fx-pulse'), desk={};
+    let mounted=false;
+    if (pulse && editor) {
+      editor.addEventListener('toggle',()=>{
+        if (!editor.open) return;
+        if (mounted) { desk.refresh(); return; }
+        globalThis.MarianaStudioDesk(el('fx-pulse-panel'),pulse.view,
+          line=>command(line.split(' ').slice(1)),true,null,desk);
+        mounted=true;
+      });
+    }
     const message=el('fx-note'), level=el('fx-level');
     const status=()=>layers.map((layer,index)=>{
       const settings=Object.entries(layer.rack).filter(([key,value])=>value!==controls[key][2])
         .map(([key,value])=>label(key)+' '+showValue(key,value)).join(', ');
       return (index+1)+'. '+layer.name+': '+(layer.bypass ? 'bypassed' : settings || 'dry');
-    }).join(' · ')+' · microphone: '+(mic ? 'monitoring' : pending ? 'awaiting permission' : 'off')
+    }).join(' · ')+(pulse?.snapshot().enabled?' · '+pulse.status():'')+' · microphone: '+(mic ? 'monitoring' : pending ? 'awaiting permission' : 'off')
       +(active()?.url ? ' · remote media uses the original audio' : '');
     const show=text=>{ if(message) message.textContent=text; return text; };
-    const meterText=([index,input,output,voice])=>{
-      const peaks=(index+1)+': '+input.toFixed(2)+' → '+output.toFixed(2);
+    const meterText=([index,input,output,voice,reduction,pulseReading])=>{
+      if (pulseReading) return 'Pulse T'+pulseReading.time+' / V'+pulseReading.volume+
+        (pulseReading.pending?' (next pair queued)':'')+' · '+input.toFixed(2)+' → '+output.toFixed(2)+
+        ' · delay '+pulseReading.delay.toFixed(3)+' beats · volume '+Math.round(pulseReading.level*100)+'%';
+      const peaks=(index+1)+': '+input.toFixed(2)+' → '+output.toFixed(2)
+        +(reduction ? ' · gain reduction (low / mid / high) '+reduction.map(n=>n.toFixed(1)).join(' / ')+' dB' : '');
       if (!voice) return peaks;
       const [reading,correction]=voice;
       if (!reading) return peaks+' · waiting for a single voiced note';
@@ -57,7 +73,10 @@
       if (mic?.meters?.length) values.push('Mic '+mic.meters.map(meterText).join(' · '));
       return values.join(' · ');
     };
-    const showMeter=()=>{ if(level) level.textContent=meterStatus() || 'No active local signal'; };
+    const showMeter=()=>{
+      if (level) level.textContent=meterStatus() || 'No active local signal';
+      if (editor?.open) desk.meter?.(meters.find(item=>item[0]===-1)?.[5]);
+    };
     const refresh=()=>show(status());
 
     function stopMic() {
@@ -101,22 +120,32 @@
         }
       }
     }
-    function apply(change) {
+    function apply(change,pulseChange,loaded=false) {
       const result=changes.then(async ()=>{
         const next=change(layers);
-        const wet=next.some(audible);
-        if ((wet || enabled) && !await window.MarianaSpeech.setRack(audio,forAudio(next),moduleURL,wet))
+        const update=pulseChange?.();
+        if (typeof update==='string') return show(update);
+        const plan=pulse?.plan(update);
+        const wet=Boolean(plan) || next.some(audible);
+        const rack=forAudio(next);
+        if (plan) rack.pulse=plan;
+        if ((wet || enabled) && !await window.MarianaSpeech.setRack(audio,rack,moduleURL,wet))
           throw Error('This browser could not start local-file effects. Audio is playing dry.');
         enabled=wet;
+        const changeLayers=next!==layers;
         layers=next;
+        if (update) {
+          pulse.commit(update,loaded);
+          if (editor?.open) desk.refresh?.();
+        }
         meters=[];
-        if (mic) {
+        if (mic && changeLayers) {
           mic.meters=[];
           mic.node.port.postMessage(forAudio(layers));
         }
-        drawLayers();
+        if (changeLayers) drawLayers();
         showMeter();
-        return refresh();
+        return update && !changeLayers ? show(pulse.status()+(active()?.url?' · Remote media plays dry.':'')) : refresh();
       });
       changes=result.catch(()=>{});
       return result;
@@ -164,12 +193,27 @@
         const readings=meterStatus();
         return refresh()+(readings ? ' · '+readings : '');
       }
-      if (op==='help') return 'fx presets [FILTER] · fx preset/add NAME · fx set CONTROL VALUE [LAYER] · fx tune KEY SCALE [LAYER] · fx controls · fx move FROM TO · fx bypass/remove LAYER · fx meters · fx save/load NAME · fx mic on/off · fx off';
+      if (op==='pulse') {
+        if (!pulse) throw Error('The Pulse catalogue is missing. Rebuild the web player.');
+        if (rest.length===1 && ['open','close'].includes(rest[0])) {
+          if (!editor) throw Error('Open Studio in Flow for the Pulse editor.');
+          editor.open=rest[0]==='open';
+          if (editor.open) editor.scrollIntoView?.({block:'nearest'});
+          return 'Pulse editor '+(editor.open?'opened':'closed')+'.';
+        }
+        if (rest.length===1 && rest[0]==='meters') {
+          await changes;
+          const reading=meters.find(item=>item[0]===-1);
+          return show(reading?meterText(reading):'No active Pulse signal.');
+        }
+        return apply(previous=>previous,()=>pulse.prepare(rest,audio.paused?null:audio.currentTime));
+      }
+      if (op==='help') return 'fx pulse help · fx presets [FILTER] · fx preset/add NAME · fx set CONTROL VALUE [LAYER] · fx tune KEY SCALE [LAYER] · fx controls · fx move FROM TO · fx bypass/remove LAYER · fx meters · fx save/load NAME · fx mic on/off · fx off';
       if (op==='controls') return Object.entries(controls).map(([key,[lo,hi,value]])=>
         label(key)+': '+(choices[key]?.join(' / ') ?? (lo+'–'+hi+' '+(units[key] || '%')))
           +' (default '+showValue(key,value)+')').join(' · ');
       if (op==='presets') {
-        const saved=[], prefix=storageKey(''), query=rest.join(' ').toLowerCase();
+        const saved=[], prefix=storageKey(''), query=label(rest.join(' ').toLowerCase());
         try {
           for (let i=0;i<localStorage.length;i++) {
             const key=localStorage.key(i);
@@ -178,17 +222,17 @@
         } catch {}
         return Object.entries({...groups,Saved:Object.fromEntries(saved.sort().map(name=>[name,null]))})
           .map(([group,entries])=>[group,Object.entries(entries).filter(([name,params])=>
-            [group,name,...Object.keys(params || {})].join(' ').toLowerCase().includes(query)).map(([name])=>name)])
+            label([group,name,...Object.keys(params || {})].join(' ').toLowerCase()).includes(query)).map(([name])=>name)])
           .filter(([,names])=>names.length).map(([group,names])=>group+': '+names.join(', ')).join('\n') || 'No matching presets.';
       }
       if (['off','preset','add','set','tune','bypass','remove','move'].includes(op))
-        return apply(previous=>edit(previous,op,rest));
+        return apply(previous=>edit(previous,op,rest),op==='off' && pulse ? ()=>pulse.prepare(['off']) : null);
       if (op==='mic' && rest.join(' ')==='on') {await startMic(); return refresh();}
       if (op==='mic' && rest.join(' ')==='off') {stopMic(); return refresh();}
       if (['load','save'].includes(op) && rest.length===1 && validName(rest[0])) {
         if (op==='save') {
           await changes;
-          localStorage.setItem(storageKey(rest[0]),JSON.stringify({version:1,layers}));
+          localStorage.setItem(storageKey(rest[0]),JSON.stringify({version:1,layers,pulse:pulse?.snapshot()}));
           return show('Saved '+rest[0]);
         }
         const value=JSON.parse(localStorage.getItem(storageKey(rest[0])) || 'null');
@@ -196,7 +240,9 @@
         if (!Array.isArray(saved) || !saved.length || saved.length>maxLayers ||
             !saved.every(layer=>layer && validName(layer.name) && validRack(layer.rack) && typeof layer.bypass==='boolean'))
           throw Error('Saved rack unavailable.');
-        return apply(()=>saved);
+        // Legacy racks contain only layers. An explicit load clears Pulse enablement.
+        const restored=pulse && value?.version===1 && Object.hasOwn(value,'pulse') ? pulse.restore(value.pulse) : null;
+        return apply(()=>saved,pulse?()=>restored || pulse.prepare(['off']):null,true);
       }
       throw Error('Use fx help.');
     }
@@ -261,10 +307,20 @@
       }
       el('fx-mic').onclick=()=>void run(['mic',mic || pending ? 'off':'on']);
     }
-    audio.addEventListener('mariana-fx-meter',event=>{ if(!audio.paused) { meters=event.detail || []; showMeter(); } });
-    for(const event of ['pause','ended','loadstart']) audio.addEventListener(event,()=>{meters=[];showMeter();});
+    audio.addEventListener('mariana-fx-meter',event=>{
+      if (!enabled || audio.paused || audio.seeking) return;
+      const reports=event.detail || [];
+      meters=pulse?.snapshot().enabled ? reports : reports.filter(item=>item[0]!==-1);
+      showMeter();
+    });
+    for(const event of ['pause','ended','loadstart','waiting','seeking']) audio.addEventListener(event,()=>{meters=[];showMeter();});
     window.addEventListener('pagehide',stopMic);
     audio.addEventListener('mariana-fx-bypass',()=>{
+      enabled=false;
+      if (pulse) {
+        pulse.commit(pulse.prepare(['off']));
+        desk.refresh?.();
+      }
       meters=[]; showMeter(); show('Local effects stopped. The file continues playing dry.');
     });
     return {command};

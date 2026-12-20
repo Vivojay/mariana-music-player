@@ -29,7 +29,7 @@ def spawn_lyrics_window(text_to_be_displayed, head_text, foot_text):
     root.grid_rowconfigure(1, weight=1)
 
     head = tk.Label(root, text=head_text, font=("Segoe UI Bold", 14), fg="orange", bg="#1a1a1a")
-    foot = tk.Label(root, text=foot_text, font=("Arial Italic", 10), fg='brown', bg="#1a1a1a")
+    foot = tk.Label(root, text=foot_text, font=("Arial Italic", 10), fg='#ffadef', bg="#1a1a1a")
 
     head.grid(row=0, column=0, sticky='new')
     foot.grid(row=2, column=0, sticky='sew')

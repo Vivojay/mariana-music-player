@@ -363,3 +363,40 @@ def test_media_download_redacts_provider_logs_before_legacy_reporting(monkeypatc
 )
 def test_media_download_classifies_actionable_failures(error, profile, expected):
     assert expected in mediadl._download_failure_message(error, profile)
+
+
+def test_embed_audio_thumbnail_is_explicit_and_follows_metadata(monkeypatch, tmp_path):
+    monkeypatch.setattr(mediadl, "integration_options", lambda profile: {})
+    settings = download_settings(tmp_path)
+    for preference in (False, "false", True):
+        settings["download"]["embed audio thumbnail"] = preference
+        for typ in (0, 1):
+            opts = mediadl.media_DL(settings, {}, "url", typ=typ, dry_run=True)
+            embed = typ == 0 and preference is True
+            keys = [p["key"] for p in opts["postprocessors"]]
+            assert opts.get("writethumbnail", False) is embed
+            assert ("EmbedThumbnail" in keys) is embed
+            if embed:
+                assert keys == ["FFmpegExtractAudio", "FFmpegMetadata", "EmbedThumbnail"]
+
+
+@pytest.mark.parametrize("cache", [
+    ["invalid"], {"last_write_date": "bad"}, {"podcasts_raw": "wrong"},
+    {"podcasts_raw": [None]}, {"podcasts_raw": [{"title": "Wrong show"}], "feed_identity": "mismatch"},
+])
+def test_malformed_cache_never_supplies_fallback_or_validators(monkeypatch, tmp_path, cache):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "data").mkdir()
+    path = tmp_path / "data" / "podbean_podnews.json"
+    path.write_text(json.dumps(cache), encoding="utf-8")
+    calls = []
+
+    def refresh(**kwargs):
+        calls.append(kwargs)
+        raise podcasts.requests.ConnectionError("offline")
+
+    monkeypatch.setattr(podcasts, "refresh_podcast_data", refresh)
+    with pytest.raises(podcasts.requests.ConnectionError):
+        podcasts.get_latest_podbean_data("podnews")
+    assert calls == [{"rss_link": podcasts.vendors["podnews"], "output_file": "data/podbean_podnews.json"}]
+    assert json.loads(path.read_text(encoding="utf-8")) == cache

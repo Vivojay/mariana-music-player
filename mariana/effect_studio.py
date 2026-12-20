@@ -138,6 +138,10 @@ class EffectStudio:
                         hz, note = reading
                         target = NOTES[note % 12] + str(note // 12 - 1)
                         values.append(f"{label} tuning {index}: {hz:.1f} Hz → {target} ({correction*100:+.0f} cents)")
+                for index, stage in processor.processors:
+                    if stage.multiband is not None:
+                        levels = " / ".join(f"{n:.1f}" for n in stage.multiband.reduction)
+                        values.append(f"{label} layer {index} gain reduction (low / mid / high) {levels} dB")
             if processor is not None and processor.fault:
                 values.append(f"{label}: an effect faulted and is bypassing its input")
         return "\n".join(values)
@@ -225,7 +229,7 @@ class EffectStudio:
             groups = []
             for group, presets in PRESET_GROUPS.items():
                 names = [name for name, settings in presets.items()
-                         if query in f"{group} {name} {' '.join(settings)}".casefold()]
+                         if query.replace("_", "-") in f"{group} {name} {' '.join(settings)}".casefold().replace("_", "-")]
                 if names:
                     groups.append(group + ": " + " · ".join(names))
             saved = sorted(path.stem for path in self.directory.glob("*.json")

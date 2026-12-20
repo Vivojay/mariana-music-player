@@ -30,10 +30,19 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
       queue_count: expect.any(Number),
     })
     expect(await page.evaluate(() => Object.keys(window.mariana.backend).sort())).toEqual([
-      'accounts', 'artworkConfigure', 'artworkData', 'artworkShow', 'commandCatalog', 'crossfadeConfigure', 'discoveryBegin', 'discoveryCancel', 'discoveryChoose', 'downloadCurrent', 'downloadStatus', 'equalizerConfigure', 'equalizerStatus', 'focusRecoveryRetry', 'homepageConfigure', 'homepageImageData', 'homepageOpen', 'homepageRefresh', 'lyricsHide', 'lyricsOffset', 'lyricsRequest', 'lyricsStatus', 'mediaStudio', 'next', 'onEvent', 'pause', 'play', 'previous', 'seek', 'setRating', 'snapshot',
-      'strudelDelete', 'strudelOpen', 'strudelPreview', 'strudelSave',
-      'toggleFavorite', 'videoAudioOffset', 'videoCaptionAutomatic', 'videoCaptionConfigure',
-      'videoCaptionFile', 'videoCaptionLanguages', 'videoCaptionSelect', 'videoConfigure', 'videoFilter', 'videoStatus', 'videoWindow',
+      'accounts', 'applyTheme', 'artworkConfigure', 'artworkData', 'artworkDownload',
+      'artworkShow', 'chapterLike', 'commandCatalog', 'crossfadeConfigure', 'discoveryBegin',
+      'discoveryCancel', 'discoveryChoose', 'downloadCurrent', 'downloadStatus', 'equalizerConfigure',
+      'equalizerStatus', 'findAction', 'findPage', 'focusRecoveryRetry', 'homepageConfigure',
+      'homepageImageData', 'homepageMedia', 'homepageOpen', 'homepageRefresh', 'languageText',
+      'libraryPage', 'librarySelect', 'listeningHistory', 'lyricsHide', 'lyricsOffset',
+      'lyricsPick', 'lyricsRequest', 'lyricsSearch', 'lyricsStatus', 'mediaStudio',
+      'next', 'onEvent', 'pause', 'play', 'playHistory',
+      'playerStage', 'previous', 'pulse', 'replay', 'seek',
+      'setRating', 'snapshot', 'startQueue', 'streamTimes', 'strudelDelete',
+      'strudelOpen', 'strudelPreview', 'strudelSave', 'studio', 'toggleFavorite',
+      'videoAudioOffset', 'videoCaptionAutomatic', 'videoCaptionConfigure', 'videoCaptionFile', 'videoCaptionLanguages',
+      'videoCaptionSelect', 'videoConfigure', 'videoFilter', 'videoStatus', 'videoWindow',
     ])
     const commandSuggestions = page.getByRole('combobox', { name: 'Command suggestions' })
     await commandSuggestions.focus()
@@ -234,6 +243,11 @@ test('creates one Mini-player window and hides it instead of closing it', async 
     const miniPlayer = application.windows().find((window) => window.url().includes('surface=mini'))
     if (!miniPlayer) throw new Error('Mini-player window was not created')
     await expect(miniPlayer).toHaveTitle('Mariana Mini-player')
+    await miniPlayer.getByRole('button', { name: 'Keyboard shortcuts' }).click()
+    const guide = miniPlayer.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(guide).toBeVisible()
+    await miniPlayer.keyboard.press('Escape')
+    await expect(guide).toHaveCount(0)
     await expect(miniPlayer.getByText('Mariana Mini-player', { exact: true })).toBeVisible()
     await expect(miniPlayer.getByRole('region', { name: 'Now playing' })).toBeVisible()
     await expect(miniPlayer.getByRole('img', { name: 'Album artwork unavailable' })).toBeVisible()
@@ -242,9 +256,11 @@ test('creates one Mini-player window and hides it instead of closing it', async 
     await expect(miniPlayer.getByRole('button', { name: 'Previous' })).toBeDisabled()
     await expect(miniPlayer.getByRole('button', { name: 'Next' })).toBeDisabled()
     expect(await miniPlayer.evaluate(() => Object.keys(window.marianaMini).sort())).toEqual([
-      'downloadCurrent', 'downloadStatus', 'hide', 'next', 'onSnapshot', 'pause', 'platform', 'play', 'previous', 'seek', 'showMain', 'snapshot',
-      'videoAudioOffset', 'videoCaptionAutomatic', 'videoCaptionConfigure', 'videoCaptionFile', 'videoCaptionLanguages',
-      'videoCaptionSelect', 'videoConfigure', 'videoFilter', 'videoStatus',
+      'artworkData', 'downloadCurrent', 'downloadStatus', 'hide', 'next',
+      'onSnapshot', 'pause', 'platform', 'play', 'previous',
+      'seek', 'showMain', 'snapshot', 'videoAudioOffset', 'videoCaptionAutomatic',
+      'videoCaptionConfigure', 'videoCaptionFile', 'videoCaptionLanguages', 'videoCaptionSelect', 'videoConfigure',
+      'videoFilter', 'videoStatus', 'waveform',
     ])
     expect(await miniPlayer.evaluate(() => typeof window.mariana)).toBe('undefined')
     expect(await miniPlayer.evaluate(() => window.marianaMini.next('missing-media'))).toEqual({

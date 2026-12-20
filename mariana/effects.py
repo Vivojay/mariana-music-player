@@ -7,7 +7,7 @@ from itertools import pairwise
 
 import numpy as np
 
-from .fx_presets import CHOICE_ALIASES, CHOICES, CONTROLS, PRESET_GROUPS, SCALES
+from .fx_presets import BAND_NAMES, CHOICE_ALIASES, CHOICES, CONTROLS, PRESET_GROUPS, SCALES
 from .vocal_fx import VOICE_FRAME, VOICE_HOP, FormantShifter, scale_target
 from .vocal_fx import voice_pitch as _voice_pitch
 
@@ -56,6 +56,28 @@ class Rack:
     width: float = 100
     mix: float = 100
     gain: float = 0
+    balance: float = 0
+    auto_pan: float = 0
+    pan_rate: float = .5
+    center_cancel: float = 0
+    swap: float = 0
+    soft_clip: float = 0
+    multiband: float = 0
+    band_monitor: int = 0
+    low_split: float = 200
+    high_split: float = 3000
+    band_window: float = 10
+    band_release: float = 150
+    band_knee: float = 6
+    low_threshold: float = -18
+    low_ratio: float = 2
+    low_trim: float = 0
+    mid_threshold: float = -18
+    mid_ratio: float = 2
+    mid_trim: float = 0
+    high_threshold: float = -18
+    high_ratio: float = 2
+    high_trim: float = 0
 
 
 PRESETS = {name: Rack(**values) for group in PRESET_GROUPS.values() for name, values in group.items()}
@@ -70,8 +92,8 @@ class EffectLayer:
 
 def rack_active(rack: Rack) -> bool:
     controls = ("chorus_rate", "chorus_depth", "delay_time", "delay_repeats",
-                "room_size", "convolve_size", "reverb_decay", "mix", "retune_ms",
-                *CHOICES)
+                "room_size", "convolve_size", "reverb_decay", "mix", "retune_ms", "pan_rate",
+                *(key for key in CONTROLS if key.startswith(("low_", "mid_", "high_", "band_"))), *CHOICES)
     return bool(rack.mix and any(
         getattr(rack, key) != default for key, (_, _, default) in CONTROLS.items() if key not in controls
     ))
@@ -196,6 +218,60 @@ class FeedbackReverb:
         return wet
 
 
+class Multiband:
+    """Complementary low-pass differences with stereo-linked RMS detection."""
+
+    def __init__(self, rack: Rack, rate: int):
+        try:
+            from scipy.signal import lfilter
+        except ImportError as exc:
+            raise ValueError("Multiband compression requires SciPy in this Python environment.") from exc
+
+        self.filter = lfilter
+        self.rack = rack
+        self.crossovers = [math.exp(-2 * math.pi * min(cut, .45 * rate) / rate)
+                           for cut in (rack.low_split, rack.high_split)]
+        self.detector = math.exp(-1000 / (rate * rack.band_window))
+        self.release = 12000 / (rate * rack.band_release)
+        self.settings = [(getattr(rack, f"{name}_threshold"), 1 - 1 / getattr(rack, f"{name}_ratio"),
+                          getattr(rack, f"{name}_trim")) for name in BAND_NAMES]
+        self.reset()
+
+    def reset(self):
+        self.tails = np.zeros((2, 1, 2))
+        self.power = np.zeros((3, 1))
+        self.reduction = np.zeros(3)
+
+    def process(self, block):
+        # Two one-pole splits reconstruct the input exactly at unity.
+        splits = []
+        for i, pole in enumerate(self.crossovers):
+            low, self.tails[i] = self.filter([1-pole], [1, -pole], block, axis=0, zi=self.tails[i])
+            splits.append(low)
+        bass, body = splits
+        out = np.zeros_like(bass)
+        decay = self.release * np.arange(1, len(block) + 1)
+        pole = self.detector
+        knee = self.rack.band_knee
+        for i, band in enumerate((bass, body-bass, block-body)):
+            if self.rack.band_monitor and self.rack.band_monitor != i + 1:
+                continue
+            threshold, slope, trim = self.settings[i]
+            power = .5 * np.einsum("ij,ij->i", band, band)
+            rms, self.power[i] = self.filter([1-pole], [1, -pole], power, zi=self.power[i])
+            level = 10 * np.log10(np.maximum(1e-16, rms)) - threshold
+            over = np.maximum(0, level)
+            if knee:
+                over = np.where(np.abs(level) < knee/2, (level + knee/2)**2 / (2*knee), over)
+            # Equivalent to max(target[n], reduction[n-1] - release) per sample.
+            envelope = over * slope + decay
+            envelope[0] = max(envelope[0], self.reduction[i])
+            reduction = np.maximum.accumulate(envelope) - decay
+            self.reduction[i] = reduction[-1]
+            out += band * (10**((trim - reduction) / 20))[:, None]
+        return block + (out-block) * (self.rack.multiband / 100)
+
+
 class EffectProcessor:
     """Process fixed-length blocks; parameter changes are prepared off the callback."""
     def __init__(self, rack: Rack, rate: int = 48000):
@@ -221,6 +297,7 @@ class EffectProcessor:
                             if self.formants and rack.mix != 100 else None)
         self.crush_sample = np.zeros(2, dtype=np.float32)
         self.vocoder = FilterVocoder(rate) if rack.vocoder else None
+        self.multiband = Multiband(rack, rate) if rack.multiband else None
         self.reverb = FeedbackReverb(rate, rack.reverb_decay) if rack.reverb else None
         self.deesser = None
         if rack.deess:
@@ -246,6 +323,8 @@ class EffectProcessor:
             self.crush_sample.fill(0)
             if self.reverb:
                 self.reverb.reset()
+            if self.multiband:
+                self.multiband.reset()
             if self.deesser:
                 self.deesser.process(block[:0], None)
             if self.vocoder:
@@ -411,10 +490,25 @@ class EffectProcessor:
             random = ((random ^ (random >> 16)) * 0x45d9f3b) & 0xffffffff
             random = (random ^ (random >> 16)) / 2147483648 - 1
             x = x + random[:, None] * (rack.noise / 100 * .025)
-        if rack.width != 100:
+        if self.multiband:
+            x = self.multiband.process(x)
+        if rack.width != 100 or rack.center_cancel or rack.swap:
             centre = x.mean(axis=1, keepdims=True)
-            x = centre + (x-centre) * (rack.width / 100)
+            side_gain = rack.width / 100 * (1 - rack.swap / 50)
+            x = centre * (1 - rack.center_cancel / 100) + (x-centre) * side_gain
+        if rack.auto_pan or rack.balance:
+            pan = np.full(len(stamp), rack.balance / 100)
+            if rack.auto_pan:
+                pan += rack.auto_pan / 100 * np.sin(stamp * (2 * np.pi * rack.pan_rate / scale))
+            pan = np.clip(pan, -1, 1)
+            x = x * np.column_stack((1 - np.maximum(0, pan), 1 + np.minimum(0, pan)))
         x = x * 10**(rack.gain / 20)
+        if rack.soft_clip:
+            # Unity slope below the knee and a continuous transition toward full scale.
+            span = rack.soft_clip / 100
+            knee = 1 - span
+            level = np.abs(x)
+            x = np.copysign(np.minimum(level, knee) + span * np.tanh(np.maximum(0, level - knee) / span), x)
         if rack.mix == 100:
             return x
         if self.formant_dry is not None and self.formants is not None:

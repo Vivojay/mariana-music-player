@@ -68,7 +68,7 @@ test('every portable route and alias is reachable, and no exact spelling trigger
 });
 test('quoted paths, Windows drives and natural apostrophes survive command execution parsing',()=>{
  for(const [line,args] of [
-   [String.raw`speech speaker "D:\Vivo Jay\music"`,['speech','speaker',String.raw`D:\Vivo Jay\music`]],
+   [String.raw`speech speaker "D:\Demo User\music"`,['speech','speaker',String.raw`D:\Demo User\music`]],
    [String.raw`add \\nas\share\song.wav`,['add',String.raw`\\nas\share\song.wav`]],
    [String.raw`add "\\nas\share name\song.wav"`,['add',String.raw`\\nas\share name\song.wav`]],
    ['add "D:\\Music Files\\"',['add','D:\\Music Files\\']],

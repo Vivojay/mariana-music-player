@@ -17,13 +17,13 @@ explicitly allowed, sends a narrow typed intent.
   terminal window.
 - Safe title/artist, source, playback state, elapsed/duration, percentage, and
   queue position when present.
-- A read-only visual timeline with current position, chapter boundaries,
+- A seekable timeline for eligible finite media with chapter boundaries,
   current-chapter highlight, chapter label, and preferred play-region bounds.
 - Clear live, unknown-duration, idle, failed, blocked, and backend-unavailable
   states.
 - Play/Pause/Previous/Next through a dedicated identity-bound typed control
   path.
-- A local artwork placeholder; no media-art fetch pipeline.
+- Current-track artwork from the existing local cache with a placeholder when unavailable.
 
 The implemented window is single-instance, opens from the main **Mini** button,
 and provides Show Mariana and Hide. Closing it or pressing Escape hides it.
@@ -33,15 +33,14 @@ and volume controls, and tray-specific Mini-player actions remain deferred.
 ## Non-goals
 
 - Stop, volume, queue mutation, or arbitrary playback commands.
-- Mini-player click, drag, keyboard, wheel, or mouse seeking.
+- An independent seek implementation outside the shared playback timeline.
 - Hover seek previews or waveform previews.
 - Terminal command injection or a general command-execution IPC API.
 - A second playback controller, queue, media resolver, or state store.
 - Album-art fetching, network metadata lookup, or animated ambient artwork.
 - Raw source links or arbitrary external URL opening in the initial slices.
 
-The main desktop now has a typed, backend-validated click/tap seek path. The
-Mini-player deliberately does not expose it.
+The Mini-player uses the shared timeline and a typed, backend-validated seek request. Chapter snapping and matching personal hotspots follow the current track.
 
 ## Existing foundations
 
@@ -67,8 +66,8 @@ deriving media identity from terminal output.
    Theme remain deferred.
 2. **Identity:** safe artist/title with bounded ellipsis and full sanitized text
    available as an accessible label.
-3. **Timeline:** elapsed/duration, percentage when valid, read-only track,
-   chapters, and preferred-region indication. A distinct thumb is deferred.
+3. The timeline shows elapsed time, duration, chapters and preferred bounds.
+   It enables seeking for eligible media and shows progress alone otherwise.
 4. **Context:** `Ch N/M · Title`, queue position, LIVE/unknown-duration text,
    or a blocked/unplayable badge.
 5. **Actions:** Play/Pause/Previous/Next. Favourite, volume, and any safe
@@ -80,8 +79,7 @@ or private identifier is displayed.
 ## Shared playback presentation
 
 The existing `PlaybackStatusBar` is the shared presentation boundary. Both the
-main footer and Mini-player consume it; the Mini-player omits the seek callback
-and therefore receives a noninteractive progress track.
+main footer and Mini-player consume it. Without an active seek callback, the Mini-player falls back to a read-only progress track.
 
 The mapper may derive formatted time, display title, source label, chapter
 label, progress availability, and accessible descriptions. It cannot retain
@@ -104,11 +102,7 @@ The timeline remains on the source timeline:
 - Thumb diameter is `8px` normally and `11px` on hover or focus.
 - Changes use a subtle `140ms ease-out` transition.
 - Reduced-motion mode disables the transition.
-- The timeline uses the normal cursor and has no pointer or key handlers that
-  seek.
-- The current read-only surface exposes `role="progressbar"`, bounded numeric
-  values, and meaningful `aria-valuetext`. Any future focusable timeline must
-  retain those semantics without implying keyboard seeking.
+- The read-only progress track retains accessible time labels. Interactive playback uses the shared seek controls.
 
 ## Window and tray lifecycle
 
@@ -130,13 +124,7 @@ validated presentation state. Always-on-top is not currently implemented.
 
 ## Desktop security boundary
 
-The Mini-player uses a dedicated least-privilege preload. It exposes only:
-
-- a sanitized Mini-player snapshot;
-- safe playback/readiness event subscription;
-- identity-bound Play/Pause/Previous/Next intents;
-- the host platform label needed for local window styling;
-- Show main and Hide Mini-player.
+The dedicated preload exposes playback, seek, waveform, video, caption, download and window actions. An artwork request is valid only from the Mini-player main frame. The host checks the cache key, current media identity, MIME type and backend readiness before reading the cached image. The standalone video window shares the preload and cannot read cached artwork. No renderer can supply an arbitrary image path.
 
 It does not expose the terminal, arbitrary backend commands, update controls,
 filesystem access, Node.js, or arbitrary `openExternal` access. Electron keeps
@@ -224,8 +212,7 @@ off-screen restored bounds onto a connected display.
 7. **Safe provider opening:** implement the separate availability-only and
    typed-open security slice described above.
 8. **Later research:** hover preview.
-9. **After main-surface native/package acceptance:** consider Mini-player
-   click/drag/keyboard seeking through the existing typed seek contract.
+9. **Device acceptance pending** · Exercise Mini-player seeks, chapter snapping, hotspot rendering and artwork transitions with a live host.
 
 ## Verification status and remaining plan
 

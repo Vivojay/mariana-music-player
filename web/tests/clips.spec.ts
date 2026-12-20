@@ -12,9 +12,9 @@ test('Flow prepares real audio from a paused track and offers the prepared file 
   });
   await page.goto('/');
   await page.locator('#cmd').fill('tone sine 330 --seconds 6');
-  await page.locator('#command button').click();
+  await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#duration')).toHaveText('0:06');
-  await page.locator('#cmd').fill('pause'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('pause'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await page.locator('nav [data-mode=flow]').click();
   await page.locator('#clip-open').click();
   await page.locator('#clip-start').fill('0:01.250');

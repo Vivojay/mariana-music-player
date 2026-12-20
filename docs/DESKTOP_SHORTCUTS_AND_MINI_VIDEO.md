@@ -2,21 +2,9 @@
 
 ## Local implementation
 
-Open **Keys**, **Settings → Configure keyboard shortcuts**, or press Ctrl+/ to
-toggle the guide (Command+/ on macOS). Optional app shortcuts default to off.
-The guide contains the enable checkbox and the exact available bindings for the
-current window. The preference persists in the desktop profile and synchronizes
-between the main window and Mini-player. Copy/paste, terminal interrupt, Tab,
-and ordinary focused-control keys do not depend on this preference.
+The main desktop uses a searchable shortcut guide. Open it with Ctrl+K or Command+K. Ctrl+/ and Command+/ also work outside text entry and the terminal. The shared timeline keeps its waveform and seek shortcuts.
 
-Optional combinations use Ctrl+Shift or Command+Shift. They ignore key repeat,
-composition and AltGr, do not run underneath a modal, and never write command text
-to the terminal. Playback requests retain current-media identity and backend
-validation. Shortcuts for settings, queue, downloads, artwork and other panels
-open existing surfaces; they do not start downloads or confirm destructive actions.
-The Video shortcut focuses the existing presentation button rather than enabling
-network picture retrieval implicitly. Restart, exit and destructive operations
-remain explicit controls rather than one-key actions.
+On the Mini-player, use **Keys** or Ctrl+/ (Command+/ on macOS). The guide lists the available actions and the local opt-in setting. Ctrl+Shift or Command+Shift with Space toggles playback. The same modifiers with the left or right arrow move through the queue, and M shows the main window. Media identity and availability checks still apply. Escape closes the guide before it can hide the Mini-player. The separate video window keeps its own controls.
 
 ## Focus and keyboard interaction
 

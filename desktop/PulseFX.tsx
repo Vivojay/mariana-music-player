@@ -1,7 +1,7 @@
-import {useEffect,useRef,useState,type PointerEvent as Pointer} from 'react'
+import {useCallback,useEffect,useEffectEvent,useMemo,useRef,useState,type PointerEvent as Pointer} from 'react'
 import {createPortal} from 'react-dom'
 import type {PlaybackStatus,PulseMeter} from './shared'
-import {collections,clamp,decodeBank,draw,factory,loadBank,round,shapes,storage,type Bank,type Knobs,
+import {bankNames,bankIndex,collections,clamp,decodeBank,draw,factory,loadBank,round,shapes,storage,type Bank,type Knobs,
   type Lane,type Point,type Shape,type Slot} from './pulseBanks'
 import './pulse.css'
 
@@ -119,6 +119,9 @@ export function PulseFX({ready,status,explore}:Props){
   const [bank,setBank]=useState(initial.bank)
   const [k,setKnobs]=useState(initial.knobs)
   const [lane,setLane]=useState<Lane>('time')
+  const [scope,setScope]=useState<Lane|'both'>('both')
+  const [filter,setFilter]=useState('')
+  const selectedBank=useMemo(()=>bankIndex(bank,scope),[bank,scope])
   const [link,setLink]=useState(false)
   const [open,setOpen]=useState(false)
   const [live,setLive]=useState(false)
@@ -134,27 +137,44 @@ export function PulseFX({ready,status,explore}:Props){
   const [bpm,setBpm]=useState(String(k.bpm))
   const [moving,setMoving]=useState(false)
   const panel=useRef<HTMLDialogElement>(null)
-  const past=useRef<Bank[]>([]),future=useRef<Bank[]>([])
+  const [past,setPast]=useState<Bank[]>([]),[future,setFuture]=useState<Bank[]>([])
   const taps=useRef<number[]>([])
   const scratchStart=useRef(0)
   const seq=useRef(0),lastSent=useRef(-100)
-  const linked=useRef(false)
-  linked.current=link
   const idx=lane==='time'?k.timeSlot:k.volumeSlot
   const active=bank[lane][idx]
   const playing=lane==='time'?meter.timeSlot:meter.volumeSlot
   const opposite=lane==='time'?bank.volume[k.volumeSlot]:bank.time[k.timeSlot]
-  const update=(patch:Partial<Knobs>)=>setKnobs(last=>({...last,...patch}))
-  function choose(which:Lane,n:number) {
-    if(linked.current)update({timeSlot:n,volumeSlot:n})
+  const update=useCallback((patch:Partial<Knobs>)=>setKnobs(last=>({...last,...patch})),[])
+  const choose=useCallback((which:Lane,n:number)=>{
+    if(link)update({timeSlot:n,volumeSlot:n})
     else update(which==='time'?{timeSlot:n}:{volumeSlot:n})
-  }
+  },[link,update])
   function storeBank(next:Bank,commit=true){
     if(commit){
-      past.current=[...past.current.slice(-39),bank]
-      future.current=[]
+      setPast(previous=>[...previous.slice(-39),bank])
+      setFuture([])
     }
     setBank(next)
+  }
+  function loadPage(index:number){
+    const next = factory(index)
+    storeBank(scope==='both'?next:{...bank,[scope]:next[scope]})
+    setMoving(false)
+    setFilter('')
+  }
+  function blendBank(randomize:boolean) {
+    const next = structuredClone(bank)
+    for (const l of colors) {
+      if (scope !== 'both' && scope !== l) continue
+      const pool = library[l].flatMap(section=>section.slots)
+      next[l] = next[l].map((slot,i)=>{
+        if (randomize) return structuredClone(pool[Math.floor(Math.random()*pool.length)])
+        return i%2===0 ? slot : structuredClone(pool[Math.floor(Math.random()*pool.length)])
+      })
+    }
+    storeBank(next)
+    setMoving(false)
   }
   function change(next:Slot,commit=true){
     const slots=bank[lane].slice();slots[idx]=next
@@ -178,8 +198,16 @@ export function PulseFX({ready,status,explore}:Props){
   const [hydrated,setHydrated]=useState(false)
   const accepted=useRef<{bank:Bank;k:Knobs;live:boolean;hold:boolean;scratch:number}|null>(null)
   const persistTimer=useRef(0)
-  const closeEditor=useRef(close)
-  closeEditor.current=close
+  const closeEditor=useEffectEvent(()=>close())
+  const connected=Boolean(ready&&api)
+  const [wasConnected,setWasConnected]=useState(connected)
+  if(wasConnected!==connected){
+    setWasConnected(connected)
+    if(!connected){
+      setHydrated(false);setLive(false);setMeter(empty)
+      setHold(false);setScratch(0)
+    }
+  }
   function reload(){
     revision.current=-1
     ++seq.current
@@ -191,14 +219,13 @@ export function PulseFX({ready,status,explore}:Props){
     return window.mariana?.backend?.onEvent?.(event=>{
       if(event.event!=='fx-pulse')return
       if(event.payload.view==='open')setOpen(true)
-      if(event.payload.view==='close')closeEditor.current()
+      if(event.payload.view==='close')closeEditor()
       if(event.payload.view==='changed')reload()
     })
   },[api,ready])
   useEffect(()=>{
     if(!api||!ready){
       revision.current=-1
-      setHydrated(false);setLive(false);setMeter(empty)
       return
     }
     let alive=true
@@ -207,19 +234,20 @@ export function PulseFX({ready,status,explore}:Props){
       if(!alive||token!==seq.current)return
       if(!pulse||typeof pulse.revision!=='number'||!pulse.editor)throw Error()
       let migrate=false
-      try {migrate=!!pulse.fresh&&!!localStorage.getItem(storage)&&!localStorage.getItem(storage+'.migrated')} catch {}
+      try {migrate=!!pulse.fresh&&!!localStorage.getItem(storage)&&!localStorage.getItem(storage+'.migrated')} catch { /* Storage is optional. */ }
       const next=migrate?initial:decodeBank(JSON.stringify(pulse.editor))
       const current={bank:next.bank,k:next.knobs,live:pulse.enabled,hold:false,scratch:0}
       revision.current=pulse.revision
       accepted.current=migrate?null:current
-      past.current=[];future.current=[]
+      setPast([]);setFuture([])
       setBank(next.bank);setKnobs(next.knobs);setBpm(String(next.knobs.bpm))
       setHold(false);setScratch(0);setLive(pulse.enabled);setMeter(pulse)
       setStorageNote(pulse.warning||'');setProblem('');setHydrated(true)
     }).catch(()=>{
       if(alive&&token===seq.current)setProblem('Could not load the FX rack. Reopen the editor to retry.')
     })
-    return ()=>{alive=false;++seq.current}
+    const invalidate=()=>{++seq.current}
+    return ()=>{alive=false;invalidate()}
   },[api,ready,refresh,initial])
   useEffect(()=>{
     if(!api||!ready||!hydrated||revision.current<0)return
@@ -248,7 +276,7 @@ export function PulseFX({ready,status,explore}:Props){
               if(!saved.ok||!saved.pulse)throw Error()
               setStorageNote(saved.pulse.warning||'')
               if(!saved.pulse.warning){
-                try {localStorage.setItem(storage+'.migrated','1')} catch {}
+                try {localStorage.setItem(storage+'.migrated','1')} catch { /* Storage is optional. */ }
               }
             }catch{setStorageNote('Could not save the bank. Export a copy to keep your edits.')}
           },250)
@@ -262,12 +290,13 @@ export function PulseFX({ready,status,explore}:Props){
     },Math.max(0,24-(performance.now()-lastSent.current)))
     return ()=>window.clearTimeout(timer)
   },[bank,k,live,hold,scratch,ready,api,hydrated,initial])
+  const keepAlive=hold||scratch!==0
   useEffect(()=>{
     if(!api||!ready||!hydrated||(!open&&!live))return
     let alive=true,timer=0
     const poll=async()=>{
       try{
-        const result=await api({op:hold||scratch?'keep':'status'})
+        const result=await api({op:keepAlive?'keep':'status'})
         if(!alive)return
         const state=result.pulse
         if(state){
@@ -286,7 +315,7 @@ export function PulseFX({ready,status,explore}:Props){
     }
     timer=window.setTimeout(poll,80)
     return ()=>{alive=false;window.clearTimeout(timer)}
-  },[api,ready,live,open,hold,!!scratch,midi,hydrated])
+  },[api,ready,live,open,keepAlive,midi,hydrated,choose])
   function release(){setScratch(0);setHold(false)}
   useEffect(()=>{
     const reset=()=>{setScratch(0);setHold(false)}
@@ -391,8 +420,28 @@ export function PulseFX({ready,status,explore}:Props){
       </div>
       <div className="pf-work">
         <aside>
+          <div className="pf-switch">
+            <label>Bank <select aria-label="Factory bank" value={selectedBank} disabled={!hydrated}
+              onChange={e=>loadPage(Number(e.target.value))}>
+              <option disabled value={-1}>Custom pads</option>
+              {bankNames.map((name,i)=><option key={name} value={i}>{pad(i)} · {name}</option>)}
+            </select></label>
+            <select aria-label="Replace lanes" value={scope} onChange={e=>setScope(e.target.value as Lane|'both')}>
+              <option value="both">Both lanes</option><option value="time">Time only</option>
+              <option value="volume">Volume only</option>
+            </select>
+          </div>
+          <div className="pf-caption">{selectedBank<0?'Custom layout':selectedBank<9?'Reference layout · Mariana curves':'Mariana originals'} · Undo to restore</div>
+          <div className="pf-step">
+            <button aria-label="Previous bank" disabled={!hydrated} onClick={()=>loadPage((Math.max(0,selectedBank)+bankNames.length-1)%bankNames.length)}>‹</button>
+            <button disabled={!hydrated} title="Replace every pad in the selected lanes" onClick={()=>blendBank(true)}>Randomize</button>
+            <button disabled={!hydrated} title="Keep odd pads and replace even pads in the selected lanes" onClick={()=>blendBank(false)}>Hybridize</button>
+            <button aria-label="Next bank" disabled={!hydrated} onClick={()=>loadPage((selectedBank+1)%bankNames.length)}>›</button>
+          </div>
           <div className="pf-tabs">{colors.map(l=><button key={l} data-bank={l} aria-pressed={lane===l}
             onClick={()=>{setLane(l);setMoving(false)}}>{l} <b>{pad(l==='time'?k.timeSlot:k.volumeSlot)}</b></button>)}</div>
+          <input className="pf-search" aria-label="Search factory presets" type="search" placeholder="Search sounds or families"
+            value={filter} onChange={e=>setFilter(e.target.value)}/>
           <select className="pf-library" aria-label={lane+' preset library'} value=""
             title="Replace the selected pad with a factory preset · Undo restores the previous sound"
             onChange={e=>{
@@ -403,11 +452,11 @@ export function PulseFX({ready,status,explore}:Props){
             }}>
             <option value="" disabled>Load preset into pad {pad(idx)}…</option>
             {library[lane].map((section,a)=><optgroup key={section.name} label={section.name}>
-              {section.slots.map((preset,b)=><option key={b} value={a+'/'+b}>{preset.name}</option>)}
+              {section.slots.map((preset,b)=>(section.name+" "+preset.name).toLowerCase().includes(filter.trim().toLowerCase())&&<option key={b} value={a+'/'+b}>{preset.name}</option>)}
             </optgroup>)}
           </select>
           <div className="pf-slots" role="group" aria-label={lane+' slots'}>
-            {bank[lane].map((s,i)=><button key={i} type="button" aria-pressed={idx===i} data-playing={meter.enabled&&i===playing}
+            {bank[lane].map((s,i)=><button key={i} type="button" data-empty={s.name==='Slot '+(i+1)} aria-pressed={idx===i} data-playing={meter.enabled&&i===playing}
               title={pad(i)+' · '+s.name+' · fx pulse '+lane+' '+(i+1)} aria-label={pad(i)+' '+s.name} onClick={e=>{
                 if(e.ctrlKey||e.metaKey||moving){
                   const group=bank[lane].slice()
@@ -415,17 +464,23 @@ export function PulseFX({ready,status,explore}:Props){
                   storeBank({...bank,[lane]:group});setMoving(false)
                 }
                 choose(lane,i)
-              }}><b>{pad(i)}</b><svg viewBox="0 0 800 200" preserveAspectRatio="none" aria-hidden="true">
+              }}><b>{pad(i)}</b><span>{s.name}</span><svg viewBox="0 0 800 200" preserveAspectRatio="none" aria-hidden="true">
                 <Plot points={s.points} max={lane==='time'?8:1}/></svg></button>)}
           </div>
+          <details className="pf-other" open><summary>{lane==='time'?'Volume':'Time'} · other lane</summary>
+            {colors.filter(l=>l!==lane).map(l=><div className="pf-compact" data-bank={l} key={l}>
+              {bank[l].map((s,i)=><button type="button" key={i} aria-pressed={i===k[l==='time'?'timeSlot':'volumeSlot']}
+                title={s.name} onClick={()=>{setLane(l);choose(l,i)}}>{s.name}</button>)}
+            </div>)}
+          </details>
           <div className="pf-slot-info"><b>{pad(idx)}</b><input aria-label="Slot name" value={active.name} maxLength={40}
             onChange={e=>change({...active,name:e.target.value})}/></div>
         </aside>
         <main>
           <Editor key={lane+idx} slot={active} other={opposite} lane={lane} beats={k.beats} meter={meter} change={change} tension={k.tension}/>
           <div className="pf-edit">
-            <button disabled={!past.current.length} onClick={()=>{future.current.push(bank);setBank(past.current.pop()!)}}>Undo</button>
-            <button disabled={!future.current.length} onClick={()=>{past.current.push(bank);setBank(future.current.pop()!)}}>Redo</button>
+            <button disabled={!past.length} onClick={()=>{setFuture([...future,bank]);setBank(past[past.length-1]);setPast(past.slice(0,-1))}}>Undo</button>
+            <button disabled={!future.length} onClick={()=>{setPast([...past,bank]);setBank(future[future.length-1]);setFuture(future.slice(0,-1))}}>Redo</button>
             <button onClick={()=>setCopied({lane,slot:active})}>Copy</button>
             <button disabled={copied?.lane!==lane} onClick={()=>{if(copied?.lane===lane)change(copied.slot)}}>Paste</button>
             <button aria-pressed={moving} onClick={()=>setMoving(!moving)}>{moving?'Choose pad…':'Swap'}</button>

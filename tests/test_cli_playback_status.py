@@ -141,6 +141,17 @@ def test_finished_media_retains_exact_completed_status():
     assert "Finished" in output[1]
 
 
+@pytest.mark.parametrize("detailed", [False, True])
+@pytest.mark.parametrize(("state", "error", "expected"), [
+    (PlaybackState.IDLE, "Audio output reported: output underflow", "Audio warning: output buffer underrun"),
+    (PlaybackState.FAILED, "Audio output reported: output underflow", "Error: Audio output reported: output underflow"),
+    (PlaybackState.PLAYING, "Audio output reported: output overflow", "Error: Audio output reported: output overflow"),
+])
+def test_cli_labels_only_an_isolated_output_underflow_as_a_warning(detailed, state, error, expected):
+    status = _status(state=state, position=120, duration=120, error=error)
+    assert expected in "\n".join(main._playback_status_lines(status, now=True, detailed=detailed))
+
+
 def test_now_and_detailed_progress_include_safe_projection_fields():
     chapter = MediaChapter("Verse", 20, 40)
     status = _status(chapter=chapter)

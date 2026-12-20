@@ -412,3 +412,32 @@ def test_zero_padded_explicit_id_resolves_same_book_and_cache(book):
     assert catalog.resolve("id:123") == book
     assert len(session.calls) == 1
     assert session.calls[0][1]["params"]["id"] == "123"
+
+
+@pytest.mark.parametrize("approve", [False, True])
+def test_single_selected_download_keeps_exact_source_and_requires_confirmation(tmp_path, book, monkeypatch, approve):
+    import main
+
+    calls, prompts = [], []
+    monkeypatch.setattr(main, "_download_destination", lambda _value: tmp_path)
+    monkeypatch.setattr(main, "_confirm_action", lambda text, **_options: prompts.append(text) or approve)
+    monkeypatch.setattr(main, "IPrint", lambda *_args, **_options: None)
+
+    def download(source, **options):
+        calls.append((source, options))
+        return options["destination"]
+
+    monkeypatch.setattr(main, "_download_media_link", download)
+    selected = LibrivoxCatalog.select_sections(book, "2")
+    result = main._download_librivox_sections(book, selected, output_format="opus", destination=tmp_path, assume_yes=False)
+    assert len(prompts) == 1 and "Download 1 section(s)" in prompts[0]
+    if approve:
+        assert len(calls) == 1 and calls[0][0] == book.sections[1].listen_url
+        options = calls[0][1]
+        assert options["bound_media"].stable_id == LibrivoxCatalog.media(book, book.sections[1]).stable_id
+        assert options["bound_media"].capabilities.downloadable and options["output_format"] == "opus"
+        assert options["destination"].parent == tmp_path
+        assert result == (options["destination"],)
+    else:
+        assert calls == [] and result == ()
+    assert list(tmp_path.iterdir()) == []

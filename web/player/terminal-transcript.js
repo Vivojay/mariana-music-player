@@ -9,6 +9,19 @@
       .replace(/\r\n|\r|\n/g, '\r\n');
   }
 
+  let activeTerminal, palette;
+  function setPalette(tokens) {
+    if (!tokens) return;
+    const next = Object.fromEntries(Object.entries(tokens).filter(([key, value]) =>
+      /^[A-Za-z]+$/.test(key) && typeof value === 'string' && /^#[a-f0-9]{6}([a-f0-9]{2})?$/i.test(value)));
+    if (!next.foreground || !next.background || JSON.stringify(palette) === JSON.stringify(next)) return;
+    palette = next;
+    for (const [key, value] of Object.entries(next)) {
+      document.documentElement.style.setProperty('--console-' + key, value);
+    }
+    if (activeTerminal) activeTerminal.options.theme = palette;
+  }
+
   function mount(log, input) {
     const Terminal = globalThis.Terminal;
     if (typeof Terminal !== 'function' || !log) return null;
@@ -29,6 +42,8 @@
       },
     });
     try { terminal.open(screen); } catch { screen.remove(); terminal.dispose(); return null; }
+    activeTerminal = terminal;
+    if (palette) terminal.options.theme = palette;
     log.classList.add('terminal-mirrored');
     const context = document.createElement('canvas').getContext('2d');
     if (context) context.font = '14px ' + fontFamily;
@@ -52,5 +67,5 @@
       fit,
     };
   }
-  globalThis.MarianaTerminalTranscript = Object.freeze({mount, terminalText});
+  globalThis.MarianaTerminalTranscript = Object.freeze({mount, terminalText, setPalette});
 })();

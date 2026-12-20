@@ -28,6 +28,23 @@ _CONTROLS = {
     26: ("[Master]", "crossfader"),
 }
 _STATE = {number for number, (_, key) in _CONTROLS.items() if key != "cue_default"}
+_feedback: tuple[float, dict[int, int]] | None = None
+
+
+def midi_feedback() -> dict | None:
+    """Publish only recent numeric feedback, without opening a port from a dashboard poll."""
+    snapshot = _feedback
+    if snapshot is None:
+        return None
+    received, state = snapshot
+    elapsed = time.monotonic() - received
+    if not 0 <= elapsed < 30:
+        return None
+    return {
+        "age": int(elapsed),
+        "crossfader": round(state[26] * 100 / 127),
+        "decks": [{"playing": bool(state[k]), "volume": round(state[k + 2] * 100 / 127)} for k in (20, 23)],
+    }
 
 
 def _mapping() -> dict[str, bytes]:
@@ -97,7 +114,14 @@ def _install_mapping() -> Path:
         raise ValueError("Automatic mapping setup is available for the default Mixxx settings folder on Windows.")
     folder = Path(local) / "Mixxx" / "controllers"
     folder.mkdir(parents=True, exist_ok=True)
-    for name, contents in _mapping().items():
+    entries = _mapping()
+    # Check the pair before creating either file. An old user script alongside a
+    # new XML mapping would make the first launch load an unreviewed script.
+    for name, contents in entries.items():
+        path = folder / name
+        if path.is_symlink() or (path.exists() and path.read_bytes() != contents):
+            raise ValueError(f"An existing mapping differs. Rename {path} and run setup again.")
+    for name, contents in entries.items():
         path = folder / name
         try:
             with path.open("xb") as stream:
@@ -142,6 +166,8 @@ def _snapshot(input_port, output_port) -> dict[int, int]:
 
 
 def _exchange(command: tuple[int, int] | None) -> dict[int, int]:
+    global _feedback
+    _feedback = None
     try:
         rtmidi = importlib.import_module("rtmidi")
     except (ImportError, OSError):
@@ -156,6 +182,9 @@ def _exchange(command: tuple[int, int] | None) -> dict[int, int]:
         if command is not None:
             output_port.send_message([_COMMAND_CHANNEL, *command])
             state = _snapshot(input_port, output_port)
+        if any(type(state.get(k)) is not int or not 0 <= state[k] <= 127 for k in _STATE):
+            raise ValueError("The Mixxx MIDI bridge returned incomplete or invalid feedback.")
+        _feedback = (time.monotonic(), {k: state[k] for k in _STATE})
         return state
     except (OSError, RuntimeError, SystemError) as error:
         raise ValueError(f"Could not communicate with the Mixxx MIDI port: {error}") from None
@@ -171,6 +200,29 @@ def _percent(value: str) -> int:
     if not 0 <= level <= 100:
         raise ValueError("Use a value from 0 to 100.")
     return round(level * 127 / 100)
+
+
+def midi_command(words: list[str]) -> str:
+    """Only for the explicitly selected virtual MIDI bridge."""
+    if words == ["status"]:
+        action = None
+    elif len(words) == 2 and words[0] == "crossfader":
+        action = (26, _percent(words[1]))
+    elif len(words) == 2 and words[0] in {"play", "pause", "cue"} and words[1] in {"a", "b"}:
+        base = 20 if words[1] == "a" else 23
+        action = (base + (words[0] == "cue"), 0 if words[0] == "pause" else 127)
+    elif len(words) == 3 and words[0] == "volume" and words[1] in {"a", "b"}:
+        action = (22 if words[1] == "a" else 25, _percent(words[2]))
+    else:
+        return ("Standalone Mixxx: dj mixxx midi setup | status | play A|B | pause A|B | cue A|B | "
+                "volume A|B <0-100> | crossfader <0-100>")
+
+    state = _exchange(action)
+    return (
+        f"Mixxx A: {'playing' if state[20] else 'paused'}, volume {round(state[22] * 100 / 127)}%\n"
+        f"Mixxx B: {'playing' if state[23] else 'paused'}, volume {round(state[25] * 100 / 127)}%\n"
+        f"Crossfader: {round(state[26] * 100 / 127)}% (0 left, 50 center, 100 right)"
+    )
 
 
 def command(arguments: list[str], *, executable=None, read=None, progress=None) -> str:

@@ -94,7 +94,7 @@ def _child(directory: Path) -> None:
             from mariana.speech_capture import show_live
 
             # Exercise the actual live caption view without requiring a microphone.
-            take = SimpleNamespace(engine=True, lock=threading.RLock(), cues=[],
+            take = SimpleNamespace(engine=True, buffer=None, lock=threading.RLock(), cues=[],
                                    partial="VOCALISE", status=lambda: "Listening")
             show_live(take, {})
             print("BACKSTAGE", flush=True)

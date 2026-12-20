@@ -88,9 +88,14 @@ def test_banner_reuses_the_exact_existing_calendar_cache(monkeypatch):
     monkeypatch.setattr(occasions, "occasion_greeting", prepare)
     worker = occasions.prewarm_occasion_calendars({"banner": {"country": "US"}})
     assert worker is not None
-    worker.join(5)
-    assert not worker.is_alive()
+    # Loading the country and international calendars can be slow on a cold, instrumented host.
+    worker.join(30)
+    assert not worker.is_alive(), "calendar worker timeout"
+    cached = occasions._cached_calendar.cache_info()
     assert observed == [normal_greeting(today, country_setting="US")]
+    reused = occasions._cached_calendar.cache_info()
+    assert reused.misses == cached.misses
+    assert reused.hits > cached.hits
 
 
 def test_simultaneous_banner_and_warmup_only_build_the_calendar_once(monkeypatch):

@@ -12,6 +12,7 @@ from unittest.mock import patch
 from zipfile import ZipFile, ZipInfo
 
 import numpy as np
+from scipy.signal import lfilter
 
 from mariana.effect_studio import EffectStudio
 from mariana.effects import PRESETS, EffectProcessor, Rack, _voice_pitch
@@ -29,7 +30,49 @@ def peak(signal, rate=48000):
     return np.argmax(spectrum) * rate / len(signal)
 
 
+class FactoryPresetTests(unittest.TestCase):
+    """Give each rack its own timeout, failure name and timing under both unittest and pytest."""
+
+
+def _preset_test(rack):
+    def check(self):
+        signal = tone(451, 24000)
+        # A dual-mono sine has zero side energy, so width presets would be inaudible.
+        signal[:, 1] = tone(577, 24000)[:, 0]
+        processor = EffectProcessor(rack)
+        if rack.multiband:
+            # Resolve SciPy at collection so the first timed rack only pays for the DSP.
+            self.assertIs(processor.multiband.filter, lfilter)
+        out = processor.process(signal)
+        self.assertFalse(processor.fault)
+        self.assertTrue(np.isfinite(out).all())
+        self.assertLessEqual(np.max(np.abs(out)), 1.0)
+        self.assertFalse(np.allclose(out, signal))
+
+    return check
+
+
+for _index, (_key, _rack) in enumerate(PRESETS.items()):
+    if _key != "dry":
+        setattr(FactoryPresetTests, f"test_preset_{_index}_{_key.replace('-', '_')}", _preset_test(_rack))
+
+
 class EffectTests(unittest.TestCase):
+    def test_stereo_matrix_soft_knee_and_pan_position(self):
+        stereo = np.array([[.75, -.25], [.125, .125]], dtype=np.float32)
+        np.testing.assert_allclose(EffectProcessor(Rack(swap=100)).process(stereo), stereo[:, ::-1])
+        np.testing.assert_allclose(EffectProcessor(Rack(center_cancel=100)).process(stereo), [[.5, -.5], [0, 0]])
+        clipped = EffectProcessor(Rack(soft_clip=50)).process(stereo)
+        self.assertAlmostEqual(clipped[0, 0], .5 + .5 * math.tanh(.5))
+        self.assertEqual(clipped[0, 1], -.25)
+        source = np.full((18000, 2), .75, np.float32)
+        rack = Rack(auto_pan=100, pan_rate=1)
+        p = EffectProcessor(rack)
+        output = np.concatenate([p.process(chunk) for chunk in np.array_split(source, 37)])
+        np.testing.assert_allclose(output, EffectProcessor(rack).process(source))
+        np.testing.assert_allclose(output[12000], [0, .75], atol=1e-7)
+        self.assertFalse(p.fault)
+
     def test_pitch_stops_at_expected_octave_without_changing_frame_count(self):
         processor = EffectProcessor(Rack(pitch=12))
         signal = tone(222, 48000)
@@ -125,21 +168,6 @@ class EffectTests(unittest.TestCase):
                     self.assertEqual(list(studio.plugin_directory.iterdir()), [])
             with self.assertRaisesRegex(ValueError, "HTTPS"):
                 studio.command(["plugin", "install", "test", "http://example.com/x.zip", "0" * 64])
-
-    def test_all_presets_change_input_and_stay_bounded(self):
-        signal = tone(451, 24000)
-        # A dual-mono sine has zero side energy, so width presets would be inaudible.
-        signal[:, 1] = tone(577, 24000)[:, 0]
-        for key, rack in PRESETS.items():
-            with self.subTest(key=key):
-                if key == "dry":
-                    continue
-                p = EffectProcessor(rack)
-                out = p.process(signal)
-                self.assertFalse(p.fault)
-                self.assertTrue(np.isfinite(out).all())
-                self.assertLessEqual(np.max(np.abs(out)), 1.0)
-                self.assertFalse(np.allclose(out, signal))
 
     def test_native_callback_wet_output_and_dry_program(self):
         ctrl = PlaybackController(output_factory=lambda **kw: None)

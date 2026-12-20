@@ -19,6 +19,10 @@ In the standalone Console, `dj mixxx` opens this mixer and identifies where desk
 5. For a long set in a browser offering **Record to disk…**, choose a WAV destination first. For an in-memory take, press **Record master**. With recording active, perform a transition, then **Stop recording**. Choose **Download WAV** or **Share WAV…** where the OS accepts audio files. A new take replaces the previous download when it finishes. Save each take before you close the page.
 6. On a browser with output selection and separate hardware, choose a headphone output and enable **Headphone cue** for the deck you want to audition. Play that deck with the crossfader at the opposite end. Its cue signal is routed through the selected output separately from the master and recording. The master follows the system output. Disconnecting an audio device clears the headphone selection.
 
+### Waveform analysis
+
+Decoded audio keeps separate low and high peaks every 128 frames, including transients on opposite stereo channels. Longer tracks use a local SIMD kernel when the browser permits WebAssembly. Short sounds and unsupported browsers use JavaScript automatically. Both paths preserve partial endings and the beat detector sees the same data. See [measurements and verification](WAVE_NEXT.md) for the cutoff and test procedure.
+
 ### Beat matching
 
 Load two local tracks with steady drums. The mixer estimates a constant tempo between 65 and 180 BPM from transients in the first 75 seconds. The deck shows its effective playback tempo and draws beat lines on the scrolling waveform. Silence, a sparse intro or an irregular pulse can leave the grid empty. Half-time and double-time readings are possible.

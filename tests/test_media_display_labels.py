@@ -43,3 +43,15 @@ def test_known_title_needs_no_catalog_access_and_sources_never_expose_locations(
         media = MediaRef(source, "https://private.test/media?token=secret", title="https://private.test/secret")
         assert main._media_display_label(media) == expected
     lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("saved", ["New name", None])
+def test_renamed_recording_uses_catalogue_id_without_mutating_identity(monkeypatch, saved):
+    lookup = Mock(side_effect=[None, {"metadata": {"title": saved}, "library_id": "stable",
+                                    "canonical_path": "C:/Music/New name.mp3", "state": "available"}])
+    monkeypatch.setattr(main.LIBRARY, "info", lookup)
+    media = MediaRef(MediaSource.LOCAL, "C:/Missing/Old name.mp3", stable_id="stable")
+    original = media.to_dict()
+    assert main._media_display_label(media) == "New name"
+    assert [item.args[0] for item in lookup.call_args_list] == [media.original_uri, "stable"]
+    assert media.to_dict() == original

@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
-from urllib.parse import urlparse
 
 from .download_tags import ArtworkLookup, finish_tags
-from .extractor_urls import has_dedicated_extractor
-from .media_details import MediaDiagnosticLogger, display_media_error
+from .extractor_urls import has_dedicated_extractor, is_web_media_url
+from .media_details import MediaDiagnosticLogger, display_media_error, display_media_uri
 from .models import MediaRef
 from .output_targets import BoundOutputTarget, OutputTargetError, bind_output_target
 from .playback import CREATE_NO_WINDOW, find_executable
@@ -23,6 +23,7 @@ _AUDIO_WITH_COVER = ["-map", "0:a:0", "-map", "0:v?", "-map", "-0:V?", "-c:v", "
                      "-disposition:v", "attached_pic"]
 FORMATS = {
     "mp4": ["-c", "copy"],
+    "mkv": ["-c", "copy"],
     "mp3": [*_AUDIO_WITH_COVER, "-c:a", "libmp3lame", "-q:a", "2"],
     "flac": [*_AUDIO_WITH_COVER, "-c:a", "flac"],
     "wav": ["-vn", "-c:a", "pcm_s16le"],
@@ -35,6 +36,30 @@ class DownloadError(RuntimeError):
         super().__init__(display_media_error(message))
 
 
+def _ffmpeg_failure(url: str, error: OSError | subprocess.CalledProcessError) -> str:
+    # FFmpeg can echo request headers, redirect URLs and fragments of signed
+    # queries without the URL scheme. Never copy stderr or the argv into errors.
+    if isinstance(error, OSError):
+        reason = f"could not run FFmpeg ({type(error).__name__})"
+    else:
+        reason = f"exit status {error.returncode}"
+        detail = (error.stderr or "")[:8192]
+        if isinstance(detail, bytes):
+            detail = detail.decode("utf-8", errors="replace")
+        detail = detail.lower()
+        status = re.search(r"\bhttp(?: error)?\s+([45][0-9]{2})\b", detail)
+        if status:
+            reason = f"HTTP {status[1]}"
+        else:
+            for known in ("server rejected", "connection refused", "connection timed out",
+                          "invalid data found", "no space left on device", "permission denied",
+                          "unknown encoder", "network is unreachable"):
+                if known in detail:
+                    reason = known
+                    break
+    return f"FFmpeg download failed: {reason} for {display_media_uri(url)}"
+
+
 def YoutubeDL(*args: Any, **kwargs: Any) -> Any:
     """Construct yt-dlp only after a download operation has been requested."""
     from yt_dlp import YoutubeDL as extractor
@@ -44,6 +69,12 @@ def YoutubeDL(*args: Any, **kwargs: Any) -> Any:
 
 def _uses_extractor(url: str) -> bool:
     return has_dedicated_extractor(url)
+
+
+def _finite_video(info, *, incomplete=False):
+    if info.get("is_live") or info.get("live_status") in {"is_live", "is_upcoming"} or info.get("has_drm"):
+        raise DownloadError("Choose a completed, unprotected recording for the MKV download.")
+    return None
 
 
 def _download_extractor_media(
@@ -76,6 +107,14 @@ def _download_extractor_media(
         options["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]"
         options["merge_output_format"] = "mp4"
         options["postprocessors"] = []
+    if output_format == "mkv":
+        options.update({
+            "format": "bestvideo+bestaudio/best",
+            "merge_output_format": "mkv",
+            "playlistend": 1,
+            "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mkv"}],
+            "match_filter": _finite_video,
+        })
     if progress_hook is not None:
         options["progress_hooks"] = [progress_hook]
         options["socket_timeout"] = 15
@@ -86,6 +125,14 @@ def _download_extractor_media(
         output = staging / f"media.{output_format}"
         if not output.is_file() or output.stat().st_size == 0:
             raise DownloadError("yt-dlp completed without producing a media file")
+        if output_format == "mkv":
+            probe = subprocess.run(
+                [find_executable("ffprobe", ffmpeg_bin), "-v", "error", "-select_streams", "V:0",
+                 "-show_entries", "stream=index", "-of", "csv=p=0", str(output)],
+                capture_output=True, timeout=15, creationflags=CREATE_NO_WINDOW,
+            )
+            if probe.returncode or not probe.stdout.strip():
+                raise DownloadError("The provider did not supply a playable picture for this recording.")
         finish_tags(output, media, info, artwork_lookup)
         temporary = destination.with_name(
             f".{destination.stem}.{uuid.uuid4().hex}.partial{destination.suffix}"
@@ -134,8 +181,7 @@ def download_media(
     media: MediaRef | None = None,
     artwork_lookup: ArtworkLookup | None = None,
 ) -> Path:
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    if not is_web_media_url(url):
         raise DownloadError("A valid HTTP or HTTPS media URL is required")
     output_format = output_format.lower().lstrip(".")
     if output_format not in FORMATS:
@@ -152,7 +198,7 @@ def download_media(
     except OutputTargetError as error:
         raise DownloadError(str(error)) from error
     destination = output_target.path
-    if _uses_extractor(url) or progress_hook is not None:
+    if output_format == "mkv" or _uses_extractor(url) or progress_hook is not None:
         return _download_extractor_media(
             url,
             output_target,
@@ -198,13 +244,8 @@ def download_media(
         except OutputTargetError as error:
             raise DownloadError(str(error)) from error
     except subprocess.TimeoutExpired:
-        temporary.unlink(missing_ok=True)
         raise DownloadError(f"Download exceeded the {timeout:g}-second limit") from None
     except (OSError, subprocess.CalledProcessError) as error:
-        temporary.unlink(missing_ok=True)
-        detail = getattr(error, "stderr", None) or b""
-        if isinstance(detail, bytes):
-            detail = detail.decode("utf-8", errors="replace")
-        raise DownloadError(f"FFmpeg download failed: {str(detail).strip() or error}") from None
+        raise DownloadError(_ffmpeg_failure(url, error)) from None
     finally:
         temporary.unlink(missing_ok=True)

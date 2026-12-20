@@ -9,6 +9,7 @@ display items count:
 
 download:
   downloads folder: ~/Music
+  embed audio thumbnail: false
   make a separate mariana folder within "downloads folder": true
   quality:
     audio only: 1

@@ -3,7 +3,9 @@
 
 # Mariana project state
 
-The [dev-7 integration plan](docs/DEV_7_INTEGRATION.md) tracks the proposed development target, source history and promotion checks.
+**20 December 2026** · The integrated dev-7 source combines Studio, playback and controller work. The preceding incremental Windows validation recorded 6,732 passes, 41 skips and no failures. Combined coverage reached 94.34% and branch coverage reached 92.39% on that baseline. The [current work by feature](docs/EIGHT_TASKS.md) and [testing procedure](docs/TESTING.md) separate development checks from release qualification.
+
+The [dev-7 integration guide](docs/DEV_7_INTEGRATION.md) describes the development target and checkout safeguards.
 
 The [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md) records the subsequent PR #88 source, accepted Windows playback scenarios, new source changes and pending release qualifications. The dated release record below refers to the published Windows preview.
 

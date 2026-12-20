@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -21,6 +22,13 @@ from .output_targets import OutputTargetError, bind_output_target
 RATE = 16_000
 USAGE = """speech record                  Record your microphone locally as WAV.
 speech start [MODEL_DIRECTORY]  Record and transcribe with an installed Vosk model.
+speech listen vosk|canary|whisper [--temporary]  Capture up to 7 seconds, then preview an action.
+                                --temporary leaves no saved take after normal completion.
+speech suggest|canary|whisper   Preview a completed short take with Vosk, Canary or Whisper.
+speech models                   Check local recognizer configuration.
+speech preview PHRASE           Rehearse a permitted voice action without recording.
+speech actions [FILTER]         List safe phrases or search phrases and commands.
+speech review|confirm|cancel    Review, run or cancel a preview.
 speech speaker NAME             Label speech from this point in the recording.
 speech status | text | live     Inspect capture, read text or watch live in the terminal.
 speech stop                     Close the microphone and finish audio and captions.
@@ -61,12 +69,17 @@ def timestamp(seconds):
 
 
 class Take:
-    def __init__(self, path, stream, engine):
+    def __init__(self, path, stream, engine, *, max_frames=None, cancelled=None, temporary=False):
+        if temporary and (max_frames is None or not 0 < max_frames <= RATE * 30):
+            raise ValueError("Temporary voice requests require a short capture limit.")
+        self.buffer = io.BytesIO() if temporary else None
         self.path = path
         self.stream = stream
         self.engine = engine
         self.lock = threading.RLock()
         self.stopping = threading.Event()
+        self.cancelled = cancelled
+        self.max_frames = max_frames
         self.aborting = threading.Event()
         self.done = threading.Event()
         self.frames = 0
@@ -113,15 +126,20 @@ class Take:
 
     def capture(self):
         try:
-            with wave.open(str(self.path), "wb") as audio:
+            with wave.open(self.buffer if self.buffer is not None else str(self.path), "wb") as audio:
                 audio.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
-                while not self.stopping.is_set():
-                    data, overflow = self.stream.read(1600)
+                while not self.stopping.is_set() and not (self.cancelled and self.cancelled.is_set()):
+                    count = 1600 if self.max_frames is None else min(1600, self.max_frames - self.frames)
+                    if count <= 0:
+                        break
+                    data, overflow = self.stream.read(count)
                     if overflow:
                         raise ValueError("Microphone overflow interrupted the take.")
                     block = bytes(data)
                     if not block or len(block) % 2:
                         raise ValueError("The microphone stopped returning complete samples.")
+                    if len(block) > count * 2:
+                        raise ValueError("The microphone returned more samples than requested.")
                     if (self.frames * 2 + len(block)) > 0xFFFFFFFF - 36:
                         raise ValueError("WAV reached its format limit. Start a new take.")
                     audio.writeframesraw(block)
@@ -141,7 +159,7 @@ class Take:
             try:
                 if self.engine:
                     self.result(self.engine.FinalResult())
-                if self.cues:
+                if self.cues and self.buffer is None:
                     for suffix in (".vtt", ".txt"):
                         with self.path.with_suffix(suffix).open("x", encoding="utf-8") as out:
                             out.write(self.render(suffix))
@@ -167,7 +185,8 @@ class Take:
             state = "Stopped" if self.done.is_set() else "Recording microphone"
             if self.engine is not None:
                 state += " with offline captions"
-            message = f"{state} · {self.frames / RATE:.1f}s · {len(self.cues)} captions · {self.path}"
+            destination = "temporary voice request" if self.buffer is not None else self.path
+            message = f"{state} · {self.frames / RATE:.1f}s · {len(self.cues)} captions · {destination}"
             return f"{message}\nCapture interrupted: {self.error}" if self.error else message
 
     def text(self):
@@ -186,11 +205,13 @@ class SpeechCapture:
         self.lock = threading.RLock()
         self.take = None
 
-    def start(self, transcribe=False, model=None):
+    def start(self, transcribe=False, model=None, *, max_frames=None, cancelled=None, temporary=False):
         with self.lock:
             if self.take and not self.take.done.is_set():
                 raise ValueError("The microphone is already in use. Use speech stop first.")
             engine = self.model_factory(model) if transcribe else None
+            if cancelled is not None and cancelled.is_set():
+                raise ValueError("Voice action cancelled.")
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             path = self.folder / f"Mariana-speech-{stamp}-{uuid4().hex[:8]}.wav"
@@ -198,7 +219,7 @@ class SpeechCapture:
             try:
                 stream = self.input_factory()
                 stream.start()
-                take = Take(path, stream, engine)
+                take = Take(path, stream, engine, max_frames=max_frames, cancelled=cancelled, temporary=temporary)
                 take.worker.start()
                 self.take = take
             except Exception as error:
@@ -214,6 +235,8 @@ class SpeechCapture:
                 self.take.stop()
 
     def export(self, take, destination):
+        if take.buffer is not None:
+            raise ValueError("Temporary voice requests cannot be exported.")
         if not take.done.is_set():
             raise ValueError("Use speech stop before exporting.")
         suffix = Path(destination).suffix.lower()
@@ -247,6 +270,8 @@ class SpeechCapture:
             take = self.take
             if take is None:
                 return "Microphone off. Use speech record or speech start MODEL_DIRECTORY."
+            if take.buffer is not None and action not in {"status", "stop"}:
+                raise ValueError("Temporary voice requests only support status and stop.")
             if action == "speaker" and rest and not take.done.is_set():
                 take.label(" ".join(rest))
                 return "Speaker label set for the next utterance."
@@ -281,7 +306,7 @@ def show_live(take, appearance, *, input=None, output=None):
     from .terminal_view import TerminalView
     from .theme_palette import resolved_theme
 
-    if take is None or take.engine is None:
+    if take is None or take.engine is None or take.buffer is not None:
         raise ValueError("Start offline captions with speech start MODEL_DIRECTORY first.")
     view = TerminalView()
     keys = KeyBindings()

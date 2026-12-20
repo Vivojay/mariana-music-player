@@ -382,7 +382,8 @@ def test_process_progress_download_and_online_state_branches(cli_fixture, monkey
     monkeypatch.setattr(main, "current_media_type", 0)
     monkeypatch.setattr(main, "currentsong", None)
     main.process("download-yv")
-    monkeypatch.setattr(main, "currentsong", ("Video", "https://youtube.test/watch?v=abcdefghijk"))
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: PlaybackSnapshot(PlaybackState.PLAYING))
+    monkeypatch.setattr(main, "currentsong", ("Video", "https://www.youtube.com/watch?v=abcdefghijk"))
     answers = iter(["invalid", "yes"])
     monkeypatch.setattr("builtins.input", lambda *_args: next(answers))
     main.process("download-yv")
@@ -660,9 +661,9 @@ def test_queue_item_failure_retry_skip_and_online_play(monkeypatch):
     monkeypatch.setattr(main, "_prefetch_after", lambda item: events.append(("prefetch", item)))
     monkeypatch.setattr(main.RECOMMENDER, "record_event", lambda *args, **_kwargs: events.append(args))
     monkeypatch.setattr(main, "QUEUE", SimpleNamespace(items=lambda: [online], state=lambda: {"repeat_mode": "off"}))
-    monkeypatch.setattr(main.vas.supervisor, "play", lambda media, **_kwargs: events.append(("online", media)))
+    monkeypatch.setattr(main.vas.supervisor, "play", lambda media, *, origin: events.append(("online", media, origin)))
     main._play_queue_item(online)
-    assert ("online", online_media) in events
+    assert ("online", online_media, "automatic") in events
 
     actions = iter(["retry", "skip", "stop"])
     queue = SimpleNamespace(
@@ -684,6 +685,7 @@ def test_queue_item_failure_retry_skip_and_online_play(monkeypatch):
     main._play_queue_item(local)
     calls["count"] = 0
     main._play_queue_item(local)
+    assert events.count(("online", online_media, "automatic")) == 2
     calls["count"] = 0
     with pytest.raises(RuntimeError, match="decoder"):
         main._play_queue_item(local)

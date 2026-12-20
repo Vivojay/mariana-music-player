@@ -22,7 +22,7 @@ class InstallPathPasteTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.base = Path(directory)
-        self.candidate = self.base / 'Vivo Jay' / 'mariana-installations-directory-deletable'
+        self.candidate = self.base / 'Demo User' / 'mariana-installations-directory-deletable'
         self.downloads = self.base / 'Saved Packages'
         self.plan = external_app_setup.InstallPlan('mixxx', 'Windows Installer', 'Install Mixxx')
 
@@ -36,7 +36,7 @@ class InstallPathPasteTests(unittest.TestCase):
         return result, questions
 
     def test_reported_windows_transcript_with_and_without_quotes(self):
-        path = r'D:\Vivo Jay\mariana-installations-directory-deletable'
+        path = r'D:\Demo User\mariana-installations-directory-deletable'
         for value in (path, f'"{path}"', f"'{path}'"):
             with self.subTest(value=value), patch.object(install_prompt_context, 'Path', UncreatedWindowsFolder):
                 result, questions = self.review(value, 'install', '', 'y')

@@ -1,5 +1,7 @@
 # Verification matrix
 
+See [the current test scope](EIGHT_TASKS.md) and [clean release procedure](TESTING.md). Incremental results apply to the measured baseline only.
+
 The [platform verification record](verification/platform-expansion.md) covers the integrated development changes and documents the acceptance still needed for a public release.
 
 For the development patch, see the [workbench acceptance ledger](STUDIO_WORKBENCH.md) and [portable release checks](PORTABLE_RELEASES.md).

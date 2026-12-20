@@ -2,10 +2,12 @@
 import os
 import re
 import threading
+from html import escape
 from pathlib import Path
 
 from config_manager import load_system_settings, load_user_settings
 from logger import SAY
+from mariana.content_advisories import source_advisories
 from mariana.models import IdentityStatus, MediaRef, MediaSource, TrackIdentity
 from mariana.paths import runtime_paths
 
@@ -102,6 +104,8 @@ def get_lyrics(max_wait_lim,
     result = IDENTIFICATION_SERVICE.lyrics(media, identity)
     if result.status == IdentityStatus.IDENTIFIED and (result.plain or result.synced):
         head_text = " — ".join(value for value in (identity.artist, identity.title) if value) or media.title or "Lyrics"
+        if source_advisories(media)["explicit"] == "explicit":
+            head_text = f"🅴 {head_text}"
         text_to_be_displayed = result.plain or result.synced
     elif identity.status == IdentityStatus.UNAVAILABLE:
         reason = identity.metadata.get("reason", "Audio identification is unavailable")
@@ -117,13 +121,14 @@ def create_lyrics_html():
         with (TEMP_DIR / 'lyrics.txt').open('r', encoding='utf-8') as fp:
             cached_lyrics = fp.read()
 
-        cached_lyrics_lines = cached_lyrics.split('-'*80)
-
-        head_text = cached_lyrics_lines[1].strip()
+        cached_lyrics_lines = cached_lyrics.split('-'*80, 2)
+        if len(cached_lyrics_lines) != 3:
+            return 1
+        head_text = escape(cached_lyrics_lines[1].strip())
         head_text = f"<h1 class = 'main'>{head_text}</h1>"
 
         lyrics_lines = cached_lyrics_lines[2].strip().splitlines()
-        lyrics_lines = [f"<p>{line}</p>" if line else "</div>\n\n<br>\n\n<div>" for line in lyrics_lines]
+        lyrics_lines = [f"<p>{escape(line)}</p>" if line else "</div>\n\n<br>\n\n<div>" for line in lyrics_lines]
 
         prefix = [
                     '<!DOCTYPE html>',
@@ -139,7 +144,7 @@ def create_lyrics_html():
                     '</head>',
         ]
 
-        lyrics_lines = prefix + ['\n', head_text, '\n<hr>\n\n<div>'] + lyrics_lines + ['</html>']
+        lyrics_lines = prefix + ['\n', '<body>', head_text, '\n<hr>\n\n<div>'] + lyrics_lines + ['</div>', '</body>', '</html>']
         lyrics = '\n'.join(lyrics_lines)
 
         with (TEMP_DIR / 'lyrics.html').open('w', encoding='utf-8') as fp:
@@ -263,7 +268,7 @@ def show_window(max_wait_lim,
         try:
             with (TEMP_DIR / 'lyrics.txt').open('r', encoding='utf-8') as fp:
                 cached_lyrics = fp.read()
-            cached_lyrics_lines = cached_lyrics.split('-'*80)
+            cached_lyrics_lines = cached_lyrics.split('-'*80, 2)
             head_text = cached_lyrics_lines[1].strip()
             text_to_be_displayed = cached_lyrics_lines[2].strip()
 

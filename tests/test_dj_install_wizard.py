@@ -8,7 +8,7 @@ from types import ModuleType
 from unittest.mock import Mock, patch
 
 import main
-from mariana import dj, external_app_setup
+from mariana import dj, external_app_setup, studio_jobs
 from mariana.web_session import serve_session
 
 
@@ -30,6 +30,25 @@ class MixxxWizardCommands(unittest.TestCase):
         self.spawn = self.enterContext(patch.object(dj.subprocess, 'Popen'))
         self.answer = self.enterContext(patch.object(main, 'input', create=True, return_value='yes'))
 
+        self.job = studio_jobs.StudioJob()
+        self.enterContext(patch.object(studio_jobs, 'mixxx', self.job))
+        self.addCleanup(self.cleanup_job)
+
+    def cleanup_job(self):
+        if self.job.thread and self.job.thread.is_alive():
+            self.job.respond()
+            self.wait_for_job()
+
+    def wait_for_job(self):
+        if self.job.thread:
+            self.job.thread.join(5)
+            self.assertFalse(self.job.thread.is_alive(), "Mock installer did not finish")
+
+    def run_external(self):
+        # Only the test waits. Keep the wizard mocks and session alive until the worker finishes.
+        main.process('dj mixxx external')
+        self.wait_for_job()
+
     def assert_launched(self):
         self.spawn.assert_called_once()
         self.assertEqual([str(item) for item in self.spawn.call_args.args[0]], [str(self.executable)])
@@ -45,7 +64,7 @@ class MixxxWizardCommands(unittest.TestCase):
 
     def test_installed_mixxx_launches_immediately(self):
         self.find.return_value = self.executable
-        main.process('dj mixxx external')
+        self.run_external()
         self.assert_launched()
         self.plan.assert_not_called()
         self.answer.assert_not_called()
@@ -67,26 +86,29 @@ class MixxxWizardCommands(unittest.TestCase):
         self.answer.side_effect = answer
         self.install.side_effect = install
         self.spawn.side_effect = lambda *args, **kwargs: events.append('launch')
-        main.process('dj mixxx external')
+        self.run_external()
+        self.assertEqual(self.job.status(), 'finished')
         self.assertEqual(events, ['yes', 'install', 'launch'])
         self.assert_launched()
 
     def test_decline_keeps_decks_and_allows_new_request(self):
         self.answer.side_effect = ['no', 'yes']
-        main.process('dj mixxx external')
+        self.run_external()
         self.install.assert_not_called()
         self.spawn.assert_not_called()
         self.assertIs(main._DJ_SESSION, self.session)
-        main.process('dj mixxx external')
+        self.run_external()
         self.install.assert_called_once()
         self.assert_launched()
 
     def test_install_failure_can_retry_without_reopening_session(self):
         self.install.side_effect = [external_app_setup.ExternalAppError('Package manager unavailable.'), self.executable]
-        main.process('dj mixxx external')
+        self.run_external()
+        self.assertEqual(self.job.status(), 'failed')
         self.spawn.assert_not_called()
         self.assertIs(main._DJ_SESSION, self.session)
-        main.process('dj mixxx external')
+        self.run_external()
+        self.assertEqual(self.job.status(), 'finished')
         self.assertEqual(self.install.call_count, 2)
         self.assert_launched()
 
@@ -96,7 +118,7 @@ class MixxxWizardCommands(unittest.TestCase):
         downloads = self.root / 'DJ downloads'
         application = self.root / 'My apps' / 'Mixxx'
         self.answer.side_effect = ['folders', f'"{downloads}"', f"'{application}'", 'YES']
-        main.process('dj mixxx external')
+        self.run_external()
         questions = [call.args[0] for call in self.answer.call_args_list]
         self.assertIn('[y/N/folders]', questions[0])
         self.assertIn('Verified MSI', questions[-1])
@@ -113,7 +135,7 @@ class MixxxWizardCommands(unittest.TestCase):
         self.enterContext(patch.object(external_app_setup, 'folder_install_description', return_value='Verified MSI'))
         folder = self.root / 'uncreated'
         self.answer.side_effect = ['custom', str(folder), '', '']
-        main.process('dj mixxx external')
+        self.run_external()
         self.assertFalse(folder.exists())
         self.install.assert_not_called()
         self.spawn.assert_not_called()
@@ -121,7 +143,7 @@ class MixxxWizardCommands(unittest.TestCase):
     def test_back_or_cancel_folder_input_never_assumes_consent(self):
         self.enterContext(patch.object(external_app_setup, 'folder_options', return_value=(True, True)))
         self.answer.side_effect = ['folders', '', 'back', 'cancel']
-        main.process('dj mixxx external')
+        self.run_external()
         self.install.assert_not_called()
         self.spawn.assert_not_called()
         self.assertIn('Package download folder', self.answer.call_args.args[0])
@@ -132,7 +154,7 @@ class MixxxWizardCommands(unittest.TestCase):
         self.enterContext(patch.object(external_app_setup, 'folder_install_description', return_value='Managed package'))
         self.enterContext(patch.object(prompt, '_browse_folder', side_effect=ValueError('Type the full path.')))
         self.answer.side_effect = ['folders', 'browse', 'relative', str(self.root), 'yes']
-        main.process('dj mixxx external')
+        self.run_external()
         questions = [call.args[0] for call in self.answer.call_args_list]
         self.assertIn('Type the full path', questions[2])
         self.assertIn('Enter the full path', questions[3])
@@ -153,7 +175,7 @@ class MixxxWizardCommands(unittest.TestCase):
         self.enterContext(patch.dict(sys.modules, {'tkinter': tk, 'tkinter.filedialog': tk.filedialog}))
         self.enterContext(patch.object(prompt.sys, 'platform', 'win32'))
         self.answer.side_effect = ['folders', 'browse', 'browse', 'y']
-        main.process('dj mixxx external')
+        self.run_external()
         self.assertEqual(tk.filedialog.askdirectory.call_count, 2)
         self.assertEqual(tk.Tk.return_value.destroy.call_count, 2)
         self.assertEqual(self.install.call_args.kwargs['install_dir'], selected)
@@ -163,7 +185,7 @@ class MixxxWizardCommands(unittest.TestCase):
     def test_manager_with_fixed_locations_only_offers_defaults(self):
         self.enterContext(patch.object(external_app_setup, 'folder_options', return_value=(False, False)))
         self.answer.return_value = 'n'
-        main.process('dj mixxx external')
+        self.run_external()
         self.answer.assert_called_once()
         self.assertIn('configured folders', self.answer.call_args.args[0])
         self.assertIn('[y/N]', self.answer.call_args.args[0])
@@ -175,14 +197,14 @@ class MixxxWizardCommands(unittest.TestCase):
         host.prompt.return_value = 'Y'
         self.tty.return_value = False
         with patch('mariana.terminal_io.current_session', return_value=host):
-            main.process('dj mixxx external')
+            self.run_external()
         host.prompt.assert_called_once()
         self.answer.assert_not_called()
         self.assert_launched()
 
     def test_unattended_command_cannot_approve_an_install(self):
         self.tty.return_value = False
-        main.process('dj mixxx external')
+        self.run_external()
         self.answer.assert_not_called()
         self.install.assert_not_called()
         self.spawn.assert_not_called()
@@ -210,6 +232,7 @@ class MixxxWizardCommands(unittest.TestCase):
         serve_session(assets=Path(__file__).resolve().parents[1] / 'web' / 'player', catalog=[],
                       project=dict, dispatch=dispatch, available=lambda: True, open_browser=lambda _: None,
                       read=lambda _: 'yes', terminal_read=lambda *_: (True, next(commands)), write=lambda _: None)
+        self.wait_for_job()
         self.assertEqual(dispatched, ['dj mixxx external', 'dj status'])
         self.install.assert_called_once()
         self.assert_launched()

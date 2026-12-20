@@ -75,12 +75,12 @@ def parse_request(arguments):
     return Request(destination, backend, language, send_audio)
 
 
-def _run(command, *, timeout, cancelled, description, cwd=None):
+def _run(command, *, timeout, cancelled, description, cwd=None, env=None):
     if cancelled():
         raise ValueError("Transcription cancelled.")
     try:
         process = subprocess.Popen(
-            command, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
     except OSError as error:
@@ -251,12 +251,13 @@ def _whisper_config():
     return str(Path(executable).resolve()), model.resolve()
 
 
-def _whisper(audio, config, language, duration, cancelled):
+def _whisper(audio, config, language, duration, cancelled, *, work=None, timeout=900):
     executable, model = config
-    output = audio.parent / "draft"
+    folder = work or audio.parent
+    output = folder / "draft"
     command = [executable, "-m", str(model), "-f", str(audio), "-l", language.split("-")[0],
                "-oj", "-of", str(output), "-np"]
-    _run(command, timeout=900, cancelled=cancelled, description="whisper.cpp recognition", cwd=audio.parent)
+    _run(command, timeout=timeout, cancelled=cancelled, description="whisper.cpp recognition", cwd=folder)
     try:
         with output.with_suffix(".json").open("rb") as stream:
             encoded = stream.read(MAX_RESPONSE + 1)
@@ -265,6 +266,13 @@ def _whisper(audio, config, language, duration, cancelled):
     if len(encoded) > MAX_RESPONSE:
         raise ValueError("The local recognizer returned a transcript above 8 MiB.")
     return parse_whisper(_json(encoded), duration)
+
+
+def whisper_voice(audio, frames, config, cancelled):
+    """Recognize one native mono take. Keep draft output away from saved recordings."""
+    with tempfile.TemporaryDirectory(prefix="voice-", dir=audio.parent) as folder:
+        draft = _whisper(audio.resolve(), config, "en", frames / RATE, cancelled, work=Path(folder), timeout=120)
+        return " ".join(segment["body"] for segment in draft["segments"])
 
 
 def _deepgram(audio, key, language, duration, cancelled):
@@ -339,6 +347,9 @@ def transcribe(source, request, *, ffmpeg, temporary, cancelled=lambda: False):
         with tempfile.TemporaryDirectory(prefix="transcript-", dir=temporary) as work:
             audio = Path(work) / "source.wav"
             duration = _extract(source, audio, ffmpeg, cancelled)
+            # Reject a changed source before a consented cloud upload as well as before publication.
+            if _revision(source) != original:
+                raise ValueError("The source recording changed. Generate a draft from the current file.")
             recognize = _whisper if request.backend == "whisper" else _deepgram
             draft = recognize(audio, config, request.language, duration, cancelled)
             if _revision(source) != original:

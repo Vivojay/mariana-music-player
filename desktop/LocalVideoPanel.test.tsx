@@ -25,13 +25,14 @@ const backendPause = vi.fn(async (): Promise<{ ok: boolean; error?: string }> =>
 const captionFile = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
 const captionConfigure = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
 const audioOffset = vi.fn(async (): Promise<{ ok: boolean; error?: string }> => ({ ok: true }))
+const videoStatus = vi.fn(async () => ({ ok: true }))
 
 beforeEach(() => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   vi.clearAllMocks()
   Object.defineProperty(window, 'mariana', { configurable: true, value: {
     backend: {
-      videoStatus: vi.fn(async () => ({ ok: true })), videoConfigure: configure, seek,
+      videoStatus, videoConfigure: configure, seek,
       play: backendPlay, pause: backendPause,
       videoCaptionFile: captionFile, videoCaptionConfigure: captionConfigure, videoAudioOffset: audioOffset,
       onEvent: (callback: (event: BackendEvent) => void) => { listener = callback; return () => { listener = undefined } },
@@ -63,7 +64,7 @@ it.each(['local', 'youtube'] as const)('shows actual disjoint video buffering se
   expect(stripes).toHaveLength(2)
   expect(stripes[0]).toHaveStyle({ left: '59.5%', width: '5%' })
   expect(stripes[1]).toHaveStyle({ left: '74.5%', width: '5%' })
-  expect(document.querySelector('[data-buffer-kind="audio"]')).toHaveStyle({ left: '5%', width: '10%' })
+  expect(document.querySelector('[data-buffer-kind="audio"]')).toHaveStyle({ left: '5%', right: '85%' })
   expect(screen.getByRole('progressbar')).toHaveAttribute('value', '5')
   expect(seek).not.toHaveBeenCalled()
   expect(backendPlay).not.toHaveBeenCalled()
@@ -110,6 +111,26 @@ it('keeps picture silent, follows the backend, and ignores older generations', (
   expect(seek).not.toHaveBeenCalled()
   view.rerender(<LocalVideoPanel playback={{ ...playback, media_id: 'next' }} ready />)
   expect(screen.queryByLabelText('Current video')).not.toBeInTheDocument()
+})
+
+it('keeps a newer clock when older video polls reject', async () => {
+  const failures: Array<(error: Error) => void> = []
+  const delayed = () => new Promise<{ ok: boolean }>((_resolve, reject) => { failures.push(reject) })
+  videoStatus.mockImplementationOnce(delayed).mockImplementationOnce(delayed)
+  render(<LocalVideoPanel playback={playback} ready />)
+  publish()
+  const video = screen.getByLabelText('Current video') as HTMLVideoElement
+  Object.defineProperty(video, 'readyState', { configurable: true, value: 1 })
+  expect(failures).toHaveLength(2)
+  await act(async () => { failures[0](new Error('Previous poll failed')) })
+  act(() => vi.advanceTimersByTime(50))
+  expect(video.currentTime).toBe(5)
+  publish({ revision: 2, position_seconds: 9 })
+  await act(async () => { failures[1](new Error('Late response')) })
+  act(() => vi.advanceTimersByTime(50))
+  expect(video.currentTime).toBe(9)
+  expect(seek).not.toHaveBeenCalled()
+  expect(play).not.toHaveBeenCalled()
 })
 
 it('offers finite online sources but refuses idle, live, blocked or unavailable media', () => {

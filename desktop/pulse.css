@@ -149,3 +149,37 @@ dialog.pulse-fx[data-lane="volume"] { --p-pick:#ffbd83; --p-tint:#4d3224 }
 @media (max-width: 540px) {
   .pulse-fx .pf-brand { flex-basis: 100%; }
 }
+
+/* Factory library and editable pads share the same selected lane. */
+.pf-switch { display:flex; gap:6px; align-items:center }
+.pf-switch label { flex:1; display:flex; align-items:center; gap:6px; color:var(--p-label) }
+.pulse-fx .pf-switch select { padding:0 5px; background:#122436; color:var(--p-pick); font-weight:600 }
+.pf-switch label select { flex:1; width:0 }
+.pf-caption { color:var(--p-label); font-size:11px; margin:6px 0 10px }
+.pf-search { width:100%; margin-top:9px }
+.pulse-fx .pf-slots button span { position:absolute; top:2px; right:4px; left:21px; font-size:10px;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis; text-align:left; pointer-events:none }
+.pf-work aside { min-width:0 }
+.pulse-fx .pf-slots { grid-template-columns:repeat(4,minmax(0,1fr)); gap:4px }
+.pulse-fx .pf-slots button {height:36px}
+.pf-slots button b {opacity:.7;font-size:9px}
+.pf-slots button:hover { border-color:var(--p-pick) }
+@media (min-width:741px) {
+  .pulse-fx .pf-work {grid-template-columns: min(39%,400px) minmax(0,1fr)}
+  dialog.pulse-fx {width:min(1160px,96vw)}
+}
+@media (max-width:940px) {
+  .pf-switch {flex-wrap:wrap}
+  .pf-switch label {min-width:155px}
+  .pulse-fx .pf-slots {grid-template-columns:repeat(3,minmax(0,1fr));max-height:306px;overflow:auto}
+}
+.pf-step{display:flex;align-items:center;justify-content:space-between;font-size:11px}
+.pf-step button{min-width:34px;font-size:16px}
+.pf-other summary{cursor:pointer;font-size:12px;padding:7px 0}
+.pf-compact{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px}
+.pulse-fx .pf-compact button{font-size:10px;padding:5px 1px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.pf-compact[data-bank=time] button[aria-pressed=true]{color:#b1f493;border-color:currentColor}
+.pf-compact[data-bank=volume] button[aria-pressed=true]{color:#ffbf79;border-color:currentColor}
+.pulse-fx .pf-slots button[data-empty=true]:not([aria-pressed=true]){opacity:.55}
+.pulse-fx .pf-step button {font-size:12px;padding:3px 5px}
+.pulse-fx .pf-work aside{overflow-y:auto;min-height:0}

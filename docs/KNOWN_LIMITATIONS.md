@@ -1,5 +1,7 @@
 # Known limitations
 
+[Open checks](EIGHT_TASKS.md) include factory preset comparisons, stock plug-in coverage, hardware performance, live Mixxx and video, deployed global XP, Android recognition and fresh release coverage.
+
 The [workbench acceptance ledger](STUDIO_WORKBENCH.md) tracks audio device latency, third-party plug-in compatibility, provider startup, listener isolation and the platform release gates for this update.
 
 - Online album discovery depends on MusicBrainz and YouTube availability. A

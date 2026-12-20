@@ -33,7 +33,8 @@ type Geometry = { left: number; top: number; bottom: number; width: number; prec
  * component by media, eligibility, chapters and preferred-region identity. */
 export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSnap, onSeek, children, overlayContainer, expandedHitTarget = false }: Props) {
   const { snap: snapChapters } = useChapters(status, defaultSnap)
-  const track = useRef<HTMLButtonElement>(null)
+  const [selection, setSelection] = useState<Selection | null>(null)
+  const { track, rail, ...wave } = useInlineWave(status, enabled, pending, snapChapters, setSelection)
   const panel = useRef<HTMLElement>(null)
   const precisionTrack = useRef<HTMLButtonElement>(null)
   const touch = useRef(false)
@@ -65,10 +66,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
     }
     document.addEventListener('pointermove', releaseClosedHover, true)
     return () => document.removeEventListener('pointermove', releaseClosedHover, true)
-  }, [])
-  const [selection, setSelection] = useState<Selection | null>(null)
-  const closePrecision = useCallback(() => setSelection(null), [])
-  const wave = useInlineWave(status, enabled, pending, track, snapChapters, closePrecision)
+  }, [track])
   const [geometry, setGeometry] = useState<Geometry | null>(null)
   const captionId = useId()
   const hintId = useId()
@@ -98,7 +96,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
     }
     setGeometry(next)
     return next
-  }, [overlayContainer])
+  }, [overlayContainer, track])
 
   useEffect(() => {
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
@@ -113,7 +111,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
       window.removeEventListener('scroll', measure, true)
       window.visualViewport?.removeEventListener('resize', measure)
     }
-  }, [overlayContainer, measure])
+  }, [overlayContainer, measure, track])
 
   const open = selection !== null
   useEffect(() => {
@@ -150,7 +148,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
       document.removeEventListener('click', outsideClick, true)
       document.removeEventListener('keydown', escape, true)
     }
-  }, [open, measure])
+  }, [open, measure, track])
 
   const target = pending && selection ? selection.lastTarget : enabled && selection && geometry
     ? effectiveSeekTarget(status, selection.seconds,
@@ -230,7 +228,7 @@ export function SeekTimeline({ status, enabled, pending, snapChapters: defaultSn
   }
 
   return <>
-    <span className="wave-rail" ref={wave.rail} data-available={wave.available} data-pinned={wave.pinned}
+    <span className="wave-rail" ref={rail} data-available={wave.available} data-pinned={wave.pinned}
       data-zone={wave.zone} data-showing={wave.showing} onPointerLeave={wave.leave}>
       <button
         ref={track} type="button"

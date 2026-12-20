@@ -189,6 +189,25 @@ describe('Mini-player lifecycle surface', () => {
     expect(track).toBeEnabled()
   })
 
+  it('releases a pending seek after backend loss even if the media ID survives', async () => {
+    let finish!: (value: { ok: boolean; error?: string }) => void
+    seek.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    snapshot = { ready: true, diagnostic: null, playback: playbackStatus({ state: 'paused' }) }
+    render(<MiniPlayerApp />)
+    const track = await screen.findByRole('button', { name: 'Seek playback position' })
+    vi.spyOn(track, 'getBoundingClientRect').mockReturnValue({
+      x: 0, y: 0, left: 0, right: 100, width: 100, height: 24, top: 0, bottom: 24, toJSON: () => ({}),
+    })
+    fireEvent.click(track, { clientX: 50, detail: 1 })
+    expect(track).toBeDisabled()
+    act(() => receiveSnapshot?.({ ...snapshot, ready: false }))
+    act(() => receiveSnapshot?.(snapshot))
+    expect(screen.getByRole('button', { name: 'Seek playback position' })).toBeEnabled()
+    await act(async () => finish({ ok: false, error: 'Stale seek' }))
+    expect(screen.queryByText('Stale seek')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
+  })
+
   it('restores its safe snapshot and receives lifecycle updates', async () => {
     render(<MiniPlayerApp />)
 
@@ -208,6 +227,23 @@ describe('Mini-player lifecycle surface', () => {
     await act(async () => resolveInitial?.({ ready: false, diagnostic: 'Stale initial state', playback: null }))
 
     expect(screen.getByLabelText('Playback status')).toHaveTextContent('Current backend state')
+  })
+
+  it('keeps the newest video revision only within the current recording', async () => {
+    render(<MiniPlayerApp />)
+    await waitFor(() => expect(receiveSnapshot).toBeDefined())
+    const send = (id: string, revision: number, state: 'preparing' | 'off') =>
+      act(() => receiveSnapshot?.({ ready: true, diagnostic: null, playback: playbackStatus({media_id: id}),
+        video: {revision, state, media_id: id, handle: null, error: null, position_seconds: 10, playing: false,
+          audio_offset_ms: 0, captions: {available: false, enabled: false, label: null, source: null,
+            auto_status: 'idle', offset_ms: 0, text: null}},
+      }))
+    send('track-1', 3, 'preparing')
+    expect(screen.getByRole('main')).toHaveClass('is-video')
+    send('track-1', 2, 'off')
+    expect(screen.getByRole('main')).toHaveClass('is-video')
+    send('track-2', 1, 'off')
+    expect(screen.getByRole('main')).not.toHaveClass('is-video')
   })
 
   it('ignores malformed Mini-player projections and renders only allowlisted fields', async () => {
@@ -235,6 +271,17 @@ describe('Mini-player lifecycle surface', () => {
     expect(pause).not.toHaveBeenCalled()
     expect(previous).not.toHaveBeenCalled()
     expect(next).not.toHaveBeenCalled()
+  })
+
+  it('closes the keyboard guide before hiding the Mini-player', () => {
+    render(<MiniPlayerApp />)
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true })
+    expect(screen.getByRole('dialog', {name: 'Keyboard shortcuts'})).toBeVisible()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(hide).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(hide).toHaveBeenCalledOnce()
   })
 
   it('shows the main window and hides through narrow lifecycle actions', () => {

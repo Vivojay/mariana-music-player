@@ -6,7 +6,7 @@ test('tone, persisted playback controls, appearance and offline local audio', as
   await page.goto('/');
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await page.locator('#cmd').fill('tone sine 440 --seconds 50');
-  await page.locator('#command button').click();
+  await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#queue li')).toHaveCount(1);
   await expect(page.locator('#duration')).toHaveText('0:50');
   if (await page.locator('#play').innerText() === 'Play') await page.locator('#play').click();
@@ -42,7 +42,7 @@ test('RSS import identifies and deduplicates enclosures', async ({ page }) => {
   await page.goto('/');
   for (const expected of [1,0]) {
     await page.locator('#cmd').fill('feed https://podcast.example/show.xml');
-    await page.locator('#command button').click();
+    await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
     await expect(page.locator('#transcript')).toContainText('Added ' + expected + ' episode(s).');
   }
   await expect(page.locator('#queue li')).toHaveCount(1);
@@ -52,7 +52,7 @@ test('music walls exchange public snapshots and persist local posts across modes
   await page.goto('/');
   await expect(page.locator('#wall-view')).toHaveValue('self');
   await page.locator('#cmd').fill('wall');
-  await page.locator('#command button').click();
+  await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#wall-title')).toBeFocused();
   await page.locator('#wall-profile input').fill('Mariana listener');
   await page.locator('#wall-profile button').click();

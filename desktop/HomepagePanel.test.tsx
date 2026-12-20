@@ -1,8 +1,8 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HomepagePanel } from './HomepagePanel'
 import { projectLocalVideo } from './localVideo'
-import type { HomepageProjection } from './shared'
+import type { ArtworkDataResult, HomepageProjection, PlaybackStatus } from './shared'
 
 const projection = (overrides: Partial<HomepageProjection> = {}): HomepageProjection => ({
   schema_version: 2,
@@ -10,12 +10,12 @@ const projection = (overrides: Partial<HomepageProjection> = {}): HomepageProjec
   online_enabled: false,
   state: 'offline',
   refreshed_at: null,
-  safe_message: 'Online discovery is off. Cached and local information remain available.',
+  safe_message: null,
   sections: [{
-    key: 'library',
+    key: 'local',
     title: 'Your music',
     items: [{
-      id: 'library',
+      id: 'local-summary:library',
       title: '12 indexed tracks',
       summary: 'Ready without a network connection.',
       source: 'Mariana library',
@@ -28,147 +28,192 @@ const projection = (overrides: Partial<HomepageProjection> = {}): HomepageProjec
   ...overrides,
 })
 
-afterEach(cleanup)
+function controls() {
+  const unavailable: (cacheKey: string) => Promise<ArtworkDataResult> = async () => ({ ok: false, error: 'Unavailable' })
+  return {
+    onClose: vi.fn(), onRefresh: vi.fn(), onOpenSettings: vi.fn(), onEnableDiscovery: vi.fn(),
+    onOpenLink: vi.fn(), onOpenMedia: vi.fn(), onTransport: vi.fn(),
+    loadImage: vi.fn(unavailable), loadArtwork: vi.fn(unavailable),
+  }
+}
+
+const playback: PlaybackStatus = {
+  schema_version: 8, state: 'playing', display_state: 'Playing', source: 'local', media_id: 'local-one',
+  title: 'Current movie', artist: null, position_seconds: 50, duration_seconds: 100, percent: 50,
+  buffered_seconds: 0, finite: true, live: false, seekable: true, library_index: null, queue_position: null,
+  queue_count: 0, favorite: { available: true, is_favorite: false, toggle_enabled: true, unavailable_reason: null },
+  chapter: null, replaygain_db: 0, live_leveling: false, safe_error: null,
+  policy: { blocked: false, playable: true, unavailable_reason: null },
+  region: { active: false, start_seconds: null, end_seconds: null },
+}
+
+const hasNativeScroll = typeof Element.prototype.scrollIntoView === 'function'
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  if (!hasNativeScroll) Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+})
 
 describe('HomepagePanel', () => {
-  it('closes on an outside pointer press without treating content clicks as outside', () => {
-    const close = vi.fn()
+  it('keeps Flow open on pointer presses and returns to Commands explicitly', () => {
+    const props = controls()
     render(<>
       <button type="button">Outside</button>
-      <HomepagePanel homepage={projection()} onClose={close} onRefresh={() => {}} onOpenSettings={() => {}}
-        onOpenLink={() => {}} loadImage={async () => ({ ok: false, error: 'Unavailable' })} />
+      <HomepagePanel {...props} homepage={projection()} />
     </>)
-    const dialog = screen.getByRole('dialog', { name: 'Mariana home' })
-    fireEvent.pointerDown(dialog, { pointerType: 'mouse', button: 0, isPrimary: true })
-    expect(close).not.toHaveBeenCalled()
+    const flow = screen.getByRole('region', { name: 'Mariana Flow' })
+    fireEvent.pointerDown(flow, { pointerType: 'mouse', button: 0, isPrimary: true })
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Outside' }), {
       pointerType: 'mouse', button: 0, isPrimary: true,
     })
-    expect(close).toHaveBeenCalledOnce()
+    expect(props.onClose).not.toHaveBeenCalled()
+    const navigation = within(flow).getByRole('navigation', { name: 'Home navigation' })
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Commands' }))
+    expect(props.onClose).toHaveBeenCalledOnce()
   })
 
-  it('labels official chart destinations honestly and opens them only on an explicit click', () => {
-    const open = vi.fn()
-    const loadImage = vi.fn(async () => ({ ok: false, error: 'Unavailable' } as const))
-    render(<HomepagePanel homepage={projection({
+  it('labels official chart destinations and opens their site only after an explicit click', () => {
+    const props = controls()
+    const viewer = vi.fn(() => false)
+    vi.stubGlobal('MarianaPublisherViewer', { open: viewer })
+    const link = 'https://www.billboard.com/charts/'
+    render(<HomepagePanel {...props} homepage={projection({
       sections: [{
         key: 'chart-links', title: 'Charts · official links', items: [{
           id: 'destination:billboard', title: 'Billboard charts', source: 'Billboard',
           summary: 'Rankings and chart dates are not imported into Mariana.',
-          published_at: null, link: 'https://www.billboard.com/charts/',
-          image_key: null, image_mime: null,
+          published_at: null, link, image_key: null, image_mime: null,
         }],
       }],
-    })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={open} loadImage={loadImage} />)
-    expect(screen.getByText(/Curated destinations open in your browser/)).toBeInTheDocument()
-    expect(screen.getByText(/Rankings and chart dates are not imported/)).toBeInTheDocument()
-    expect(open).not.toHaveBeenCalled()
-    expect(loadImage).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Visit official site' }))
-    expect(open).toHaveBeenCalledExactlyOnceWith('https://www.billboard.com/charts/')
-    expect(screen.queryByRole('button', { name: /^play/i })).not.toBeInTheDocument()
+    })} />)
+    const charts = within(screen.getByRole('region', { name: 'Charts · official links' }))
+    const headline = charts.getByRole('button', { name: 'Billboard charts' })
+    expect(headline).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(headline)
+    expect(headline).toHaveAttribute('aria-expanded', 'true')
+    expect(charts.getByText(/Rankings and chart dates are not imported/)).toBeInTheDocument()
+    expect(props.onOpenLink).not.toHaveBeenCalled()
+    expect(viewer).not.toHaveBeenCalled()
+    expect(props.loadImage).not.toHaveBeenCalled()
+    fireEvent.click(charts.getByRole('button', { name: 'Open website' }))
+    expect(viewer).toHaveBeenCalledOnce()
+    expect(props.onOpenLink).toHaveBeenCalledExactlyOnceWith(link)
+    expect(charts.queryByRole('button', { name: /^play/i })).not.toBeInTheDocument()
   })
 
-  it('is an accessible modal and contains keyboard focus while active', () => {
-    render(
-      <>
-        <button type="button">Outside</button>
-        <HomepagePanel
-          homepage={projection()}
-          onClose={() => {}}
-          onRefresh={() => {}}
-          onOpenSettings={() => {}}
-          onOpenLink={() => {}}
-          loadImage={async () => ({ ok: false, error: 'Unavailable' })}
-        />
-      </>,
-    )
-
-    const dialog = screen.getByRole('dialog', { name: 'Mariana home' })
-    expect(dialog).toHaveAttribute('aria-modal', 'true')
-    const settings = screen.getByRole('button', { name: 'Settings' })
-    const close = screen.getByRole('button', { name: 'Close Mariana home' })
-    expect(close).toHaveFocus()
-
+  it('allows keyboard focus to leave the active region and restores headline focus on Escape', () => {
+    const props = controls()
+    const view = render(<>
+      <button type="button">Outside</button>
+      <HomepagePanel {...props} homepage={projection()} />
+    </>)
+    const flow = screen.getByRole('region', { name: 'Mariana Flow' })
+    expect(flow).not.toHaveAttribute('aria-modal')
+    expect(flow).not.toHaveAttribute('inert')
+    const headline = screen.getByRole('button', { name: '12 indexed tracks' })
+    fireEvent.click(headline)
+    fireEvent.keyDown(headline, { key: 'Escape' })
+    expect(headline).toHaveAttribute('aria-expanded', 'false')
+    expect(headline).toHaveFocus()
     const search = screen.getByRole('searchbox', { name: 'Search Home' })
-    // Close is no longer the last control: native Tab must proceed to Search.
-    const next = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
-    fireEvent(close, next)
-    expect(next.defaultPrevented).toBe(false)
     search.focus()
-    fireEvent.keyDown(search, { key: 'Tab' })
-    expect(settings).toHaveFocus()
-    fireEvent.keyDown(settings, { key: 'Tab', shiftKey: true })
-    expect(search).toHaveFocus()
-
-    screen.getByRole('button', { name: 'Outside' }).focus()
-    expect(search).toHaveFocus()
+    const next = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true })
+    fireEvent(search, next)
+    expect(next.defaultPrevented).toBe(false)
+    const outside = screen.getByRole('button', { name: 'Outside' })
+    outside.focus()
+    expect(outside).toHaveFocus()
+    view.rerender(<HomepagePanel {...props} active={false} homepage={projection()} />)
+    expect(view.container.querySelector('[aria-label="Mariana Flow"]')).toHaveAttribute('inert')
   })
 
-  it('renders useful offline content without inventing online stories', () => {
-    render(<HomepagePanel homepage={projection()} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}} loadImage={async () => ({ ok: false, error: 'Unavailable' })} />)
+  it('keeps local cards searchable offline and requires an explicit discovery opt-in', () => {
+    const props = controls()
+    render(<HomepagePanel {...props} homepage={projection()} />)
     expect(screen.getByRole('heading', { name: 'Your music' })).toBeInTheDocument()
     expect(screen.getByText('12 indexed tracks')).toBeInTheDocument()
-    expect(screen.getByText(/online discovery off/i)).toBeInTheDocument()
+    expect(screen.getByText(/online discovery off/i, { selector: 'p' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Refresh' })).toBeDisabled()
-    expect(screen.queryByRole('button', { name: 'Open original source' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open website' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Home' }), { target: { value: 'missing' } })
+    expect(screen.getByText('No matching cards.')).toBeInTheDocument()
+    expect(props.onRefresh).not.toHaveBeenCalled()
+    expect(props.onEnableDiscovery).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Enable online discovery' }))
+    expect(props.onEnableDiscovery).toHaveBeenCalledOnce()
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+    expect(props.onOpenSettings).toHaveBeenCalledOnce()
   })
 
-  it('renders attributed online excerpts and delegates only their source link', () => {
-    const open = vi.fn()
-    render(<HomepagePanel homepage={projection({
+  it('renders attributed excerpts and delegates the source to the embedded publisher viewer', () => {
+    const props = controls()
+    const viewer = vi.fn(() => true)
+    vi.stubGlobal('MarianaPublisherViewer', { open: viewer })
+    const link = 'https://daily.bandcamp.com/features/story'
+    const title = 'Independent scene report'
+    const summary = 'A short feed-supplied excerpt.'
+    render(<HomepagePanel {...props} homepage={projection({
       online_enabled: true,
       state: 'ready',
-      safe_message: null,
       sections: [{
         key: 'culture', title: 'Music, art, and culture', items: [{
-          id: 'story', title: 'Independent scene report', summary: 'A short feed-supplied excerpt.',
-          source: 'Bandcamp Daily', published_at: '7 Sep 2026', link: 'https://daily.bandcamp.com/features/story',
+          id: 'editorial:story', title, summary, source: 'Bandcamp Daily', published_at: '2026-09-07', link,
           image_key: null, image_mime: null,
         }],
       }],
-    })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={open} loadImage={async () => ({ ok: false, error: 'Unavailable' })} />)
-    expect(screen.getByText('Bandcamp Daily')).toBeInTheDocument()
-    expect(screen.getByText('A short feed-supplied excerpt.')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open original source' }))
-    expect(open).toHaveBeenCalledWith('https://daily.bandcamp.com/features/story')
+    })} />)
+    const front = within(screen.getByRole('region', { name: 'Front page' }))
+    fireEvent.click(front.getByRole('button', { name: title }))
+    expect(front.getByText('Bandcamp Daily')).toBeInTheDocument()
+    expect(front.getByText(summary)).toBeInTheDocument()
+    expect(viewer).not.toHaveBeenCalled()
+    fireEvent.click(front.getByRole('button', { name: 'Open website' }))
+    expect(viewer).toHaveBeenCalledExactlyOnceWith(link, title, summary, props.onOpenLink)
+    expect(props.onOpenLink).not.toHaveBeenCalled()
   })
 
-  it('loads only projected cache artwork and keeps a useful visual placeholder on failure', async () => {
-    const key = `${'a'.repeat(64)}.png`
-    const loadImage = vi.fn(async () => ({ ok: true, dataUrl: 'data:image/png;base64,YQ==' } as const))
-    render(<HomepagePanel homepage={projection({
+  it('loads only projected cache artwork and replaces stale images with a placeholder on failure', async () => {
+    const props = controls()
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const key = 'a'.repeat(64) + '.png'
+    props.loadImage.mockResolvedValueOnce({ ok: true, dataUrl: 'data:image/png;base64,YQ==' })
+    const story = (image_key: string) => projection({
       sections: [{
         key: 'culture', title: 'Music, art, and culture', items: [{
-          id: 'visual-story', title: 'A visual story', summary: 'A safe excerpt.',
-          source: 'Bandcamp Daily', published_at: null, link: null,
-          image_key: key, image_mime: 'image/png',
+          id: 'editorial:visual-story', title: 'A visual story', summary: 'A safe excerpt.',
+          source: 'Bandcamp Daily', published_at: null, link: null, image_key, image_mime: 'image/png',
         }],
       }],
-    })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}} loadImage={loadImage} />)
-
-    await waitFor(() => expect(document.querySelector('.homepage-card-image img')).toHaveAttribute(
+    })
+    const view = render(<HomepagePanel {...props} homepage={story(key)} />)
+    const card = screen.getByRole('article')
+    await waitFor(() => expect(card.querySelector('.editorial-card-photo')).toHaveAttribute(
       'src', 'data:image/png;base64,YQ==',
     ))
-    expect(loadImage).toHaveBeenCalledWith(key)
+    expect(props.loadImage).toHaveBeenCalledExactlyOnceWith(key)
+    const replacement = 'b'.repeat(64) + '.png'
+    view.rerender(<HomepagePanel {...props} homepage={story(replacement)} />)
+    await waitFor(() => expect(props.loadImage).toHaveBeenLastCalledWith(replacement))
+    expect(card.querySelector('.editorial-card-photo')).toBeNull()
+    expect(card.querySelector('.editorial-placeholder svg')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'A visual story' })).toBeInTheDocument()
   })
 
-  it('loops at most four seconds of the current local picture and respects motion preference', () => {
+  it('loops four seconds on request and stops after one pass with reduced motion', () => {
     const handle = 'ab'.repeat(16)
     const input = {
-      homepage: projection(), backendReady: true,
-      playback: { source: 'local', media_id: 'local-one', title: 'Current movie', duration_seconds: 100 } as const,
+      ...controls(), homepage: projection(), backendReady: true, playback,
       video: projectLocalVideo({ revision: 1, state: 'ready', media_id: 'local-one', handle,
         position_seconds: 50, window_start_seconds: 30, window_end_seconds: 52, playing: true }),
-      onClose: () => {}, onRefresh: () => {}, onOpenSettings: () => {}, onOpenLink: () => {},
-      loadImage: async () => ({ ok: false, error: 'Unavailable' } as const),
     }
     const view = render(<HomepagePanel {...input} />)
     expect(view.container.querySelector('video')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Loop video preview' }))
-    const element = view.container.querySelector('video') as HTMLVideoElement
-    expect(element.src).toBe(`mariana-video://current/${handle}.mp4`)
+    const transport = within(screen.getByRole('group', { name: 'Playback' }))
+    fireEvent.click(transport.getByRole('button', { name: 'Pause' }))
+    expect(input.onTransport).toHaveBeenCalledExactlyOnceWith('toggle')
+    fireEvent.click(screen.getByRole('button', { name: 'Preview video' }))
+    const element = screen.getByLabelText<HTMLVideoElement>('Current local video preview')
+    expect(element.src).toBe('mariana-video://current/' + handle + '.mp4')
     expect(element.muted).toBe(true)
     const play = vi.fn(async () => {})
     element.play = play
@@ -181,22 +226,35 @@ describe('HomepagePanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Stop preview' }))
     expect(view.container.querySelector('video')).toBeNull()
     view.rerender(<HomepagePanel {...input} reducedMotion />)
-    expect(screen.queryByRole('button', { name: 'Loop video preview' })).toBeNull()
-    view.rerender(<HomepagePanel {...input} playback={{ ...input.playback, media_id: 'other' }} />)
-    expect(screen.queryByRole('button', { name: 'Loop video preview' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview video' }))
+    const single = screen.getByLabelText<HTMLVideoElement>('Current local video preview')
+    single.play = play
+    fireEvent.loadedMetadata(single)
+    single.currentTime = 22
+    fireEvent.timeUpdate(single)
+    expect(view.container.querySelector('video')).toBeNull()
+    view.rerender(<HomepagePanel {...input} playback={{ ...playback, media_id: 'other' }} />)
+    expect(screen.queryByRole('button', { name: 'Preview video' })).toBeNull()
   })
 
   it('keeps loading, stale, failure, and empty states understandable', () => {
-    const loadImage = async () => ({ ok: false, error: 'Unavailable' } as const)
-    const { rerender } = render(<HomepagePanel homepage={projection({ online_enabled: true, state: 'loading' })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}} loadImage={loadImage} />)
-    expect(screen.getByText('Refreshing in the background')).toBeInTheDocument()
-    rerender(<HomepagePanel homepage={projection({ online_enabled: true, state: 'stale', sections: [] })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}} loadImage={loadImage} />)
-    expect(screen.getByText('Showing cached discoveries')).toBeInTheDocument()
-    rerender(<HomepagePanel homepage={projection({ online_enabled: true, state: 'error', sections: [] })} onClose={() => {}} onRefresh={() => {}} onOpenSettings={() => {}} onOpenLink={() => {}} loadImage={loadImage} />)
-    expect(screen.getByText('Online discovery unavailable')).toBeInTheDocument()
+    const props = controls()
+    const panel = (state: HomepageProjection['state']) => (
+      <HomepagePanel {...props} homepage={projection({ online_enabled: true, state, sections: [] })} />
+    )
+    const { rerender } = render(panel('loading'))
+    expect(screen.getByText('Refreshing in the background', { selector: 'p' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refreshing…' })).toBeDisabled()
+    rerender(panel('stale'))
+    expect(screen.getByText('Showing cached discoveries', { selector: 'p' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(props.onRefresh).toHaveBeenCalledOnce()
+    rerender(panel('error'))
+    expect(screen.getByText('Online discovery unavailable', { selector: 'p' })).toBeInTheDocument()
   })
 
   it('focuses explicit release inspection, restores focus on close, and cancels changed cards', async () => {
+    if (!hasNativeScroll) Element.prototype.scrollIntoView = vi.fn()
     const selectionApi = {
       discoveryBegin: vi.fn(async () => ({ ok: true } as const)),
       discoveryChoose: vi.fn(async () => ({ ok: true } as const)),
@@ -210,10 +268,7 @@ describe('HomepagePanel', () => {
         image_key: null, image_mime: null,
       }],
     }] })
-    const props = {
-      onClose: () => {}, onRefresh: () => {}, onOpenSettings: () => {}, onOpenLink: () => {},
-      loadImage: async () => ({ ok: false, error: 'Unavailable' } as const), selectionApi, backendReady: true,
-    }
+    const props = { ...controls(), selectionApi, backendReady: true }
     const view = render(<HomepagePanel homepage={release} {...props} />)
     const open = screen.getByRole('button', { name: 'Find playable versions' })
     await act(async () => fireEvent.click(open))

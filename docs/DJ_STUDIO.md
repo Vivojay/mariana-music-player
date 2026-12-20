@@ -59,18 +59,35 @@ dj close
 | `dj record start [FILE.wav]`, `dj record stop` | Records the two-deck master after gains and crossfading, including audible silence, to 48 kHz 16-bit stereo PCM. Choose a new filename or use the suggested destination in Mariana's data directory. Stop before the WAV approaches 4 GiB, about six hours. |
 | `dj status` | Shows source, play state, position, duration, gain, rate, loop, cues, crossfade, master peak in dBFS, clipped sample frames, recording and output timing warnings. |
 | `dj mixxx` | Connects to the Mariana Decks companion. Use `dj mixxx external` to launch standalone Mixxx. |
-| `dj mixxx external` | Opens Mixxx with the loaded files in A/B order. When Mixxx is missing, the host offers to install it and continues the same command after setup. Mariana pauses its decks and releases their output once Mixxx launches. Finish an active DJ recording before switching. |
+| `dj mixxx external` | The native prompt starts discovery on a worker, then opens Mixxx with files in A/B order. When Mixxx is missing, use `dj mixxx continue` at the host to review the installation. Mariana pauses its decks and releases their output once Mixxx launches. Finish an active DJ recording before switching. |
+| `dj mixxx external background` | Starts standalone discovery on a worker. Review the first source and any other prompts with `dj mixxx continue` on the host. Changing tracks during setup prevents automatic handoff. |
+
+Use `dj mixxx external foreground` for interactive recovery. Native and approved paired controls return to the prompt while a slow bridge reply finishes. Read `dj mixxx jobs` before trying the same command again. Studio shows a filtered deck and master snapshot including available headphone, FX and hotcue controls. See [Mixxx setup and controls](MIXXX_NEXT.md).
+
+### Optional Windows MIDI bridge
+
+The native terminal offers `dj mixxx midi setup` for an installed standalone
+Mixxx. It asks before adding the mapping and offers language and menu recovery. Use `dj mixxx midi setup background` or **Set up MIDI** in Windows desktop Flow to defer even the first decision to `dj mixxx continue`.
+After the initial approval, setup runs in the background. Use `dj mixxx jobs` to check
+progress and `dj mixxx continue` at the native terminal for each pending question.
+Use `dj mixxx cancel` to abandon a pending decision. See [Mixxx setup and controls](MIXXX_NEXT.md).
+Verify both decks with `dj mixxx midi status`. Use `dj mixxx midi play A`,
+`dj mixxx midi pause B`, `dj mixxx midi cue A`, `dj mixxx midi volume A 70`
+or `dj mixxx midi crossfader 50` to operate the bridge explicitly.
+Recent standalone MIDI feedback appears on both Studio panels for 30 seconds when the companion is absent. The host can refresh it with **Read MIDI**.
+The companion commands keep their own connection. A failed companion command
+does not send a second command to a MIDI device.
 
 ### First use of Mixxx
 
-For standalone Mixxx, enter `dj mixxx external` at the Mariana prompt. If Mixxx is already installed, Mariana opens it with the loaded deck files. If setup is needed, the host shows the installer and offers the following choices.
+For standalone Mixxx, enter `dj mixxx external` at the Mariana prompt. If Mixxx is already installed, Mariana opens it with the loaded deck files. If setup is needed, enter `dj mixxx continue` for each host prompt. The host offers the following choices.
 
 - Enter **y** to use the default locations.
 - Paste a full path directly, with or without quotation marks. If both locations are supported, choose **download**, **install**, or **both** to say how to use it. Review the locations and answer **y** before installation starts.
 - Enter **folders** to choose where to keep the downloaded package and where to install the application. At either supported prompt, enter an absolute path, enter **browse** to open the host folder picker when available, or press Enter to keep the default for that folder. Review the selections and answer **y** to install.
 - Press Enter at the initial confirmation to cancel. Mariana keeps the current decks and pairing.
 
-For example, on Windows x64 you can keep the verified installer in `D:\C DOWNLOADS\Mariana Packages` and install Mixxx in `D:\Music Apps\Mixxx`. The wizard can reuse a matching installer on a later setup. Custom folders apply to the current installation. Mariana waits for completion, locates the executable and opens Mixxx in the same session. For a command issued from a paired browser, the host terminal owns the folder choices and approval.
+For example, on Windows x64 you can keep the verified installer in `D:\C DOWNLOADS\Mariana Packages` and install Mixxx in `D:\Music Apps\Mixxx`. The wizard can reuse a matching installer on a later setup. Custom folders apply to the current installation. The background worker waits for completion, locates the executable and opens Mixxx in the same session. For a command issued from a paired browser, the host terminal owns the folder choices and approval.
 
 | Host | Package download | Installed application |
 | --- | --- | --- |

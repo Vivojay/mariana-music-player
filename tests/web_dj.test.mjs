@@ -249,3 +249,254 @@ test('direct-to-disk recording finalizes one valid WAV after ordered writes and 
     }
   }
 });
+
+test('signed PCM SIMD preserves extrema in every float lane, cancellation boundaries and a partial tail', async () => {
+  const length = 131072 + 8192 + 31;
+  const channels = Array.from({length:3}, () => new Float32Array(length));
+  for (let i=0;i<4;i++) {
+    const row = channels[i%3], offset = 128*i;
+    row[offset+i] = -(i+1)/8;
+    row[offset+124+i] = (i+1)/7;
+    row[offset+4+i] = NaN;
+  }
+  channels[0].fill(-0,512,640);
+  channels[1].fill(NaN,640,768);
+  channels[0][8191] = -Infinity;
+  channels[2][8192] = Infinity;
+  channels[1][131071] = -5;
+  channels[0][131072] = 6;
+  channels[2][length-1] = -7;
+  const source = {length,numberOfChannels:channels.length,sampleRate:44100,getChannelData:i=>channels[i]};
+  const reference = await waveformPeaks(source,()=>true,false);
+  let polls=0;
+  const fast = await waveformPeaks(source,()=>{polls++;return true});
+  assert.equal(polls,1);
+  assert.deepEqual(fast,reference);
+  assert.equal(fast.points.at(-2),-7);
+  assert.equal(await waveformPeaks(source,()=>false),null);
+  if (WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,10,23,1,21,
+      0,253,12,...Array(16).fill(0),26,11]))) {
+    assert.equal(globalThis.MarianaDJEngine.waveformBackend(),'wasm-simd');
+  }
+});
+
+test('DJ analysis retains the scalar path for small inputs, unavailable SIMD and a mid-channel trap', async () => {
+  const source = await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const left = Float32Array.from({length:131072},(_,i)=>Math.sin(i));
+  const right = Float32Array.from(left,x=>x*1.5);
+  const buffer = {length:left.length,sampleRate:48000,numberOfChannels:2,getChannelData:i=>i?right:left};
+  const reference = await waveformPeaks(buffer,()=>true,false);
+  for (const mode of ['blocked','missing','unsupported','trap']) {
+    let calls=0, probes=0;
+    const sandbox = {Float32Array, Uint8Array, Uint32Array, setTimeout, WebAssembly:mode==='missing'?undefined:{
+      validate(bytes) {
+        probes++;
+        if (mode==='blocked') throw Error('disabled');
+        return mode!=='unsupported' && WebAssembly.validate(bytes);
+      },
+      Module:WebAssembly.Module, Instance:class {
+        constructor(module) {
+          const {mem,reduce} = new WebAssembly.Instance(module).exports;
+          this.exports = {mem,reduce(bytes) {
+            if (++calls===4) throw Error('trap');
+            reduce(bytes);
+          }};
+        }
+      }
+    }};
+    vm.runInNewContext(source,sandbox);
+    const engine = sandbox.MarianaDJEngine;
+    await engine.waveformPeaks({...buffer,length:8192,getChannelData:i=>buffer.getChannelData(i).subarray(0,8192)});
+    assert.equal(probes,0);
+    assert.deepEqual((await engine.waveformPeaks(buffer)).points,reference.points);
+    assert.equal(engine.waveformBackend(),'javascript');
+    if (mode==='trap' && globalThis.MarianaDJEngine.waveformBackend()==='wasm-simd') assert.equal(calls,4);
+    assert.equal(probes,mode==='missing'?0:1);
+  }
+});
+
+test('simultaneous deck reads keep independent peak pages, source offsets and tails', async () => {
+  const length = 131072 * 2 + 127;
+  const tracks = [1,2].map(deck => {
+    const storage = new Float32Array(length+10).fill(1000);
+    const pcm = storage.subarray(5,length+5);
+    for (let i=0; i<length; i++) pcm[i]=Math.sin(i*.09)*deck;
+    return {length,numberOfChannels:1,sampleRate:48000,getChannelData:()=>pcm};
+  });
+  const [a,b] = await Promise.all(tracks.map(src=>waveformPeaks(src)));
+  for (const [i,fast] of [a,b].entries()) {
+    assert.deepEqual(fast,await waveformPeaks(tracks[i],()=>true,false));
+    assert.equal(fast.points.length,2*Math.ceil(length/128));
+    assert.ok(fast.points[1]<=i+1);
+  }
+});
+
+test('deck waveform resumes on the scheduler and cancels before the next chunk', async () => {
+  const source = await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const row = new Float32Array(131072 * 3);
+  const buffer = {length:row.length,numberOfChannels:1,sampleRate:48000,getChannelData:()=>row};
+  let resume, checks=0, yields=0;
+  const sandbox = {
+    Float32Array, Uint32Array, Uint8Array,
+    scheduler:{yield(){yields++;return new Promise(resolve=>{resume=resolve});}},
+    setTimeout(){assert.fail('unexpected timer');}
+  };
+  vm.runInNewContext(source,sandbox);
+  const pending=sandbox.MarianaDJEngine.waveformPeaks(buffer,()=>{checks++;return false});
+  assert.equal(checks,0);
+  assert.equal(yields,1);
+  resume();
+  assert.equal(await pending,null);
+  assert.equal(checks,1);
+  assert.equal(yields,1);
+});
+
+test('deck waveform closes both ports and falls back when a scheduler or channel is blocked', async () => {
+  const source = await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const row = Float32Array.from({length:131072 * 2 + 1},(_,i)=>Math.sin(i*.05));
+  const buffer = {length:row.length,numberOfChannels:1,sampleRate:48000,getChannelData:()=>row};
+  const expected = await waveformPeaks(buffer,()=>true,false);
+  for (const mode of ['channel','blocked','timer']) {
+    let closed=0, timers=0, checks=0;
+    const sandbox = {
+      Float32Array, Uint32Array, Uint8Array,
+      scheduler:{yield(){return Promise.reject(Error('unavailable'));}},
+      MessageChannel:mode==='timer'?undefined:class {
+        constructor(){
+          this.port1={close(){closed++;}};
+          this.port2={close(){closed++;},postMessage:()=>{
+            if (mode==='blocked') throw Error('blocked');
+            setImmediate(()=>this.port1.onmessage());
+          }};
+        }
+      },
+      setTimeout(fn){timers++;setImmediate(fn);}
+    };
+    vm.runInNewContext(source,sandbox);
+    const result = await sandbox.MarianaDJEngine.waveformPeaks(buffer,()=>{checks++;return true});
+    assert.deepEqual(result.points,expected.points);
+    assert.equal(checks,2);
+    assert.equal(closed,mode==='timer'?0:2);
+    assert.equal(timers,mode==='channel'?0:2);
+  }
+});
+
+test('concurrent scans keep separate channels and close on cancellation and exceptions', async () => {
+  const source=await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const row=new Float32Array(131072*4);
+  const buffer={length:row.length,numberOfChannels:1,sampleRate:48000,getChannelData:()=>row};
+  let opened=0, closed=0;
+  const sandbox={Float32Array, Uint8Array, Uint32Array, MessageChannel:class {
+    constructor(){
+      opened++;
+      this.port1={close(){closed++;}};
+      this.port2={close(){closed++;},postMessage:()=>setImmediate(()=>this.port1.onmessage())};
+    }
+  }};
+  vm.runInNewContext(source,sandbox);
+  const scan=sandbox.MarianaDJEngine.waveformPeaks;
+  const [done,cancel]=await Promise.all([scan(buffer),scan(buffer,()=>false),
+    assert.rejects(scan(buffer,()=>{throw Error('gone');}),/gone/)]);
+  assert.equal(done.points.length,8192);
+  assert.equal(cancel,null);
+  assert.equal(opened,3);
+  assert.equal(closed,6);
+});
+
+test('SIMD scans partial final blocks without retaining samples or publishing padding', async t => {
+  const source = await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const sizes = [];
+  const sandbox = {Float32Array, Uint8Array, Uint32Array, scheduler:{yield:async()=>{}}, WebAssembly:{
+    validate:WebAssembly.validate, Module:WebAssembly.Module, Instance:class {
+      constructor(module) {
+        const {mem,reduce} = new WebAssembly.Instance(module).exports;
+        this.exports = {mem,reduce(bytes) {
+          sizes.push(bytes);
+          reduce(bytes);
+        }};
+      }
+    }
+  }};
+  vm.runInNewContext(source,sandbox);
+  const scan = sandbox.MarianaDJEngine.waveformPeaks;
+  for (const extra of [1, 4, 127, 128, 129, 2049, 8064, 8065, 8191, 8192, 8193]) {
+    const length = 131072 + extra;
+    const channels = [-1,1].map(sign => {
+      const pcm = new Float32Array(length + 8).fill(sign * 1000).subarray(3, length + 3);
+      pcm.fill(sign * 100,0,131072);
+      pcm.fill(sign * .25,131072);
+      pcm[length-1] = sign * .5;
+      return pcm;
+    });
+    const buffer = {length,numberOfChannels:2,sampleRate:48000,getChannelData:i=>channels[i]};
+    const expected = await waveformPeaks(buffer,()=>true,false);
+    sizes.length = 0;
+    const got = await scan(buffer);
+    assert.deepEqual(got.points,expected.points);
+    assert.deepEqual(Array.from(got.points.slice(-2)),[-.5,.5]);
+    if (!sizes.length) return t.skip('SIMD unavailable');
+    assert.equal(sandbox.MarianaDJEngine.waveformBackend(),'wasm-simd');
+    assert.equal(sizes.length,2 * Math.ceil(length/8192));
+    const finalBytes = Math.ceil(((extra-1)%8192+1)/128) * 128 * 4;
+    assert.deepEqual(sizes.slice(-2),[finalBytes,finalBytes]);
+  }
+});
+
+test('a second-channel SIMD failure in a short block recomputes the tail using both original channels', async () => {
+  const source = await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  let shortCalls = 0;
+  const sandbox = {Float32Array, Uint8Array, Uint32Array, scheduler:{yield:async()=>{}}, WebAssembly:{
+    validate:WebAssembly.validate, Module:WebAssembly.Module, Instance:class {
+      constructor(module) {
+        const {mem,reduce} = new WebAssembly.Instance(module).exports;
+        this.exports = {mem,reduce(bytes) {
+          if (bytes < 32768 && ++shortCalls === 2) throw Error('tail trap');
+          reduce(bytes);
+        }};
+      }
+    }
+  }};
+  vm.runInNewContext(source,sandbox);
+  const length = 131072 + 140;
+  const tracks = [-.125,.5].map(v=>new Float32Array(length).fill(v));
+  tracks[1][length-1] = .75;
+  const buffer = {length,numberOfChannels:2,sampleRate:44100,getChannelData:i=>tracks[i]};
+  const {waveformPeaks:scan,waveformBackend} = sandbox.MarianaDJEngine;
+  const got = await scan(buffer);
+  assert.deepEqual(got.points,(await waveformPeaks(buffer,()=>true,false)).points);
+  assert.deepEqual(Array.from(got.points.slice(-2)),[-.125,.75]);
+  assert.equal(waveformBackend(),'javascript');
+  if (shortCalls) assert.equal(shortCalls,2);
+});
+
+test('sequential scans reuse one cleared WASM page and overlapping scans stay isolated',async t=>{
+  const code=await readFile(new URL('../web/player/dj-engine.js',import.meta.url),'utf8');
+  const pages=[];
+  const sandbox={Float32Array,Uint8Array,Uint32Array,scheduler:{yield:async()=>{}},WebAssembly:{
+    validate:WebAssembly.validate,Module:WebAssembly.Module,
+    Instance:class extends WebAssembly.Instance{
+      constructor(module){super(module);pages.push(new Uint8Array(this.exports.mem.buffer));}
+    }
+  }};
+  vm.runInNewContext(code,sandbox);
+  const scan=sandbox.MarianaDJEngine.waveformPeaks;
+  const buffer=value=>{
+    const pcm=new Float32Array(131073).fill(value);
+    return {length:pcm.length,sampleRate:48000,numberOfChannels:1,getChannelData:()=>pcm};
+  };
+  const high=buffer(.875), low=buffer(-.125);
+  const initial=await scan(high);
+  if(!pages.length)return t.skip('SIMD unavailable');
+  assert.ok(pages[0].every(n=>n===0));
+  assert.equal(await scan(high,()=>false),null);
+  assert.ok(pages[0].every(n=>n===0));
+  const other=await scan(low);
+  assert.equal(pages.length,1);
+  assert.deepEqual(Array.from(initial.points.slice(-2)),[0,.875]);
+  assert.deepEqual(Array.from(other.points.slice(-2)),[-.125,0]);
+  const both=await Promise.all([scan(high),scan(low)]);
+  assert.equal(pages.length,2);
+  assert.deepEqual(both,[initial,other]);
+  assert.deepEqual(await scan(low),other);
+  assert.equal(pages.length,2);
+});

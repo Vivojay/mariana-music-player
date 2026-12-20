@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { MiniPlayerNowPlaying } from './MiniPlayerNowPlaying'
 import type { PlaybackStatus } from './shared'
@@ -38,8 +38,10 @@ describe('Mini-player now-playing surface', () => {
   it('renders safe metadata, source, queue position, and finite progress', () => {
     render(<MiniPlayerNowPlaying status={status()} unavailableReason="Waiting for backend" />)
 
-    expect(screen.getByText('Artist name — Song title')).toBeVisible()
-    expect(screen.getByText('YouTube')).toBeVisible()
+    const identity = within(screen.getByTitle('Artist name — Song title'))
+    expect(identity.getByText('Song title')).toBeVisible()
+    expect(identity.getByText('Artist name')).toBeVisible()
+    expect(identity.getByText('YouTube')).toBeVisible()
     expect(screen.getByLabelText('Queue item 2 of 5')).toHaveTextContent('Q 2/5')
     expect(screen.getByText('1:15 / 5:00')).toBeVisible()
     expect(screen.getByText('25%')).toBeVisible()
@@ -57,9 +59,20 @@ describe('Mini-player now-playing surface', () => {
       unavailableReason="Waiting for backend"
     />)
 
-    expect(screen.getByTitle(displayTitle)).toHaveClass('playback-identity')
-    expect(screen.getByText(displayTitle)).toHaveClass('playback-title')
-    expect(screen.getByText('Local')).toHaveClass('playback-source')
+    const identity = screen.getByTitle(displayTitle)
+    expect(identity).toHaveClass('playback-identity')
+    expect(within(identity).getByText(title)).toHaveClass('playback-title')
+    expect(within(identity).getByText(artist)).toBeVisible()
+    expect(within(identity).getByText('Local')).toHaveClass('playback-source')
+  })
+
+  it('keeps a title with its own artist credit from repeating the byline', () => {
+    const title = 'Artist name — Song title'
+    render(<MiniPlayerNowPlaying status={status({ title })} unavailableReason="Waiting for backend" />)
+    const identity = within(screen.getByTitle(title))
+    expect(identity.getByText('Song title')).toHaveClass('playback-title')
+    expect(identity.getByText('Artist name')).toBeVisible()
+    expect(screen.getByRole('progressbar', { name: 'Playback progress for ' + title })).toBeVisible()
   })
 
   it('renders chapter and preferred-region progress as read-only projected context', () => {
@@ -81,11 +94,30 @@ describe('Mini-player now-playing surface', () => {
     expect(screen.queryByRole('button', { name: 'Seek playback position' })).not.toBeInTheDocument()
   })
 
-  it('uses a clean local artwork placeholder without adding a media-art pipeline', () => {
+  it('keeps the local placeholder when the artwork bridge is absent', () => {
     render(<MiniPlayerNowPlaying status={status()} unavailableReason="Waiting for backend" />)
 
     expect(screen.getByRole('img', { name: 'Album artwork unavailable' })).toBeVisible()
     expect(document.querySelector('img')).toBeNull()
+  })
+
+  it('loads only artwork for the active track and clears it immediately on a change', async () => {
+    const requests: string[] = []
+    const artwork = {
+      schema_version: 1, media_id: 'track-1', state: 'ready', available: true, automatic_online: false,
+      cache_key: 'a'.repeat(64) + '.png', mime_type: 'image/png', source: 'cache', unavailable_reason: null,
+    } as const
+    const loadArtwork = async (key: string) => {
+      requests.push(key)
+      return { ok: true, dataUrl: 'data:image/png;base64,iVBORw0KGgo=' } as const
+    }
+    const props = { artwork, loadArtwork, ready: true, unavailableReason: 'Waiting for backend' }
+    const { rerender } = render(<MiniPlayerNowPlaying {...props} status={status()} />)
+    expect(await screen.findByRole('img', { name: 'Artwork for Song title' })).toBeVisible()
+    rerender(<MiniPlayerNowPlaying {...props} status={status({ media_id: 'track-2' })} />)
+    expect(document.querySelector('img')).toBeNull()
+    expect(screen.getByRole('img', { name: 'Album artwork unavailable' })).toBeVisible()
+    expect(requests).toEqual([artwork.cache_key])
   })
 
   it('renders backend-unavailable and unknown-duration states without fake progress', () => {

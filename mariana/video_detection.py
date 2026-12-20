@@ -112,6 +112,7 @@ class LiveDetection:
 
     def __init__(self):
         self.condition = threading.Condition()
+        self.closed = False
         self.config = (0, None)
         self.pending = None
         self.result = None
@@ -121,7 +122,7 @@ class LiveDetection:
 
     def select(self, version, path):
         with self.condition:
-            if self.config == (version, path):
+            if self.closed or self.config == (version, path):
                 return
             self.config = (version, path)
             self.pending = self.result = None
@@ -136,6 +137,14 @@ class LiveDetection:
                 return True
         return False
 
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.config = (0, None)
+            self.pending = self.result = None
+            self.state = "off"
+            self.condition.notify_all()
+
     def snapshot(self):
         with self.condition:
             return self.state, self.result
@@ -145,7 +154,9 @@ class LiveDetection:
         detector = None
         while True:
             with self.condition:
-                self.condition.wait_for(lambda current=active: self.config != current or self.pending is not None)
+                self.condition.wait_for(lambda current=active: self.closed or self.config != current or self.pending is not None)
+                if self.closed:
+                    return
                 configuration = self.config
                 frame, self.pending = self.pending, None
             if active != configuration:
@@ -157,6 +168,7 @@ class LiveDetection:
                     with self.condition:
                         if self.config == configuration:
                             self.state = "ready" if detector else "error"
+                            self.condition.notify_all()
                 continue
             if detector and frame:
                 image, identity, position = frame
@@ -169,3 +181,4 @@ class LiveDetection:
                         self.result = (identity, position, boxes) if boxes is not None else None
                         if boxes is None:
                             self.state = "error"
+                        self.condition.notify_all()

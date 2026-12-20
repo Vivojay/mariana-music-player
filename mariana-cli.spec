@@ -3,6 +3,7 @@ import os
 import shutil
 import runpy
 from pathlib import Path
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 root = Path.cwd()
 browser_assets = runpy.run_path(str(root / "mariana" / "browser_assets.py"))
@@ -14,9 +15,10 @@ xterm_resources = browser_assets["xterm_resources"]
 terminal_stage = root / "build" / "mariana-xterm-assets"
 terminal_stage.mkdir(parents=True, exist_ok=True)
 datas = [
+    *collect_data_files("holidays"),
     (str(root / "desktop" / "culture_sources.json"), "desktop"),
     *[(str(root / "web" / "player" / name), "web/player")
-      for name in ("command-input.js", "command-input.css", "effect-studio.js", "effect-worklet.js", "strudel-pattern.js", "companion.html", "companion.js", "companion.css", "companion-flow.js",
+      for name in ("studio-desk.js", "studio-desk.css", "command-input.js", "command-input.css", "effect-studio.js", "effect-worklet.js", "strudel-pattern.js", "companion.html", "companion.js", "companion.css", "companion-flow.js", "video-filters.js",
                    "forward-graph.js", "companion-console.js", "companion-console.css", "companion-home.js", "companion-home.css",
                    "companion-collections.js", "companion-collections.css", "companion-similar.js", "companion-similar.css", "platform.js", "player.css", "share-link.html", "snap-share.html", "public-share.js")],
     (str(root / "version.json"), "."),
@@ -53,6 +55,7 @@ a = Analysis(
     binaries=[],
     datas=datas,
     hiddenimports=[
+        *collect_submodules("holidays"),
         "sounddevice",
         "yt_dlp",
         "watchdog.observers",

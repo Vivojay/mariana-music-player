@@ -371,3 +371,8 @@ def test_radio_credential_delete_rejection_and_usage(monkeypatch):
     assert printed[-1] == "Radio credential deletion cancelled"
     with pytest.raises(RadioError, match="Usage"):
         main.radio_command(["credentials", "delete", "station", "extra"])
+
+
+def test_radio_credentials_status_names_the_missing_argument():
+    with pytest.raises(main.RadioError, match="radio credentials status <station>"):
+        main.radio_command(["credentials", "status"])

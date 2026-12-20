@@ -1,10 +1,15 @@
+import { CurrentArtwork } from './CurrentArtwork'
 import { PlaybackStatusBar } from './PlaybackStatusBar'
 import { PlaybackTimeline } from './PlaybackTimeline'
-import { formatChapterLabel, type PlaybackStatus } from './shared'
+import { formatChapterLabel, type ArtworkDataResult, type ArtworkStatus, type PlaybackHotspots, type PlaybackStatus } from './shared'
 
 type MiniPlayerNowPlayingProps = {
   status: PlaybackStatus | null
   unavailableReason: string
+  artwork?: ArtworkStatus | null
+  loadArtwork?: (cacheKey: string) => Promise<ArtworkDataResult>
+  hotspots?: PlaybackHotspots | null
+  snapChapters?: boolean
   ready?: boolean
   controlPending?: boolean
   onSeek?: (targetSeconds: number, mediaId: string) => void
@@ -39,21 +44,26 @@ function preferredRegionLabel(status: PlaybackStatus | null): string {
   return `Preferred region ${formatTime(start)}–${formatTime(end)}`
 }
 
-export function MiniPlayerNowPlaying({ status, unavailableReason, ready, controlPending, onSeek }: MiniPlayerNowPlayingProps) {
+export function MiniPlayerNowPlaying({
+  status, unavailableReason, ready, controlPending, onSeek,
+  artwork = null, loadArtwork, hotspots = null, snapChapters = false,
+}: MiniPlayerNowPlayingProps) {
   const chapterLabel = status?.finite && !status.live ? formatChapterLabel(status.chapter) : ''
   const regionLabel = preferredRegionLabel(status)
   return (
     <section className="mini-player-now-playing" aria-label="Now playing">
-      <div
-        className="mini-player-artwork-placeholder"
-        role="img"
-        aria-label="Album artwork unavailable"
-        title="Album artwork unavailable"
-      >
-        <span aria-hidden="true">♪</span>
-      </div>
+      {loadArtwork && ready && status?.media_id && artwork?.media_id === status.media_id ? (
+        <CurrentArtwork key={status.media_id} artwork={artwork} mediaId={status.media_id}
+          title={status.title} loadArtwork={loadArtwork} className="mini-player-artwork" />
+      ) : (
+        <div className="mini-player-artwork-placeholder" role="img"
+          aria-label="Album artwork unavailable" title="Album artwork unavailable">
+          <span aria-hidden="true">♪</span>
+        </div>
+      )}
       <PlaybackStatusBar status={status} unavailableReason={unavailableReason} timeline={status && onSeek ? (
-        <PlaybackTimeline status={status} seekEnabled={ready} seekPending={controlPending} onSeek={onSeek} expandedHitTarget />
+        <PlaybackTimeline status={status} seekEnabled={ready} seekPending={controlPending} onSeek={onSeek}
+          hotspots={hotspots} snapChapters={snapChapters} expandedHitTarget />
       ) : undefined} />
       {(chapterLabel || regionLabel) && (
         <p className="mini-player-playback-context" aria-label="Playback context">

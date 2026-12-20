@@ -1,5 +1,25 @@
 # Video presentation: finite-media experimental slice
 
+**Paired network interruptions** · If a browser video is allocated and a state fetch fails at the network layer, the controller aborts the old transfer, clears captions and releases the picture. It retries only a state read after 500 ms and then 1,000 ms. The new state decides whether to request a new segment. It never resends the video command or falls back to a host window. Authorization errors and exhausted retries end pairing. Native commands continue through the native path. [Validation](TESTING.md).
+
+A browser segment request that remains unresolved for 30 seconds is aborted at the next paired state poll. A new request reads the latest clock and presentation. Late bytes from the abandoned request cannot replace the new window. Host audio and native picture routing remain separate.
+
+If the host switches to audio-only while a browser segment is downloading, the second status read now releases the old object URL, pauses video and clears captions immediately. A preparing response keeps the picture hidden. Commands entered in the terminal retain their native destination.
+
+When the host becomes unavailable, the Mini-player now clears pending actions even when the same recording remains selected. A delayed seek failure from the earlier connection cannot replace the new status.
+
+## Replacement and detach behavior
+
+A paired read of the picture window or Studio transport returns HTTP 409 if the picture changes during the read. Fetch a fresh snapshot before retrying. This also covers a failed replacement that retains the old object. The desktop follower pauses a detached element and clears a pending start when disabled. Re-enabling it can start a new picture even if the old promise never settles.
+
+Test both origins on real displays. Submit `video open` in the paired browser to open that tab’s picture. Submit it at the host prompt to open the native picture. Confirm pause, seek, replacement, revocation and reconnection independently.
+
+A paired caption command now rechecks picture identity, revision and approval after a playback snapshot returns. A replacement or lost grant during that read stops the stale request. Completion must still match the initial revision. This has an isolated regression test. Live native and paired display checks are pending.
+
+## Paired picture ownership
+
+A paired `video open` targets the controller. A native terminal request keeps its native surface. A rejected or synchronously failed replacement keeps the preceding controller picture. Status checks revalidate ownership and the playback occurrence after reading the player. Switching to audio retires the previous picture. A later asynchronous decoder failure can still stop playback of that picture. Exercise both command origins on real displays.
+
 The first video slice adds an optional picture surface to the existing backend
 audio player. It does not replace the queue, decoder controls, history, favourites,
 or command loop. YouTube defaults to audio-only. In Electron and a graphical
@@ -11,7 +31,7 @@ not trigger video. A finite local video without an
 audio stream uses generated silence as its playback clock. Select
 `--audio` to suppress the picture for a playback request.
 
-FLOW and browser Console play imported local video through a native browser
+Standalone FLOW and browser Console play imported local video through a native browser
 video element. Audio and picture follow the same playhead in that element.
 Use **Library → Import** to select a file, then play its row. Older
 imports are checked when their stored file is opened. Browser playback depends
@@ -19,11 +39,23 @@ on the device's codecs. Try WebM with VP8/VP9 or MP4 with H.264 where supported.
 When a browser cannot decode the original, its picture panel gives a local-video
 error. The native player uses FFmpeg to decode and prepare supported formats.
 
+## Video in a paired tab
+
+Enter `video open` in an approved [paired native session](PAIRED_NEXT.md) to show the silent picture in that tab. Use **Captions, picture and timing** for numbered caption tracks, synchronization and filters. Entering the same commands directly at the terminal operates the native window. Each presentation has its own settings. Playback, pause, seeking and audible output stay with the host. Choosing a provider caption explicitly requests that track from the host resolver. Closing the browser picture releases its temporary choices.
+
 ## Separate window from the CLI or TUI
 
 With a supported track already playing or paused, enter `play current --video` or `video open`. Keep using the same terminal for playback. For example, `p` toggles pause and `seek +10s` moves forward ten seconds. The window takes its position from Mariana’s audio clock, including the configured `avsync` offset. The picture also follows `speed 0.8` or `speed 1.25` on eligible finite tracks. During preparation or a seek the picture may take time to catch up.
 
-While the window is open it follows the active track, including supported items promoted from the queue. Use `video status` to inspect the window and video preparation. Use `video close` or close the window itself to continue listening. You can reopen it at the current position. In the TUI, enter these commands with **:**. In Electron, typing `play current --video` in Mariana's terminal opens the separate window before its renderer finishes loading. The terminal keeps keyboard focus where the platform supports inactive windows. Closing during loading takes effect immediately.
+### Frame a detail in the native window
+
+Use the wheel over the picture or press `+` or `-` with the window focused. Zoom runs from 1× to 4×. Hold the left mouse button and drag to pan. Double-click the picture or press `0` to reset. The same controls work while paused. The crop follows the same recording across seeks and new video segments. A change of recording or a new window resets it.
+
+The window scales the selected rectangle from the decoded frame. Zooming cannot add detail beyond the decoded resolution. Captions stay legible at their normal size. Detection boxes track the visible crop. These gestures only affect the local picture. The paired tab retains its own framing controls.
+
+### Playback and timing
+
+While the window is open it follows the active track, including supported items promoted from the queue. Use `video status` to inspect the window and video preparation. The terminal viewer reports time to first displayed picture, recovery after a clock jump, and visible-picture gaps of at least half a second during active playback. Use `video close` or close the window itself to continue listening. You can reopen it at the current position. In the TUI, enter these commands with **:**. In Electron, typing `play current --video` in Mariana's terminal opens the separate window before its renderer finishes loading. The terminal keeps keyboard focus where the platform supports inactive windows. Closing during loading takes effect immediately.
 
 The separate Electron window receives preparation, ready, and playback updates
 after it opens. It shows the preparation step and its elapsed time while the
@@ -39,11 +71,19 @@ holds its current frame until a fresh sample arrives. This path does not
 validate playback on every Windows decoder, long high-resolution file, or
 unstable provider connection.
 
+The standalone picture pauses its estimate of the playhead after 400 ms without
+a fresh audio clock sample. When the next sample arrives, Mariana checks how
+far the audio advanced over the whole interval. A late update during normal
+playback can resume the existing decoder. An actual seek discards old frames.
+
 The standalone window reports readiness after the OS maps it. While the source
 is loading it displays the preparation stage and elapsed seconds. A warm YouTube
 audio selection can supply its already-discovered picture format for the same
 recording and browser profile for up to two minutes. Mariana still validates byte
-ranges, duration, and format before showing the picture. One expired audio-time
+ranges, duration, and format before showing the picture. Without an eligible
+alternate extractor, a cold YouTube picture lookup can wait up to 28 seconds
+in total for the original request and any eligible retry. If lookup times out, enter
+`video open` to retry while the current audio keeps its place. One expired audio-time
 hint triggers a fresh format lookup. Cold starts depend on extractor, host and network. A stalled YouTube format
 lookup leaves the loading state after 30 seconds with a retry message. The OS
 can still take longer to return from DNS or browser credential access. At most
@@ -287,7 +327,7 @@ the current and following windows. A paused seek within a window overlap keeps
 the existing picture. During playback, a prepared successor replaces the current
 window near its end.
 Each window has an explicit source-timeline offset, subtracted by the renderer
-when following the backend clock. Local windows use accurate input seeking and
+when following the backend clock. Converted local windows use accurate input seeking and
 H.264 conversion at up to 1280×720/30 fps, an ultrafast low-latency preset, a
 two-second keyframe interval, fragmented MP4 output, and two threads. Fragmented
 output avoids the separate end-of-encode metadata relocation performed by
@@ -301,7 +341,7 @@ catch up, the window reports a picture error and audio continues. Check
 `video status` for preparation details. Long playback on physical Windows
 hardware and hardware-accelerated decoding remain acceptance items.
 
-Online files use the same short rolling-window model. A backend-owned loopback
+Online files that need conversion use the short rolling-window model. A backend-owned loopback
 transport gives FFprobe/FFmpeg bounded range access to the selected remote video
 track; the signed/provider URL and request headers never enter Electron or a
 renderer projection. The first picture therefore needs only the current short
@@ -381,13 +421,34 @@ removes picture immediately. Neither operation restarts/seeks the audio decoder,
 changes the queue, or records a new listen. Picture joins the *current* audio
 position after preparation; audio keeps advancing while picture loads.
 
-This YouTube-only path supersedes the 720p window-conversion limits described
-above. It selects the best available supported H.264, VP9 or AV1 public HTTPS
-file, at source resolution/frame rate, and does **not** re-encode. Chromium must
-support the actual selected codec/profile; unsupported or unavailable picture
-remains a nonfatal error, without a hidden quality downgrade. Other providers
-and local files retain their existing bounded-window path. The two-hour duration,
-8K input-dimension, authenticated-transport and live/DRM restrictions still apply.
+For YouTube, the terminal prefers an original stream up to 720p and 30 fps
+when available, to match the standalone viewer. With only higher formats it
+can still use one of those. `video status` reports the selected picture height
+when the provider supplies it. For online sources the decoded queue holds up to
+32 frames or 64 MiB of RGB data. Local pictures use up to 12 frames or 16 MiB.
+The terminal uses the active audio decoder’s identity to distinguish a seek from
+uneven audio callback timing. `video status` reports picture decoder starts for
+the current video revision, including its first start. When online frames stay late it can reopen FFmpeg
+slightly ahead using its measured startup time. Frames wait for the audio clock.
+Pausing or seeking during recovery targets the requested position immediately.
+
+For a supported finite recording, the terminal viewer reads the original MP4,
+M4V, MOV, WebM or MKV through a private range handle. The same path opens a
+uniquely matched completed Mariana YouTube video download. Opening halfway through
+starts the picture at the current audio position. The viewer decodes the selected
+video track with FFmpeg. Mariana continues to own audio output, pause, speed,
+effects, and queue transitions. The viewer never opens a second audio output.
+Electron reads compatible MP4 and WebM files directly and uses rolling windows
+when conversion is needed.
+
+Native HTTP(S) media-page playback uses the installed yt-dlp extractor registry.
+If a public URL has no dedicated extractor and the HTTP response is HTML, Mariana
+also tries yt-dlp's generic extractor. The native picture transport accepts finite
+direct file formats. For a completed recording that only offers segmented formats,
+use `download-ml current mkv` or `download-ml <URL> mkv` to ask yt-dlp to save the
+video to the configured downloads folder. Playback of the resulting file is local.
+Live pictures, protected recordings, and arbitrary account-only streams remain
+outside this path. The web player uses the browser's supported media formats.
 
 The backend range cache contains original compressed picture bytes in RAM only:
 64 MiB by default, adjustable from 16–256 MiB through `youtube video cache.memory
@@ -399,7 +460,11 @@ miss. It retains the header and a small neighborhood around the newest decoder
 range (two 256 KiB blocks behind and four ahead) when choosing which bytes to
 evict. This uses actual file offsets, including variable-bitrate seeks. Old readers
 cannot move the new cursor. One upstream miss can be in flight at once.
-Only requested bytes are fetched, with eviction when the memory budget is reached. A 4 GiB source
+While picture is playing, spare transport capacity fetches consecutive blocks after
+the most recent decoder range. The target is roughly fifteen seconds at average
+bitrate, limited to 8 MiB or one quarter of the cache, whichever is smaller.
+A paused viewer can still issue its own reads. A seek moves speculative work to
+the new position after the current request completes. A 4 GiB source
 size/transfer budget applies to one retained recording. No cache files, signed
 URLs or cookies are written to disk. Source changes and shutdown clear the cache;
 idle entries are cleared within five seconds of expiry.
@@ -412,7 +477,7 @@ There is no claim of instantaneous switching on an arbitrary connection or a
 guaranteed network-bandwidth reservation for audio. The browser requests its own
 decode buffer while picture is enabled and uses metadata-only preload when paused.
 
-`media video-cache status` reports cached, downloaded and reused bytes;
+`media video-cache status` reports cached, downloaded, prefetched and reused bytes;
 `media video-cache clear` drops retained bytes without seeking or stopping audio.
 It can cancel a pending picture read; selecting **Video** again recovers it.
 Transport resolution is reused for at most two minutes, subject to known expiry.
@@ -449,7 +514,7 @@ validates the `current` host, active recording, and exact handle before serving
 any bytes. Without the media policy entry, Chromium rejects the picture before
 the decoder can read it and might keep retrying as new windows are prepared.
 Renderer state contains no filesystem paths, provider credentials or signed URLs.
-The cache has no audio stream, so the browser cannot produce duplicate sound.
+Converted windows contain only picture. Original files may contain audio and the viewer stays muted.
 
 For finite online media, the same Mini-player offers **Download video** and
 **Download audio** while picture is active. Video is the primary action and saves

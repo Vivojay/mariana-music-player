@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
+import { KeyboardShortcuts } from './KeyboardShortcuts'
 import { LocalVideoPanel } from './LocalVideoPanel'
 import { MiniPlayerNowPlaying } from './MiniPlayerNowPlaying'
 import { projectMiniPlayerControls, type MiniPlaybackIntent } from './miniPlayerControls'
+import { projectArtworkStatus } from './discoveryProjection'
 import { projectLocalVideo } from './localVideo'
 import { projectPlaybackStatus } from './playbackProjection'
 import { readChapterSnapping, saveChapterSnapping, SNAP_CHAPTERS_KEY } from './seekPreferences'
@@ -32,8 +34,19 @@ export default function MiniPlayerApp({ videoWindow = false }: { videoWindow?: b
     const receiveSnapshot = (next: MiniPlayerSnapshot): boolean => {
       const playback = next.playback === null ? null : projectPlaybackStatus(next.playback)
       if (next.playback !== null && !playback) return false
-      const projected = { ...next, playback, video: projectLocalVideo(next.video) }
-      if (snapshotRef.current.playback?.media_id !== projected.playback?.media_id) {
+      const incoming = projectLocalVideo(next.video)
+      const previous = snapshotRef.current
+      const prior = previous.video
+      // An older picture event must not rewind the active surface or discard a fresh playhead.
+      const stale = next.ready && previous.ready && playback?.media_id && prior && incoming
+        && previous.playback?.media_id === playback.media_id && prior.media_id === playback.media_id
+        && incoming.media_id === playback.media_id && incoming.revision < prior.revision
+      const projected = {
+        ...next, playback, video: stale ? prior : incoming,
+        videoTimestamp: stale ? previous.videoTimestamp : next.videoTimestamp,
+        artwork: next.ready ? projectArtworkStatus(next.artwork) : null,
+      }
+      if (previous.ready !== projected.ready || previous.playback?.media_id !== projected.playback?.media_id) {
         controlEpoch.current += 1
         controlPendingRef.current = false
         setControlPending(false)
@@ -90,7 +103,7 @@ export default function MiniPlayerApp({ videoWindow = false }: { videoWindow?: b
 
   const requestControl = async (action: MiniPlaybackIntent) => {
     const mediaId = snapshotRef.current.playback?.media_id
-    if (!mediaId || controlPendingRef.current || (typeof action !== 'string' && action.mediaId !== mediaId)) return
+    if (!snapshotRef.current.ready || !mediaId || controlPendingRef.current || (typeof action !== 'string' && action.mediaId !== mediaId)) return
     controlPendingRef.current = true
     const epoch = controlEpoch.current
     setControlPending(true)
@@ -114,6 +127,12 @@ export default function MiniPlayerApp({ videoWindow = false }: { videoWindow?: b
       <header className="mini-player-titlebar">
         <strong>{title}</strong>
         <span className="mini-player-actions">
+          {!videoWindow && <KeyboardShortcuts actions={{
+            toggle: () => { if (controls.toggleAction) void requestControl(controls.toggleAction) },
+            previous: () => { if (controls.previousEnabled) void requestControl('previous') },
+            next: () => { if (controls.nextEnabled) void requestControl('next') },
+            mini: () => void api.showMain(),
+          }} />}
           <button type="button" onClick={() => void api.showMain()}>Show Mariana</button>
           <button type="button" aria-label={videoWindow ? 'Hide video window' : 'Hide Mini-player'} onClick={() => void api.hide()}>Hide</button>
         </span>
@@ -130,7 +149,9 @@ export default function MiniPlayerApp({ videoWindow = false }: { videoWindow?: b
       ) : <>
         {videoWindow && <p role="status">No video is ready. Open video from the terminal or the main window.</p>}
         <MiniPlayerNowPlaying status={snapshot.playback} unavailableReason={unavailableReason}
-          ready={snapshot.ready} controlPending={controlPending} onSeek={seek} />
+          ready={snapshot.ready} controlPending={controlPending} onSeek={seek}
+          snapChapters={snapChapters} hotspots={snapshot.hotspots}
+          artwork={snapshot.artwork} loadArtwork={videoWindow ? undefined : api.artworkData} />
       </>}
       <section className="mini-player-controls" aria-label={videoWindow ? 'Video window playback controls' : 'Mini-player playback controls'}>
         <button

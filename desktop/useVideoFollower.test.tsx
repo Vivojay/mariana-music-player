@@ -159,6 +159,26 @@ describe('silent authoritative-clock follower', () => {
     expect(f.play).toHaveBeenCalledTimes(1)
   })
 
+  it('resumes after disable even if a previous play never settled', async () => {
+    const f = fixture()
+    tick()
+    f.hook.rerender({ ...f.options, enabled: false })
+    f.play.mockResolvedValue(undefined)
+    f.hook.rerender(f.options)
+    tick()
+    expect(f.play).toHaveBeenCalledTimes(2)
+    await act(async () => { f.pending.reject(new Error('obsolete')) })
+    expect(f.onError).not.toHaveBeenCalled()
+  })
+
+  it('pauses the old element as soon as its ref is detached', () => {
+    const f = fixture()
+    tick()
+    f.video.current = null
+    tick()
+    expect(f.pause).toHaveBeenCalledTimes(1)
+  })
+
   it('ignores late errors from a replaced element', async () => {
     const f = fixture()
     tick()

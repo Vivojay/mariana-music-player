@@ -221,8 +221,21 @@ class RadioCatalog:
             )
 
     def seed(self) -> None:
+        from .entertainment_catalog import ENTRIES
+
+        existing = set()
         for station in CURATED_STATIONS:
             self._save(station)
+            existing.add(station.station_id)
+        # Keep the original SomaFM endpoints and include catalogue-only stations.
+        for entry in ENTRIES:
+            if (entry.native and entry.kind == "station" and entry.endpoint and entry.station_id
+                    and entry.station_id not in existing):
+                self._save(RadioStation(
+                    entry.station_id, entry.id, entry.title, entry.publisher, [entry.endpoint],
+                    homepage=entry.homepage, country=entry.region, language=entry.language, tags=[entry.category],
+                ))
+                existing.add(entry.station_id)
 
     @staticmethod
     def _from_row(row) -> RadioStation:

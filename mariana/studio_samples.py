@@ -15,6 +15,10 @@ from pathlib import Path
 from zipfile import ZIP_STORED, BadZipFile, ZipFile
 
 KINDS = {"sfx", "foley", "one-shot", "loop", "instrument-render", "wavetable"}
+MIN_RATE = 8_000
+MAX_RATE = 192_000
+CHANNEL_COUNTS = (1, 2)
+SAMPLE_WIDTHS = (1, 2, 3, 4)
 MAX_SAMPLE_BYTES = 32 * 1024 * 1024
 MAX_PACK_BYTES = 128 * 1024 * 1024
 MAX_PACK_SAMPLES = 256
@@ -61,7 +65,7 @@ def _sample(raw: bytes, name: object, kind: object, tags: object) -> Sample:
             rate = audio.getframerate()
             channels = audio.getnchannels()
             width = audio.getsampwidth()
-            if not (frames and 8_000 <= rate <= 192_000 and channels in (1, 2) and width in (1, 2, 3, 4)):
+            if not (frames and MIN_RATE <= rate <= MAX_RATE and channels in CHANNEL_COUNTS and width in SAMPLE_WIDTHS):
                 raise ValueError("Use a non-empty mono or stereo PCM WAV at 8–192 kHz.")
             bytes_per_frame = channels * width
             if frames > len(raw) // bytes_per_frame or len(audio.readframes(frames)) != frames * bytes_per_frame:

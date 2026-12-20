@@ -11,6 +11,17 @@
     return Math.max(0, Math.min(Number.isFinite(bound) ? bound : Infinity, state.position_seconds + elapsed));
   }
 
+  function pictureClock(data, currentTime, roundTripSeconds) {
+    const rate = Number.isFinite(data.rate) ? Math.max(.25, Math.min(4, data.rate)) : 1;
+    const latency = data.playing ? Math.min(.15, Math.max(0, roundTripSeconds / 2)) : 0;
+    const end = Number.isFinite(data.end) ? data.end - data.offset : Infinity;
+    const seconds = Math.max(0, Math.min(end, data.position - data.offset + latency * rate));
+    const drift = seconds - currentTime;
+    const seek = Math.abs(drift) > (data.playing ? .2 : .02);
+    const trim = !data.playing || seek || Math.abs(drift) < .04 ? 0 : Math.min(.03, Math.max(-.03, drift / 3));
+    return {seconds, seek, rate: Math.min(4, Math.max(.25, rate + trim))};
+  }
+
   function mount({byId, send, clock, streamRequest, coverRequest}) {
     const seek = byId('native-progress'), time = byId('native-clock'), name = byId('native-play-pause');
     const like = byId('native-like'), rate = byId('native-rating'), shuffle = byId('native-shuffle');
@@ -154,5 +165,5 @@
     };
   }
 
-  globalThis.MarianaPairedFlow = {mount, positionAt};
+  globalThis.MarianaPairedFlow = {mount, positionAt, pictureClock};
 })();

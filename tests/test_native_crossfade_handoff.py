@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+import requests
 
 from mariana.models import MediaCapabilities, MediaRef, MediaSource
 from mariana.playback import SAMPLE_RATE, PlaybackController, PlaybackError
@@ -49,6 +50,9 @@ class CrossfadeAudioTests(unittest.TestCase):
         self.addCleanup(worker.join)
         self.addCleanup(server.shutdown)
         self.origin = f"http://127.0.0.1:{server.server_port}/"
+        # Our WAVs are direct streams. First-use extractor discovery is tested
+        # in the resolver suite and is unrelated to the crossfade clock.
+        self.enterContext(patch("mariana.sources.is_extractor_page_url", return_value=False))
 
     def controller(self, seconds):
         controller = PlaybackController(ffmpeg_bin=shutil.which("ffmpeg"), ffprobe_bin=shutil.which("ffprobe"),
@@ -146,21 +150,32 @@ class CrossfadeAudioTests(unittest.TestCase):
         ctl.play(self.media("left.wav", False))
         entered, release = threading.Event(), threading.Event()
         failures = []
-        resolve = ctl.resolvers.resolve
+        http = ctl.resolvers.for_source(MediaSource.URL)
+        incoming = self.media("right.wav", True)
+        response = requests.Response()
+        response.status_code = 200
+        response.url = incoming.original_uri
+        response.headers.update({"Content-Type": "audio/wav", "Accept-Ranges": "bytes"})
 
-        def delayed(media):
+        def delayed(url, **_options):
+            # Hold an in-flight response. Starting a new HTTP request after Stop
+            # would put the network's own timeout inside the worker join.
+            self.assertEqual(url, incoming.original_uri)
             entered.set()
             if not release.wait(10):
                 raise TimeoutError("test synchronization")
-            return resolve(media)
+            return response
 
         def select():
             try:
-                ctl.play(self.media("right.wav", True))
+                ctl.play(incoming)
             except PlaybackError as exc:
                 failures.append(str(exc))
 
-        with patch.object(ctl.resolvers, "resolve", side_effect=delayed):
+        with (
+            patch.object(http.session, "head", side_effect=delayed) as request,
+            patch("mariana.playback.probe_media") as probe,
+        ):
             selecting = threading.Thread(target=select)
             selecting.start()
             try:
@@ -171,7 +186,10 @@ class CrossfadeAudioTests(unittest.TestCase):
                 release.set()
                 selecting.join(10)
         self.assertFalse(selecting.is_alive())
+        request.assert_called_once()
+        probe.assert_not_called()
         self.assertEqual(failures, ["Playback attempt was replaced"])
+        self.assertIsNone(ctl._pending_selection)
         np.testing.assert_array_equal(self.block(ctl, 256), 0)
 
     def test_short_outgoing_track_uses_remaining_frames(self):

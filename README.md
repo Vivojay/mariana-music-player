@@ -1,5 +1,9 @@
 # Mariana Music Player
 
+**Development branch** · [Working on dev-7](docs/DEV_7_INTEGRATION.md) · [Studio features and remaining checks](docs/EIGHT_TASKS.md)
+
+In Studio → Pulse, choose **Combine banks** to load independent Time and Volume layouts with one undo. The equivalent terminal command is `fx pulse combine 4 15`. See [command help](help.md).
+
 For the artist platform, media forwarding, paired workspaces, DJ, catalog and device milestones, see the [platform delivery ledger](docs/MEDIA_PLATFORM_PLAN.md).
 
 Mariana is a local-first command-line and Electron terminal media player for
@@ -25,7 +29,11 @@ Run `python main.py tui`, press **Ctrl+K** and select a command, or enter `tone 
 
 ## Studio follow-up
 
+Use [MIDI pads](docs/STUDIO_FX_NEXT.md) in supported browsers, adjust [paired video framing](docs/PAIRED_NEXT.md) and compare [listener and artist XP](docs/XP_NEXT.md) over seven days, thirty days or the full history. The [eight-task register](docs/EIGHT_TASKS.md) records current verification and outstanding work.
+
 For browser FLOW, open **Library** to import and filter local files. Run `web session flow` in the native player to use the CLI command catalog and browse its indexed library from a paired browser. See [studio updates and platform coverage](docs/STUDIO_NEXT.md).
+
+Standalone Flow can edit and play [Pulse banks](docs/STUDIO_FX_NEXT.md). Paired Studio includes a [service inspector](docs/PAIRED_NEXT.md), independent picture adjustments and Mixxx controls. Try a voice command without recording with `speech preview next chapter`. For the eight tasks, verification commands and remaining gaps, see [the Studio review](docs/EIGHT_TASKS.md).
 
 ## Supported environment
 

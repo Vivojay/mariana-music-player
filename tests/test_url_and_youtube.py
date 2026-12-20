@@ -103,6 +103,18 @@ def test_youtube_options_and_extract_contract(monkeypatch):
     assert captured["download"] is False
 
 
+def test_youtube_n_challenge_warnings_stay_readable(caplog):
+    logger = youtube_media._options()["logger"]
+    logger.warning('[youtube] [jsc] Error solving n challenge request using "deno" provider: TypeError\n'
+                   '    at Object.g.X (file:///private/profile/$deno$stdin.js:58:6268)')
+    logger.warning('[youtube] recording: n challenge solving failed: Some formats may be missing.')
+    logger.warning("A separate provider warning")
+    assert caplog.messages == [
+        "YouTube could not verify some formats. Other formats may still be available.",
+        "A separate provider warning",
+    ]
+
+
 def test_youtube_extract_normalizes_failures(monkeypatch):
     class FailingYDL:
         def __init__(self, _options):

@@ -1,5 +1,7 @@
 # Testing Mariana
 
+For release coverage use a clean run on the exact candidate. Keep incremental measurements separate.
+
 Install the locked development environment first:
 
 ```powershell

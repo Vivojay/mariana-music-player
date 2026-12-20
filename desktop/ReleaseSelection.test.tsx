@@ -53,7 +53,7 @@ describe('explicit release selection', () => {
   it('ends the loading state on a rejected lookup and keeps close reachable', async () => {
     const { choose } = harness({ ok: false, error: 'Lookup unavailable' })
     await act(async () => {})
-    expect(screen.getByRole('alert')).toHaveTextContent('Release lookup is unavailable')
+    expect(screen.getByRole('alert')).toHaveTextContent('Media lookup is unavailable')
     expect(screen.getByRole('region', { name: 'Release playback choices' })).toHaveAttribute('aria-busy', 'false')
     expect(screen.getByRole('status')).toHaveTextContent('No selection started; playback is unchanged')
     expect(screen.getByRole('button', { name: 'Close selection' })).toBeEnabled()

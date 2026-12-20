@@ -268,7 +268,47 @@
     } else throw Error('Provider sign-in is unavailable in this build. Save or open a public profile.');
     render();
   }
+  let recordingForm = null;
+  function recordingHandoff() {
+    const field = element('div');
+    field.className = 'account-actions';
+    const label = element('label','Open a recording outside Mariana');
+    const input = element('input');
+    input.type = 'text'; input.autocomplete = 'off'; input.maxLength = 96;
+    input.placeholder = 'Video ID or clean YouTube watch link';
+    label.append(input);
+    const result = element('div');
+    result.className = 'account-actions';
+    const reset = () => { result.textContent = ''; };
+    input.oninput = reset;
+    function prepare() {
+      reset();
+      const match = /^(?:https:\/\/(?:(?:www\.|music\.)?youtube\.com\/watch\?v=|youtu\.be\/))?([A-Za-z0-9_-]{11})$/.exec(input.value.trim());
+      if (!match) {
+        result.textContent = 'Enter one video ID or a clean HTTPS link. Remove playlist and tracking parameters.';
+        return;
+      }
+      const target = link('Open '+match[1]+' in YouTube Music','https://music.youtube.com/watch?v='+match[1]);
+      result.append(target,button('Discard',()=>{reset(); input.value=''; input.focus();}));
+      target.focus();
+    }
+    field.append(label,button('Prepare recording link',prepare));
+    const form = element('details');
+    form.append(element('summary','Listen in YouTube Music'),
+      element('p','Only the video ID is sent when you tap Open. Sign in and play in the external app or browser. Mariana receives no session or playback result.'),
+      field,result);
+    detail.append(form);
+    recordingForm = id => {
+      form.open = true;
+      input.value = id || '';
+      reset();
+      if (id) prepare();
+      else input.focus();
+      form.scrollIntoView({block:'center'});
+    };
+  }
   function render() {
+    recordingForm = null;
     const id = choose.value, definition = entries[id];
     const row = services?.find(item => item.id === id);
     const verified = row?.identity?.name || sessions.get(id)?.name;
@@ -282,6 +322,11 @@
         : 'This build offers public links for ' + definition.name + '.');
     status.className = 'account-state'; detail.append(status);
     const actions = element('div'); actions.className = 'account-actions'; detail.append(actions);
+    const androidYouTube = id === 'youtube' && location.hostname === 'app.mariana.invalid';
+    if (androidYouTube) {
+      status.textContent = 'Sign in outside Mariana. Your account stays in YouTube Music or the browser. This does not connect Mariana playback.';
+      actions.append(link('Open YouTube Music to sign in',definition.site));
+    }
     if (row?.pending) {
       pollSignIn(id);
       if (pendingLink?.id === id) actions.append(link('Continue on ' + definition.name, pendingLink.url));
@@ -313,6 +358,9 @@
     }
     if (id === 'listenbrainz' && pg) actions.append(button('Recent public listens',()=>action(id,'activity')));
     if (row?.notice) detail.append(element('p',row.notice));
+    if (id === 'youtube' && !native && location.protocol === 'https:' && window.MarianaNativeShell !== 'ios') {
+      recordingHandoff();
+    }
     const input = element('input'); input.placeholder = definition.hint; input.maxLength = 80;
     const label = element('label',definition.hint); label.append(input);
     const field = element('div'); field.className = 'account-actions';
@@ -321,19 +369,31 @@
     bookmark.append(element('summary','Optional public profile link'), field);
     detail.append(bookmark);
     const destinations = element('div'); destinations.className = 'account-actions';
-    destinations.append(link(pg ? 'Open saved profile' : 'Open ' + definition.name,pg || row?.identity?.url || definition.site));
+    if (!androidYouTube || pg) destinations.append(link(pg ? 'Open saved profile' : 'Open ' + definition.name,pg || row?.identity?.url || definition.site));
     if (pg) destinations.append(button('Remove link',()=>action(id,'unlink')));
-    detail.append(destinations);
+    if (!androidYouTube || pg) detail.append(destinations);
   }
   async function command(args=[]) {
     const [op,id,...values] = args;
     if (op === 'setup') return guided(id);
+    if (op === 'handoff') {
+      if (id !== 'youtube' || values.length > 1 || (values.length && !/^[A-Za-z0-9_-]{11}$/.test(values[0]))) {
+        throw Error('Use accounts handoff youtube with an optional 11-character video ID.');
+      }
+      choose.value=id; render();
+      if (!recordingForm) throw Error('Recording handoff requires Android or the HTTPS browser player.');
+      recordingForm(values[0]);
+      return 'Review the destination in Connections. Tap Open to play outside Mariana or discard the link.';
+    }
     if (id && !entries[id]) throw Error('Choose a service from Connections.');
     title.focus(); title.scrollIntoView({block:'start'});
     if (id) { choose.value=id; render(); }
     if (!op || op === 'list' || op === 'help') { await reload(); return 'Connections opened. Select a service to sign in or save a public profile.'; }
     if (!id) throw Error('Include a service, for example accounts connect spotify.');
-    if (op === 'open') { detail.querySelector('.account-actions:last-child a')?.focus(); return 'Choose Open in Connections.'; }
+    if (op === 'open') {
+      (detail.querySelector('.account-actions:last-child a') || detail.querySelector('.account-actions a'))?.focus();
+      return 'Choose Open in Connections.';
+    }
     await action(id,op,...values); return feedback.textContent;
   }
   for (const [id,def] of Object.entries(entries)) { const option = element('option',def.name); option.value=id; choose.append(option); }

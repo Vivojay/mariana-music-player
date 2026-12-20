@@ -64,7 +64,8 @@ def _route_main(original: bytes, name: str, rate: int) -> bytes:
         raise ValueError("Another Mixxx output already uses channels 1–2 on the Windows default device.")
     existing = [(device.get("name"), route.get("channel"), route.get("channel_count"))
                 for device in devices for route in device if _is_main(route)]
-    if config.get("api") == _WASAPI and existing == [(name, "0", "2")]:
+    if (config.get("api") == _WASAPI and existing == [(name, "0", "2")]
+            and (extra or config.get("samplerate") == str(rate))):
         return original
     config.set("api", _WASAPI)
     if not extra:
@@ -170,7 +171,8 @@ def command(arguments: list[str], *, executable=None, read=None, progress=None) 
               else "turn off device following")
     if not mixxx_setup._ask(read, f"Use {summary}, {policy}, and reopen Mixxx?"):
         return "Mixxx audio setup cancelled."
-    if mixxx_setup._mixxx_running(executable) or path.read_bytes() != original:
+    if (mixxx_setup._mixxx_running(executable) or path.read_bytes() != original
+            or (operation == "restore" and backup.read_bytes() != updated)):
         raise ValueError("Mixxx audio settings changed or Mixxx reopened. Close it and retry.")
     if operation == "repair" and not marker.is_file():
         _write(backup, original)
@@ -182,6 +184,6 @@ def command(arguments: list[str], *, executable=None, read=None, progress=None) 
         marker.unlink(missing_ok=True)
     if progress:
         progress(f"Opening Mixxx with {summary}…")
-    subprocess.Popen([str(executable)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return ("Mixxx opened with the saved output settings. Load a track to test playback. "
             "Use dj mixxx audio status to inspect the route or dj mixxx audio restore to undo the repair.")

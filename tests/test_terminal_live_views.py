@@ -33,6 +33,9 @@ def views(monkeypatch):
                 dialog = host.dialog
                 if dialog and dialog is not previous:
                     return dialog
+                if job.done():
+                    job.result()  # Surface worker exceptions instead of reporting a mount timeout.
+                    pytest.fail("command ended before mounting its view")
                 changed.wait(.02)
                 changed.clear()
             pytest.fail("command did not mount its view")
@@ -53,7 +56,7 @@ def key(dialog, text):
 
 def test_live_captions_render_and_stop_without_blocking_the_parent_event_loop(views):
     stop_threads = []
-    take = SimpleNamespace(engine=object(), lock=threading.RLock(), cues=[(0, 1, "Jay", "Verse one")],
+    take = SimpleNamespace(engine=object(), buffer=None, lock=threading.RLock(), cues=[(0, 1, "Jay", "Verse one")],
                            partial="Chorus", status=lambda: "Mic on", stop=lambda: stop_threads.append(threading.get_ident()))
     with views(show_live, take, {}) as (job, _, wait):
         dialog = wait()

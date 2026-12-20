@@ -21,6 +21,41 @@ from mariana.models import (
 from mariana.sources import FailureCode, MediaFailure
 
 
+def test_boosted_player_volume_requires_default_no_confirmation(monkeypatch):
+    from unittest.mock import Mock
+
+    device = Mock()
+    monkeypatch.setattr(main, "vas", SimpleNamespace(player=device))
+    monkeypatch.setattr(main, "cached_volume", .3)
+    monkeypatch.setattr(main, "visible", True)
+    monkeypatch.setattr(main, "IPrint", Mock())
+    monkeypatch.setattr(main, "DESKTOP_CONTROL", SimpleNamespace(enabled=False))
+    read = Mock(side_effect=["", "yes", "yes"])
+    monkeypatch.setattr("builtins.input", read)
+    for args in (["101"], ["101", "--yes"], ["201"], ["1.5"]):
+        with pytest.raises(ValueError):
+            main.player_volume_command(args)
+    with monkeypatch.context() as scoped:
+        scoped.setattr(main.paired_picture, "browser", lambda: object())
+        with pytest.raises(ValueError):
+            main.player_volume_command(["140"], native_terminal=True)
+    read.assert_not_called()
+    assert main.player_volume_command(["175"], native_terminal=True) == .3
+    assert "(y/N)" in read.call_args.args[0]
+    device.audio_set_volume.assert_not_called()
+    assert main.player_volume_command(["200"], native_terminal=True) == 2
+    device.audio_set_volume.assert_called_once_with(200)
+    device.audio_set_volume.return_value = -1
+    with pytest.raises(ValueError):
+        main.player_volume_command(["130"], native_terminal=True)
+    assert main.cached_volume == 2
+    device.audio_set_volume.side_effect = ValueError("private device information")
+    with pytest.raises(ValueError) as refusal:
+        main.player_volume_command(["50"])
+    assert "private" not in str(refusal.value)
+    assert main.cached_volume == 2
+
+
 def test_ordered_set_flatten_and_search_helpers(monkeypatch):
     assert main.OrderedSet([1, 2, 1, 3, 2]) == [1, 2, 3]
     assert list(main.flatten([1, [2, (3, 4)], "text"])) == [1, 2, 3, 4, "text"]

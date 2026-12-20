@@ -12,10 +12,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from . import studio_jobs
 from .paths import runtime_paths
 from .toolchain import ToolchainError, ToolchainManager, platform_key
 
 _RELEASE_ROOT = "https://github.com/Vivojay/mariana-music-player/releases/download/"
+_CONNECTED = "Connected to Mariana Decks."
 
 
 @dataclass(frozen=True)
@@ -81,7 +83,11 @@ def installed() -> Path | None:
     for folder in folders:
         if (folder / "mariana-decks.json").is_file() and (folder / "mixxx.exe").is_file():
             return folder / "mixxx.exe"
-    executable = ToolchainManager(paths=_paths()).resolve("decks")
+    manager = ToolchainManager(paths=_paths())
+    try:
+        executable = manager.resolve("decks")
+    finally:
+        manager.session.close()
     return Path(executable) if executable else None
 
 
@@ -110,6 +116,9 @@ def install(read, progress) -> Path | None:
             destination = manager.install("win32-x64")
         except (OSError, ToolchainError) as error:
             raise ValueError(f"Mariana Decks installation failed: {error}") from error
+        finally:
+            if hasattr(manager, "session"):
+                manager.session.close()
     return destination / "mixxx.exe"
 
 _launch_lock = threading.Lock()
@@ -117,12 +126,22 @@ _pending = None
 
 
 def require_companion() -> Path:
+    studio_jobs.mixxx.checkpoint()
     executable = installed()
     if executable is None and sys.platform == "win32" and not getattr(sys, "frozen", False):
         script = runtime_paths().resource("tools", "decks", "stage.py")
         if script.is_file() and platform_key() == "win32-x64":
+            if threading.current_thread() is not studio_jobs.mixxx.thread:
+                studio_jobs.mixxx.start(require_companion, grace=0, cancellable=True)
+                raise ValueError("Decks setup is running. Check dj mixxx jobs and retry when ready.")
             try:
-                subprocess.run([sys.executable, str(script)], check=True)
+                studio_jobs.mixxx.checkpoint()
+                studio_jobs.mixxx.phase("stage")
+                subprocess.run([sys.executable, str(script)], check=True, stdin=subprocess.DEVNULL,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=900)
+                studio_jobs.mixxx.checkpoint()
+            except subprocess.TimeoutExpired:
+                raise ValueError("Decks staging timed out. Check the staged build before retrying.") from None
             except subprocess.CalledProcessError as error:
                 raise ValueError("Could not stage Mariana Decks. Sign in with gh auth login, or pass the "
                                  "original Actions ZIP to python tools/decks/stage.py --archive FILE.") from error
@@ -133,6 +152,13 @@ def require_companion() -> Path:
     return executable
 
 
+def ensure_ready() -> None:
+    """Only perform a live command if the bridge responds within the job grace period."""
+    # Never put transport, recording, or file selections in a deferred command queue.
+    if studio_jobs.mixxx.start(connect) != _CONNECTED:
+        raise ValueError("Decks setup is running in the background. Check dj mixxx jobs, then repeat the command.")
+
+
 def connect(sources=(), progress=None) -> str:
     """Attach to the native bridge or launch the bundled companion on the first DJ action."""
     from .mixxx_audio import prepare_followed_launch
@@ -141,7 +167,10 @@ def connect(sources=(), progress=None) -> str:
     from .mixxx_setup import _mixxx_running
 
     global _pending
+    studio_jobs.mixxx.checkpoint()
+    studio_jobs.mixxx.phase("connect")
     with _launch_lock:
+        studio_jobs.mixxx.checkpoint()
         try:
             state()
         except ValueError:
@@ -149,23 +178,30 @@ def connect(sources=(), progress=None) -> str:
         else:
             if sources:
                 raise ValueError("Mariana Decks is already open. Use dj mixxx load to choose the destination deck.")
-            return "Connected to Mariana Decks."
+            return _CONNECTED
         executable = require_companion()
+        if sources and _pending is not None and _pending.poll() is None:
+            raise ValueError("Mariana Decks is starting. Use dj mixxx load after it connects.")
         if _pending is None or _pending.poll() is not None:
             if _mixxx_running(executable):
                 raise ValueError("A Mixxx process is open without a responding Mariana Decks bridge. "
                                  "Finish its setup or close it before opening Mariana Decks.")
+            studio_jobs.mixxx.checkpoint()
+            studio_jobs.mixxx.phase("launch")
             enable()
             notice = prepare_followed_launch(executable)
             if notice and progress:
                 progress(notice)
+            studio_jobs.mixxx.checkpoint()
             _pending = subprocess.Popen([str(executable), *map(str, sources)], stdin=subprocess.DEVNULL,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        studio_jobs.mixxx.phase("connect")
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
+            studio_jobs.mixxx.checkpoint()
             try:
                 state()
-                return "Connected to Mariana Decks."
+                return _CONNECTED
             except ValueError:
                 if _pending.poll() is not None:
                     raise ValueError("Mariana Decks exited before its native bridge became ready.") from None

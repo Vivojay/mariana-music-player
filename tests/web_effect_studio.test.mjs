@@ -141,3 +141,43 @@ test('vocal settings use the right layer and retain readable choices through sav
   assert.ok(!('tune_notes' in JSON.parse(stored['mariana.fx.vocal']).layers[1].rack));
   assert.match(await studio.command(['controls']),/formant: -12–12 st/);
 });
+
+test('stereo controls and soft knee transfer work across processing boundaries',()=>{
+  const signal=new Float32Array(18000).fill(.75)
+  assert.ok(render({center_cancel:100},signal).result.every(x=>x===0))
+  assert.ok(render({balance:100},signal).result.every(x=>x===0))
+  const rack={auto_pan:100,pan_rate:1}
+  const pan=render(rack,signal).result
+  assert.deepEqual(pan,render(rack,signal,73).result)
+  assert.equal(pan[0],.75)
+  assert.ok(Math.abs(pan[12000])<1e-7)
+  const samples=Float32Array.of(-.75,-.125,0,.125,.75)
+  const clipped=render({soft_clip:50},samples).result
+  assert.equal(clipped[0],-clipped[4])
+  assert.equal(clipped[1],samples[1])
+  assert.ok(Math.abs(clipped[4]-(.5+.5*Math.tanh(.5)))<1e-6)
+})
+
+test('multiband crossover, solo reconstruction and native compressor reference samples',()=>{
+  const data=Float32Array.from({length:8192},(_,i)=>
+    .5*Math.sin(2*Math.PI*i*110/48000)+.2*Math.cos(2*Math.PI*i*5300/48000))
+  const flat={multiband:100,low_ratio:1,mid_ratio:1,high_ratio:1}
+  const bypass=render({low_split:225,high_trim:3,band_monitor:1},data)
+  assert.equal(bypass.p.stages.length,0)
+  assert.deepEqual(bypass.result,data)
+  assert.deepEqual(render(flat,data).result,data)
+  const parts=[1,2,3].map(band_monitor=>render({...flat,band_monitor},data).result)
+  assert.ok(data.every((value,i)=>Math.abs(parts.reduce((sum,p)=>sum+p[i],0)-value)<1e-7))
+  const rack={multiband:77,low_threshold:-27,mid_trim:1.75,high_ratio:4,low_split:180,high_split:4700}
+  const {result,p}=render(rack,data)
+  assert.deepEqual(result,render(rack,data,113).result)
+  // Native EffectProcessor at 48 kHz for this exact two-tone stereo fixture.
+  const reference=[.21499376,.18079038,.29144919,.58237588,.51352501,.23190904,-.14409587,-.07013325,-.48318681]
+  for(const [n,i] of [0,1,48,127,128,513,2047,4098,8191].entries())
+    assert.ok(Math.abs(result[i]-reference[n])<1e-6)
+  const reductions=p.port.messages.at(-1).meters[0][4]
+  assert.equal(reductions.length,3)
+  assert.ok(reductions[0]>0)
+  p.port.onmessage({data:'reset'})
+  assert.ok(p.stages[0].stage.multiband.reduction.every(x=>x===0))
+})

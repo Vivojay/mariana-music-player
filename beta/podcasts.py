@@ -1,6 +1,5 @@
 import hashlib
 import json
-import os
 from datetime import datetime as dt
 from pathlib import Path
 
@@ -66,6 +65,8 @@ vendors = {
 
 # Hosting platforms do not require separate feed implementations or duplicate programmes.
 vendors.update(PODCAST_ALIASES)
+# Freeze the built-in names before any profile or extension can register local feeds.
+BUILTIN_ALIASES = tuple(sorted(vendors))
 
 # Older caches for this alias may contain Storytime episodes under the wrong
 # programme name. Revalidate them once; never rebind those episode identities.
@@ -119,6 +120,25 @@ def refresh_podcast_data(rss_link, output_file, cached=None):
 
     return podcasts_raw
 
+def _read_catalogue_cache(path, vendor, expected):
+    """Reject unbound corrected feeds and malformed episodes before reusing validators."""
+    try:
+        with open(path, encoding="utf-8") as fp:
+            saved = json.load(fp)
+    except (OSError, UnicodeError, ValueError, RecursionError):
+        return None
+    if not isinstance(saved, dict):
+        return None
+    if saved.get("feed_identity", expected) != expected:
+        return None
+    if vendor in _CORRECTED_FEED_VENDORS and not saved.get("feed_identity"):
+        return None
+    episodes = saved.get("podcasts_raw")
+    if not isinstance(episodes, list) or any(not isinstance(row, dict) for row in episodes):
+        return None
+    return saved
+
+
 def get_latest_podbean_data(vendor = '', rss_link = None):
     global saved_podcast_data, last_podcast_data_write_date
     current_date = dt.today().date()
@@ -135,49 +155,24 @@ def get_latest_podbean_data(vendor = '', rss_link = None):
         output_file = f'data/podbean_{vendor}.json'
         expected_feed_identity = _feed_cache_identity(rss_link)
 
-        if os.path.isfile(output_file):
-            with open(output_file, encoding='utf-8') as fp:
-                try: saved_podcast_data = json.load(fp)
-                except json.decoder.JSONDecodeError: pass
-
-                if saved_podcast_data and (
-                    saved_podcast_data.get("feed_identity", expected_feed_identity) != expected_feed_identity
-                    or (vendor in _CORRECTED_FEED_VENDORS and not saved_podcast_data.get("feed_identity"))
-                ):
-                    saved_podcast_data = None
-
-                try: last_podcast_data_write_date = dt.strptime(saved_podcast_data['last_write_date'], '%d-%m-%Y').date()
-                except Exception: pass
-
-                # Saved data exists and was successfully loaded
-                if saved_podcast_data:
-                    if (
-                           (last_podcast_data_write_date is not None and \
-                            last_podcast_data_write_date < current_date) or not \
-                            last_podcast_data_write_date
-                        ):
-                        # If a write date exists and it's older than today, or if it doesn't exist, refresh the data
-                        try:
-                            podcasts_raw = refresh_podcast_data(
-                                rss_link=rss_link,
-                                output_file=output_file,
-                                cached=saved_podcast_data,
-                            )
-                        except (requests.RequestException, ValueError):
-                            podcasts_raw = saved_podcast_data['podcasts_raw']
-                    else:
-                        # Load existing data, because it is already up to date
-                        podcasts_raw = saved_podcast_data['podcasts_raw']
-                else:
-                    # Data is corrupt/incomplete, refresh the data
-                    podcasts_raw = refresh_podcast_data(rss_link=rss_link, output_file=output_file)
-        else:
-            # No data exists, refresh the data
+        saved_podcast_data = _read_catalogue_cache(output_file, vendor, expected_feed_identity)
+        if saved_podcast_data is None:
             podcasts_raw = refresh_podcast_data(rss_link=rss_link, output_file=output_file)
+        else:
+            try:
+                last_podcast_data_write_date = dt.strptime(saved_podcast_data["last_write_date"], "%d-%m-%Y").date()
+            except (KeyError, TypeError, ValueError):
+                last_podcast_data_write_date = None
+            podcasts_raw = saved_podcast_data["podcasts_raw"]
+            if last_podcast_data_write_date != current_date:
+                try:
+                    podcasts_raw = refresh_podcast_data(
+                        rss_link=rss_link, output_file=output_file, cached=saved_podcast_data,
+                    )
+                except (requests.RequestException, ValueError):
+                    # Only a validated cache for this same programme can support offline fallback.
+                    pass
 
-
-
-    # podcast_urls = [pod.get('enclosure_url') for pod in podcasts_raw]
     podcasts = []
     for pod in podcasts_raw:
         identity = podcast_episode_identity(

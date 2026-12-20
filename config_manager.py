@@ -59,12 +59,16 @@ def load_user_settings(
     settings_path = settings_path or runtime_paths().settings
     defaults_path = defaults_path or runtime_paths().settings_defaults
     with defaults_path.open(encoding="utf-8") as stream:
-        defaults = yaml.load(stream) or {}
+        defaults = yaml.load(stream)
+    if defaults is None:
+        defaults = {}
     if not isinstance(defaults, dict):
         raise ValueError(f"Default settings must contain a mapping: {defaults_path}")
     if settings_path.exists():
         with settings_path.open(encoding="utf-8") as stream:
-            current = yaml.load(stream) or {}
+            current = yaml.load(stream)
+        if current is None:
+            current = {}
     else:
         current = {}
     if not isinstance(current, dict):

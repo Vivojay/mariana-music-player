@@ -77,6 +77,8 @@ def pinned_tls_context(protocol: int) -> ssl.SSLContext:
                 module = ModuleType(name)
                 module.__package__ = "mariana"
                 module.__loader__ = loader
+                if spec is not None and spec.has_location and spec.origin:
+                    module.__file__ = spec.origin
                 module.__spec__ = importlib.util.spec_from_loader(name, loader)
                 # Enum conversion in ssl requires its own registered namespace.
                 sys.modules[name] = module

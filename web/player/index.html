@@ -7,6 +7,9 @@
 <script defer src="recording-canvas.js"></script>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="player.css">
+<link rel="stylesheet" href="studio-desk.css">
+<script defer src="studio-desk.js"></script>
+<script defer src="portable-pulse.js"></script>
 <link rel="stylesheet" href="editorial-home.css"><link rel="stylesheet" href="publisher-viewer.css">
 <link rel="stylesheet" href="terminal-xterm.css"><link rel="stylesheet" href="terminal-chrome.css">
 <script defer src="terminal-xterm.js"></script><script defer src="terminal-transcript.js"></script>
@@ -202,6 +205,9 @@
 <button type="button" id="fx-replace">Apply preset</button><button type="button" id="fx-add">Add layer</button>
 <button type="button" id="fx-mic">Toggle headphone mic monitor</button></div>
 <ol id="fx-layers" aria-label="Effect layers in playback order"></ol>
+<details id="fx-pulse"><summary>Pulse · Time and volume banks</summary>
+<p>Pulse runs after the effects rack for local files. Choose pads, then enable Pulse to hear them.</p>
+<div id="fx-pulse-panel"></div></details>
 <div class="controls"><label>Rack name <input id="fx-rack-name" maxlength="40" autocomplete="off"></label>
 <button type="button" id="fx-save">Save rack</button><button type="button" id="fx-load">Load rack</button></div>
 <p id="fx-note" role="status">Local file FX: dry · microphone: off</p>

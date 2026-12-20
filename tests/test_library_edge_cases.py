@@ -107,12 +107,27 @@ def test_sync_empty_roots_and_walk_entry_errors(monkeypatch, tmp_path):
 
 
 def test_scan_skips_root_removed_from_library_file(monkeypatch, tmp_path):
-    database, catalog = make_catalog(tmp_path)
+    root = tmp_path / "music"
+    root.mkdir()
+    song = root / "still-here.mp3"
+    song.write_bytes(b"track")
+    database, catalog = make_catalog(tmp_path, root)
     try:
-        monkeypatch.setattr(catalog, "sync_roots", lambda: [{"error": "removed from lib.lib"}])
-        result = catalog.scan("changed")
-        assert result.discovered == 0
-        assert result.changed == 0
+        assert catalog.scan().discovered == 1
+        library_id = catalog.info(str(song))["library_id"]
+        catalog.library_file.write_text("# empty\n", encoding="utf-8")
+        with monkeypatch.context() as check:
+            check.setattr(catalog, "_walk", lambda *_: pytest.fail("walked a removed root"))
+            for _ in range(2):
+                result = catalog.scan("changed")
+                assert result.discovered == result.changed == result.unavailable_roots == 0
+                assert catalog.paths() == []
+                assert catalog.paths(include_missing=True) == [str(song.resolve())]
+                assert catalog.info(library_id)["state"] == "missing"
+        catalog.library_file.write_text(f"{root}\n", encoding="utf-8")
+        assert catalog.scan().discovered == 1
+        assert catalog.info(str(song))["library_id"] == library_id
+        assert catalog.info(library_id)["state"] == "available"
     finally:
         database.close()
 
@@ -247,6 +262,60 @@ def test_probe_extracts_embedded_data_and_handles_bad_duration(monkeypatch, tmp_
         assert info["metadata"]["artwork_embedded"] is True
         assert info["metadata"]["duration"] is None
         assert info["metadata"]["genre"] == "Rock; Alt"
+    finally:
+        database.close()
+
+
+@pytest.mark.parametrize("native", [
+    {"TIT2": SimpleNamespace(text=["दिल की धुन"]), "TPE1": SimpleNamespace(text=["Other artist"])},
+    {"©nam": ["दिल की धुन"], "©ART": ["Other artist"]},
+    {"TITLE": ["", "दिल की धुन"], "ARTIST": ["Other artist"]},
+])
+def test_probe_recovers_missing_native_title_without_overwriting_ffprobe(monkeypatch, tmp_path, native):
+    root = tmp_path / "music"
+    root.mkdir()
+    (root / "track.mp3").touch()
+    database, library = make_catalog(tmp_path, root)
+    payload = {
+        "format": {"tags": {"artist": "Original artist", "genre": "Jazz"}},
+        "streams": [{"codec_type": "audio", "tags": {"title": " ", "artist": "", "genre": "Rock"}}],
+    }
+    tags = {**native, "album": ["https://example.test/image?token=private"], "covr": [b"picture"]}
+    monkeypatch.setattr(library, "_ffprobe_payload", lambda _job: payload)
+    monkeypatch.setattr(library_module, "MutagenFile", lambda *_args, **_kwargs: SimpleNamespace(tags=tags))
+    try:
+        library.scan("full")
+        assert library.process_jobs("probe") == 1
+        assert library.errors() == []
+        info = library.info("1")["metadata"]
+        assert info["metadata_reader"] == "ffprobe"
+        assert info["title"] == "दिल की धुन"
+        assert info["artist"] == "Original artist"
+        assert info["genre"] == "Rock"
+        assert info["album"] is None
+        assert info["artwork_embedded"]
+        assert "private" not in json.dumps(info)
+    finally:
+        database.close()
+
+
+def test_probe_keeps_ffprobe_output_if_optional_native_tags_break(monkeypatch, tmp_path):
+    class BrokenTags:
+        def items(self):
+            raise ValueError("damaged tag data")
+
+    root = tmp_path / "music"
+    root.mkdir()
+    (root / "track.mp3").touch()
+    database, library = make_catalog(tmp_path, root)
+    payload = {"format": {"tags": {"title": "Original title"}}}
+    monkeypatch.setattr(library, "_ffprobe_payload", lambda _job: payload)
+    monkeypatch.setattr(library_module, "MutagenFile", lambda *_args, **_kwargs: SimpleNamespace(tags=BrokenTags()))
+    try:
+        library.scan("full")
+        assert library.process_jobs("probe") == 1
+        assert library.errors() == []
+        assert library.info("1")["metadata"]["title"] == "Original title"
     finally:
         database.close()
 

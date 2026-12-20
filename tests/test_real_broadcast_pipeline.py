@@ -57,6 +57,25 @@ def dechunk(payload: bytes) -> bytes:
     return bytes(output)
 
 
+class ObservedRing(ProgramRing):
+    """Observe the real feed loop without changing the audio or pacing it."""
+
+    def __init__(self, expected_bytes):
+        super().__init__()
+        self.remaining = expected_bytes
+        self.fed = threading.Event()
+
+    def read(self, timeout=0.25):
+        # The feed loop reads again only after writing the previous block to FFmpeg.
+        # Count only ring data. The encoder produces its own keepalive silence.
+        if self.remaining == 0:
+            self.fed.set()
+        payload = super().read(timeout)
+        if payload is not None:
+            self.remaining -= len(payload)
+        return payload
+
+
 @pytest.mark.parametrize(("codec", "suffix"), [("opus", ".ogg"), ("mp3", ".mp3")])
 def test_real_broadcast_encodes_decodable_normalized_program_mix(tmp_path, codec, suffix):
     ffmpeg, ffprobe = tool("ffmpeg"), tool("ffprobe")
@@ -89,25 +108,30 @@ def test_real_broadcast_encodes_decodable_normalized_program_mix(tmp_path, codec
         "local", f"http://127.0.0.1:{port}", f"/test{suffix}", codec=codec, bitrate_kbps=128
     )
     broadcaster = IcecastBroadcaster({"local": profile}, ffmpeg_bin=ffmpeg, credentials=Credentials())
-    broadcaster.start("local")
-    # The broadcaster's own connection timeout is ten seconds. Leave enough
-    # headroom for a loaded CI runner to publish the terminal state afterward.
-    deadline = time.monotonic() + 15
-    while broadcaster.snapshot().state != BroadcastState.LIVE and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert broadcaster.snapshot().state == BroadcastState.LIVE, broadcaster.snapshot().error
-
     frames = np.arange(48_000, dtype=np.float32)
     tone = (0.2 * np.sin(2 * np.pi * 440 * frames / 48_000)).astype(np.float32)
     stereo = np.column_stack((tone, tone))
-    # Queue the complete one-second fixture in one offer. Sleeping between
-    # blocks at the encoder's keepalive timeout can inject silence into the
-    # tone on a loaded runner and turn this codec check into a scheduler test.
-    # ProgramRing splits the signal into bounded blocks without changing PCM.
-    broadcaster.offer(stereo, len(stereo))
-    assert broadcaster.snapshot().dropped_blocks == 0
-    time.sleep(0.5)
-    broadcaster.stop()
+    ring = ObservedRing(stereo.nbytes)
+    broadcaster.ring = ring
+    try:
+        broadcaster.start("local")
+        # The broadcaster's own connection timeout is ten seconds. Leave enough
+        # headroom for a loaded CI runner to publish the terminal state afterward.
+        deadline = time.monotonic() + 15
+        while broadcaster.snapshot().state != BroadcastState.LIVE and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert broadcaster.snapshot().state == BroadcastState.LIVE, broadcaster.snapshot().error
+
+        # Queue the complete one-second fixture in one offer. Sleeping between
+        # blocks at the encoder's keepalive timeout can inject silence into the
+        # tone on a loaded runner and turn this codec check into a scheduler test.
+        # ProgramRing splits the signal into bounded blocks without changing PCM.
+        broadcaster.offer(stereo, len(stereo))
+        assert broadcaster.snapshot().dropped_blocks == 0
+        assert ring.fed.wait(8), f"Encoder did not finish the test input ({ring.remaining} bytes pending)"
+        assert broadcaster.snapshot().dropped_blocks == 0
+    finally:
+        broadcaster.stop()
     thread.join(10)
     assert not thread.is_alive()
     assert b"test-password" not in captured["headers"]

@@ -185,3 +185,45 @@ def test_desktop_seek_sanitizes_controller_failures(desktop_playback):
     assert main._desktop_control_request(
         'playback.seek', {'media_id': 'track-1', 'target_seconds': 10}
     ) == {'ok': False, 'error': 'Could not seek playback'}
+
+
+def test_desktop_download_is_typed_current_media_bound_and_republishes(desktop_playback, monkeypatch):
+    media, _state, emitted, _controller = desktop_playback
+    started = []
+    downloads = SimpleNamespace(
+        start=lambda selected, output_format: started.append((selected, output_format)),
+        status=lambda: [{
+            'job_id': 'a' * 32, 'media_id': media.stable_id, 'state': 'queued', 'format': 'mp4',
+            'progress': 0.0, 'downloaded_bytes': None, 'total_bytes': None,
+            'speed_bytes_per_second': None, 'eta_seconds': None, 'error': None,
+        }],
+    )
+    monkeypatch.setattr(main, 'DESKTOP_DOWNLOADS', downloads)
+
+    assert main._desktop_control_request('download.current', {
+        'media_id': media.stable_id, 'format': 'mp4',
+    }) == {'ok': True}
+    assert main._desktop_control_request('download.status', {}) == {'ok': True}
+    assert started == [(media, 'mp4')]
+    assert [event for event, _payload in emitted] == ['desktop-download', 'desktop-download']
+
+
+def test_desktop_download_rejects_stale_invalid_and_ineligible_media(desktop_playback, monkeypatch):
+    media, _state, _emitted, _controller = desktop_playback
+
+    def start(*_args):
+        pytest.fail('unsafe download started')
+
+    monkeypatch.setattr(main, 'DESKTOP_DOWNLOADS', SimpleNamespace(start=start, status=list))
+
+    assert not main._desktop_control_request('download.current', {
+        'media_id': 'stale', 'format': 'mp4',
+    })['ok']
+    assert not main._desktop_control_request('download.current', {
+        'media_id': media.stable_id, 'format': 'wav',
+    })['ok']
+    assert not main._desktop_control_request('download.status', {'unexpected': True})['ok']
+    media.capabilities.downloadable = False
+    assert main._desktop_control_request('download.current', {
+        'media_id': media.stable_id, 'format': 'mp3',
+    }) == {'ok': False, 'error': 'The active media is not downloadable'}

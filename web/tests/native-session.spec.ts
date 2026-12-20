@@ -24,9 +24,9 @@ test('pairs, runs a command, receives terminal actions, and restores review', as
   const server = createServer((req, res) => {
     if (req.method === 'GET') {
       const path = new URL(req.url || '/', origin).pathname;
-      const assets = ['companion.js','companion.css','companion-flow.js','companion-console.js','companion-console.css',
+      const assets = ['companion.js','companion.css','companion-flow.js','video-filters.js','companion-console.js','companion-console.css',
         'companion-collections.js','companion-collections.css','companion-home.js','companion-home.css',
-        'platform.js','player.css','command-input.js','command-input.css'];
+        'platform.js','player.css','command-input.js','command-input.css','library-view.js','library-view.css'];
       const file = path === '/' ? 'companion.html' : assets.includes(path.slice(1)) ? path.slice(1) : null;
       if (!file) { res.writeHead(404).end(); return; }
       const mime = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html';

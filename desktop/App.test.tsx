@@ -21,6 +21,7 @@ const closeApp = vi.fn(async () => undefined)
 const showMiniPlayer = vi.fn(async () => undefined)
 const toggleFavorite = vi.fn(async (): Promise<FavoriteToggleResult> => ({ ok: true }))
 const seek = vi.fn(async (): Promise<SeekResult> => ({ ok: true }))
+const applyTheme = vi.fn(async (args: string[]) => ({ ok: true, palette: { name: args[0], colors: {} } }))
 const homepageOpen = vi.fn(async () => ({ ok: true }))
 const homepageRefresh = vi.fn(async () => ({ ok: true }))
 const homepageConfigure = vi.fn(async () => ({ ok: true }))
@@ -50,7 +51,8 @@ const safeCommandCatalog: CommandCatalogResult = {
   },
 }
 const commandCatalog = vi.fn(async (): Promise<CommandCatalogResult> => safeCommandCatalog)
-let backendEvent: ((event: BackendEvent) => void) | undefined
+const listeners = new Set<(event: BackendEvent) => void>()
+const backendEvent = (event: BackendEvent) => { for (const listener of [...listeners]) listener(event) }
 let updateEvent: ((event: { state: string; version?: string; safeToInstall?: boolean; percent?: number }) => void) | undefined
 let exitEvent: ((event: { code: number; intentional: boolean }) => void) | undefined
 let backendSnapshot: BackendSnapshot
@@ -94,6 +96,7 @@ beforeEach(() => {
   showMiniPlayer.mockClear()
   toggleFavorite.mockClear()
   toggleFavorite.mockResolvedValue({ ok: true })
+  applyTheme.mockClear()
   homepageOpen.mockClear()
   homepageRefresh.mockClear()
   homepageConfigure.mockClear()
@@ -101,7 +104,7 @@ beforeEach(() => {
   seek.mockResolvedValue({ ok: true })
   commandCatalog.mockReset()
   commandCatalog.mockResolvedValue(safeCommandCatalog)
-  backendEvent = undefined
+  listeners.clear()
   updateEvent = undefined
   exitEvent = undefined
   backendSnapshot = {
@@ -122,8 +125,12 @@ beforeEach(() => {
         commandCatalog,
         toggleFavorite,
         seek,
-        homepageOpen, homepageRefresh, homepageConfigure,
-        onEvent: (callback: typeof backendEvent) => { backendEvent = callback; return () => {} },
+        applyTheme, homepageOpen, homepageRefresh, homepageConfigure,
+        onEvent: (callback: typeof backendEvent) => {
+          listeners.add(callback)
+          return () => { listeners.delete(callback) }
+        },
+        lyricsStatus: async () => ({ ok: true }),
       },
       updates: { check, install, onState: (callback: typeof updateEvent) => { updateEvent = callback; return () => {} } },
       app: { close: closeApp, showMiniPlayer },
@@ -139,35 +146,39 @@ describe('Mariana desktop shell', () => {
   it('opens Home from the existing startup preference and does not reopen on a passive update', async () => {
     backendSnapshot.homepage = offlineHome
     render(<App />)
-    const home = await screen.findByRole('dialog', { name: 'Mariana home' })
-    expect(within(home).getByText('Music, art, and culture')).toBeVisible()
+    const home = await screen.findByRole('region', { name: 'Mariana Flow' })
+    expect(within(home).getByRole('heading', { name: 'Mariana Home' })).toBeVisible()
+    await within(home).findByRole('button', { name: 'Enable online discovery' })
     expect(within(home).getByRole('button', { name: 'Refresh' })).toBeDisabled()
     fireEvent.click(within(home).getByRole('button', { name: 'Settings' }))
     fireEvent.click(within(home).getByRole('checkbox', { name: 'Enable online discovery' }))
     await waitFor(() => expect(homepageConfigure).toHaveBeenCalledWith('online', true))
-    fireEvent.keyDown(home, { key: 'Escape' })
+    fireEvent.click(within(home).getByRole('button', { name: 'Commands' }))
     act(() => backendEvent?.({ event: 'homepage', timestamp: Date.now(), payload: offlineHome }))
-    expect(screen.queryByRole('dialog', { name: 'Mariana home' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Mariana Flow' })).not.toBeInTheDocument()
   })
 
   it('honors startup off and opens Home on the explicit native event', async () => {
     const manual = { ...offlineHome, show_on_startup: false, online_enabled: true, state: 'ready' as const }
     backendSnapshot.homepage = manual
     render(<App />)
-    const open = screen.getByRole('button', { name: /^Home$/ })
-    await waitFor(() => expect(open).toBeEnabled())
-    expect(screen.queryByRole('dialog', { name: 'Mariana home' })).not.toBeInTheDocument()
+    const open = screen.getByRole('button', { name: 'Flow' })
+    await waitFor(() => expect(open).toHaveAttribute('aria-pressed', 'false'))
+    expect(screen.queryByRole('region', { name: 'Mariana Flow' })).not.toBeInTheDocument()
     fireEvent.click(open)
-    await waitFor(() => expect(homepageOpen).toHaveBeenCalledTimes(1))
+    expect(open).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('region', { name: 'Mariana Flow' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Console' }))
+    expect(open).toHaveAttribute('aria-pressed', 'false')
     act(() => backendEvent?.({ event: 'homepage', timestamp: Date.now(), payload: { ...manual, open_requested: true } }))
-    const home = await screen.findByRole('dialog', { name: 'Mariana home' })
+    const home = await screen.findByRole('region', { name: 'Mariana Flow' })
     fireEvent.click(within(home).getByRole('button', { name: 'Refresh' }))
     await waitFor(() => expect(homepageRefresh).toHaveBeenCalledTimes(1))
   })
 
   it('renders display-only command suggestions from the typed catalog boundary', async () => {
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.focus(input)
     await waitFor(() => expect(commandCatalog).toHaveBeenCalledWith({ includeCompatibility: true }))
@@ -188,13 +199,13 @@ describe('Mariana desktop shell', () => {
     ])
     expect(options.map((option) => option.getAttribute('aria-selected'))).toEqual(['true', 'false', 'false'])
     expect(input).toHaveAttribute('aria-activedescendant', options[0].id)
-    expect(screen.getByRole('status')).toHaveTextContent('3 command suggestions. Enter selects without running.')
+    expect(within(input.closest('header')!).getByRole('status')).toHaveTextContent('3 command suggestions. Enter runs your command. Tab completes.')
     expect(write).not.toHaveBeenCalled()
   })
 
   it('accepts a keyboard selection into the controlled field without executing or injecting terminal text', async () => {
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.change(input, { target: { value: 'pla' } })
     const listbox = screen.getByRole('listbox', { name: 'Available commands' })
@@ -209,7 +220,7 @@ describe('Mariana desktop shell', () => {
     expect(input).toHaveAttribute('aria-activedescendant', options[0].id)
     fireEvent.keyDown(input, { key: 'ArrowDown' })
     expect(options[1]).toHaveAttribute('aria-selected', 'true')
-    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Tab' })
 
     expect(input).toHaveValue('playlist')
     expect(input).toHaveAttribute('aria-expanded', 'false')
@@ -225,7 +236,7 @@ describe('Mariana desktop shell', () => {
 
   it('reopens deterministically from the keyboard after Escape', async () => {
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.change(input, { target: { value: 'pla' } })
     await within(screen.getByRole('listbox', { name: 'Available commands' })).findByText('Play library media')
@@ -251,10 +262,10 @@ describe('Mariana desktop shell', () => {
     let resolveCatalog: ((result: CommandCatalogResult) => void) | undefined
     commandCatalog.mockImplementationOnce(() => new Promise((resolve) => { resolveCatalog = resolve }))
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.focus(input)
-    expect(await screen.findByRole('status')).toHaveTextContent('Loading command suggestions')
+    expect(await within(input.closest('header')!).findByRole('status')).toHaveTextContent('Loading command suggestions')
     expect(input).toHaveAttribute('aria-busy', 'true')
     expect(input).toHaveAttribute('aria-controls', 'command-suggestion-list')
     expect(input).not.toHaveAttribute('aria-activedescendant')
@@ -266,7 +277,7 @@ describe('Mariana desktop shell', () => {
     await within(listbox).findByText('Pause playback')
     fireEvent.change(input, { target: { value: 'zzz' } })
 
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('No command suggestions'))
+    await waitFor(() => expect(within(input.closest('header')!).getByRole('status')).toHaveTextContent('No command suggestions'))
     expect(input).not.toHaveAttribute('aria-busy')
     expect(input).toHaveAttribute('aria-controls', 'command-suggestion-list')
     expect(input).not.toHaveAttribute('aria-activedescendant')
@@ -278,7 +289,7 @@ describe('Mariana desktop shell', () => {
 
   it('accepts a pointer selection into the controlled field without executing it', async () => {
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.change(input, { target: { value: 'pla' } })
     await screen.findByText('Play library media')
@@ -293,17 +304,17 @@ describe('Mariana desktop shell', () => {
     expect(seek).not.toHaveBeenCalled()
   })
 
-  it('rejects Enter acceptance while the visible projection is stale', async () => {
+  it('rejects Tab completion while the visible projection is stale', async () => {
     let resolveCatalog: ((result: CommandCatalogResult) => void) | undefined
     commandCatalog.mockImplementationOnce(() => new Promise((resolve) => { resolveCatalog = resolve }))
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.focus(input)
     await screen.findByText('Loading command suggestions')
     fireEvent.change(input, { target: { value: 'pla' } })
     await screen.findByText('Loading command suggestions')
-    fireEvent.keyDown(input, { key: 'Enter' })
+    fireEvent.keyDown(input, { key: 'Tab' })
 
     expect(input).toHaveValue('pla')
     expect(input).toHaveAttribute('aria-expanded', 'true')
@@ -317,7 +328,7 @@ describe('Mariana desktop shell', () => {
 
   it('closes suggestions with Escape while preserving the display query', async () => {
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.change(input, { target: { value: 'pla' } })
     await within(screen.getByRole('listbox', { name: 'Available commands' })).findByText('Play library media')
@@ -336,7 +347,7 @@ describe('Mariana desktop shell', () => {
     let resolveCatalog: ((result: CommandCatalogResult) => void) | undefined
     commandCatalog.mockImplementationOnce(() => new Promise((resolve) => { resolveCatalog = resolve }))
     render(<App />)
-    const input = screen.getByRole('combobox', { name: 'Command suggestions' })
+    const input = screen.getByRole('combobox', { name: 'Explore commands' })
 
     fireEvent.focus(input)
     await waitFor(() => expect(commandCatalog).toHaveBeenCalledTimes(1))
@@ -370,9 +381,10 @@ describe('Mariana desktop shell', () => {
     expect(write).not.toHaveBeenCalled()
   })
 
-  it('renders the PTY surface and all visual presets', () => {
+  it('renders the PTY surface and all visual presets', async () => {
     const { container } = render(<App />)
-    expect(screen.getByTestId('terminal')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Console' }))
+    expect(await screen.findByTestId('terminal')).toBeVisible()
     expect(container.querySelector('main')).toHaveClass('platform-win32')
     const options = screen.getByLabelText('Terminal theme').querySelectorAll('option')
     expect([...options].map((option) => option.textContent)).toEqual([
@@ -449,7 +461,9 @@ describe('Mariana desktop shell', () => {
     }
     render(<App />)
 
-    expect(await screen.findByText('Backend control channel did not become ready')).toBeInTheDocument()
+    const diagnostic = 'Backend control channel did not become ready'
+    expect(await screen.findByRole('alert')).toHaveTextContent(diagnostic)
+    expect(screen.getByLabelText('Playback status')).toHaveTextContent(diagnostic)
     expect(document.querySelector('.backend-dot.error')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Add to favourites' })).toBeDisabled()
   })
@@ -458,14 +472,15 @@ describe('Mariana desktop shell', () => {
     backendSnapshot.desktopNotice = 'System tray is unavailable; the close button will quit Mariana'
     render(<App />)
 
-    expect(await screen.findByRole('status')).toHaveTextContent('System tray is unavailable')
+    const dock = within(screen.getByLabelText('Desktop operational status'))
+    expect(await dock.findByRole('status')).toHaveTextContent('System tray is unavailable')
     act(() => backendEvent?.({
       event: 'desktop-notice',
       payload: { message: 'C:\\private\\tray.png?token=secret' },
       timestamp: 1,
     }))
-    expect(screen.getByRole('status')).toHaveTextContent('Desktop integration is unavailable')
-    expect(screen.getByRole('status')).not.toHaveTextContent('private')
+    expect(dock.getByRole('status')).toHaveTextContent('Desktop integration is unavailable')
+    expect(dock.getByRole('status')).not.toHaveTextContent('private')
   })
 
   it('routes sleep controls through the real CLI command path', () => {
@@ -482,7 +497,8 @@ describe('Mariana desktop shell', () => {
     fireEvent.change(screen.getByLabelText('Timer action'), { target: { value: 'stop' } })
     fireEvent.click(screen.getByText('Start'))
     expect(write).toHaveBeenCalledWith('sleep 1h30m stop\r')
-    fireEvent.click(screen.getByText('Update: idle'))
+    expect(screen.getByLabelText('Player status')).toHaveTextContent('Update idle')
+    fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
     expect(check).toHaveBeenCalledOnce()
   })
 
@@ -506,12 +522,16 @@ describe('Mariana desktop shell', () => {
         queue_position: 3, queue_count: 9,
       }), timestamp: 1 })
     })
-    expect(screen.getByLabelText('Playback status')).toHaveTextContent('Desktop Artist — Desktop Track')
+    const status = within(screen.getByLabelText('Playback status'))
+    const identity = within(status.getByTitle('Desktop Artist — Desktop Track'))
+    expect(identity.getByText('Desktop Track')).toBeVisible()
+    expect(identity.getByText('Desktop Artist')).toBeVisible()
+    expect(identity.getByText('YouTube')).toBeVisible()
     expect(screen.getByRole('progressbar')).toHaveAttribute('value', '25')
     expect(screen.getByLabelText('Queue item 3 of 9')).toBeInTheDocument()
     expect(screen.getByLabelText('Desktop operational status')).toHaveTextContent('PTY')
     expect(screen.getByLabelText('Desktop operational status')).toHaveTextContent('RG')
-    expect(screen.getByLabelText('Desktop operational status')).toHaveTextContent('CAST')
+    expect(screen.getByLabelText('Desktop operational status')).toHaveTextContent('Cast idle')
     expect(screen.getByRole('button', { name: 'Station recommendations' })).toBeInTheDocument()
     expect(write).not.toHaveBeenCalled()
   })
@@ -562,7 +582,8 @@ describe('Mariana desktop shell', () => {
     }
     render(<App />)
 
-    const add = await screen.findByRole('button', { name: 'Add to favourites' })
+    const add = await screen.findByRole('button', { name: 'Add to favourites', pressed: false })
+    expect(add).toBeEnabled()
     fireEvent.click(add)
     fireEvent.click(add)
     expect(toggleFavorite).toHaveBeenCalledOnce()
@@ -574,7 +595,7 @@ describe('Mariana desktop shell', () => {
       favorite: { available: true, is_favorite: true, toggle_enabled: true, unavailable_reason: null, rating: 0, maximum: 5 },
     }), timestamp: 2 }))
     await act(async () => { resolveToggle?.({ ok: true }) })
-    expect(screen.getByRole('button', { name: 'Remove from favourites' })).toHaveTextContent('♥')
+    expect(screen.getByRole('button', { name: 'Remove from favourites', pressed: true })).toHaveClass('active')
   })
 
   it('tracks CLI favourite changes and clears stale state on track changes', () => {
@@ -582,7 +603,7 @@ describe('Mariana desktop shell', () => {
     act(() => backendEvent?.({ event: 'playback', payload: playbackStatus({
       favorite: { available: true, is_favorite: true, toggle_enabled: true, unavailable_reason: null, rating: 0, maximum: 5 },
     }), timestamp: 1 }))
-    expect(screen.getByRole('button', { name: 'Remove from favourites' })).toHaveTextContent('♥')
+    expect(screen.getByRole('button', { name: 'Remove from favourites', pressed: true })).toHaveClass('active')
 
     act(() => backendEvent?.({ event: 'playback', payload: playbackStatus({
       media_id: 'unbound-track',
@@ -612,7 +633,7 @@ describe('Mariana desktop shell', () => {
       playback: playbackStatus(),
     }
     render(<App />)
-    const favoriteButton = await screen.findByRole('button', { name: 'Add to favourites' })
+    const favoriteButton = await screen.findByRole('button', { name: 'Add to favourites', pressed: false })
     await waitFor(() => expect(favoriteButton).toBeEnabled())
     fireEvent.click(favoriteButton)
     expect(await screen.findByRole('alert')).toHaveTextContent('Current media changed; try again')
@@ -662,9 +683,10 @@ describe('Mariana desktop shell', () => {
       diagnostic: null,
       desktopNotice: null,
       closeButtonBehavior: 'tray',
-      playbackState: 'playing',
+      playbackState: 'paused',
       sleepActive: false,
-      playback: playbackStatus(),
+      // Keep the timeline still while the backend rejects the seek.
+      playback: playbackStatus({ state: 'paused', display_state: 'Paused' }),
     }
     render(<App />)
     const target = await screen.findByRole('button', { name: 'Seek playback position' })
@@ -741,12 +763,13 @@ describe('Mariana desktop shell', () => {
     expect(screen.getByLabelText('Queue tree')).toHaveTextContent('Album group')
     expect(screen.getByLabelText('Queue tree')).toHaveTextContent('Queue Song')
     fireEvent.click(screen.getByRole('button', { name: 'Playlists' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+    const playlists = within(screen.getByRole('region', { name: 'Playlists' }))
+    fireEvent.click(playlists.getByRole('button', { name: 'Play' }))
     expect(write).toHaveBeenCalledWith('playlist play "Night Mix"\r')
 
     fireEvent.click(screen.getByRole('button', { name: 'Albums' }))
     fireEvent.change(screen.getByLabelText('Search albums'), { target: { value: 'Daft Punk Discovery' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.click(within(screen.getByRole('region', { name: 'Albums' })).getByRole('button', { name: 'Search' }))
     expect(write).toHaveBeenCalledWith('album search "Daft Punk Discovery"\r')
     act(() => backendEvent?.({ event: 'album', payload: { view: 'search', results: [{ id: 'album-1', title: 'Discovery', artist: 'Daft Punk', date: '2001' }] }, timestamp: 4 }))
     expect(screen.getByLabelText('Albums')).toHaveTextContent('Discovery')
@@ -754,9 +777,25 @@ describe('Mariana desktop shell', () => {
     expect(write).toHaveBeenCalledWith('album show album-1\r')
 
     fireEvent.click(screen.getByRole('button', { name: 'Downloads' }))
-    expect(screen.getByLabelText('Downloads')).toHaveTextContent('2/4 tracks')
-    fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
-    expect(write).toHaveBeenCalledWith('download-ya pause job-1\r')
+    act(() => backendEvent({ event: 'download', timestamp: 5, payload: {
+      job_id: 'job-2', kind: 'album', state: 'running', completed_items: 1, total_items: 5,
+    } }))
+    const jobs = within(screen.getByRole('region', { name: 'Downloads' }))
+    const album = jobs.getByRole('article', { name: 'Download job job-1' })
+    expect(album).toHaveTextContent('2/4 tracks')
+    expect(within(album).getByRole('progressbar', { name: 'Download progress for job-1' }))
+      .toHaveAttribute('value', '50')
+    write.mockClear()
+    fireEvent.click(within(album).getByRole('button', { name: 'Pause' }))
+    expect(write).toHaveBeenCalledExactlyOnceWith('download-ya pause job-1\r')
+    act(() => backendEvent({ event: 'download', timestamp: 6, payload: {
+      job_id: 'job-1', kind: 'album', state: 'paused', completed_items: 2, total_items: 4,
+    } }))
+    const other = jobs.getByRole('article', { name: 'Download job job-2' })
+    expect(within(other).getByRole('button', { name: 'Pause' })).toBeEnabled()
+    fireEvent.click(within(album).getByRole('button', { name: 'Resume' }))
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(write).toHaveBeenLastCalledWith('download-ya resume job-1\r')
   })
 
   it('trims Unicode labels by terminal display cells', () => {
@@ -784,12 +823,18 @@ describe('Mariana desktop shell', () => {
       updateEvent?.({ state: 'downloading', percent: 49.6 })
     })
     expect(screen.getByRole('button', { name: /00:01:01/ })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Updating 50%' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Player status')).toHaveTextContent('Update 50%')
+    expect(screen.getByRole('button', { name: 'Check for updates' })).toBeDisabled()
 
     act(() => updateEvent?.({ state: 'downloaded', version: '0.7.1', safeToInstall: false }))
-    expect(screen.getByRole('button', { name: 'Update ready when idle' })).toBeDisabled()
+    const pending = screen.getByRole('button', { name: 'Install update' })
+    expect(pending).toHaveAttribute('title', 'Update ready when idle')
+    expect(pending).toBeDisabled()
     act(() => updateEvent?.({ state: 'downloaded', version: '0.7.1', safeToInstall: true }))
-    fireEvent.click(screen.getByRole('button', { name: 'Install 0.7.1' }))
+    const ready = screen.getByRole('button', { name: 'Install update' })
+    expect(ready).toHaveTextContent('Install 0.7.1')
+    expect(ready).toBeEnabled()
+    fireEvent.click(ready)
     expect(install).toHaveBeenCalledOnce()
 
     act(() => backendEvent?.({ event: 'fatal-error', payload: {}, timestamp: 2 }))
@@ -797,6 +842,18 @@ describe('Mariana desktop shell', () => {
     act(() => exitEvent?.({ code: 1, intentional: false }))
     expect(document.querySelector('.backend-dot.stopped')).toBeInTheDocument()
     expect(closeApp).not.toHaveBeenCalled()
+  })
+
+  it('opens the shortcut guide from the shell without sending PTY input', () => {
+    render(<App />)
+    const dialog = document.querySelector<HTMLDialogElement>('dialog.shortcut-list')!
+    const showModal = vi.fn()
+    Object.defineProperty(dialog, 'showModal', { value: showModal })
+    fireEvent.keyDown(dialog.querySelector('input')!, { key: '/', ctrlKey: true })
+    expect(showModal).not.toHaveBeenCalled()
+    fireEvent.keyDown(window, { key: '/', ctrlKey: true })
+    expect(showModal).toHaveBeenCalledOnce()
+    expect(write).not.toHaveBeenCalled()
   })
 
   it('supports keyboard timer toggle and cancellation through the PTY', () => {
@@ -807,12 +864,15 @@ describe('Mariana desktop shell', () => {
     expect(write).toHaveBeenCalledWith('sleep cancel\r')
   })
 
-  it('adds and closes shared-session terminal views and syncs theme commands', () => {
+  it('adds and closes shared-session terminal views and syncs themes through the backend', async () => {
     render(<App />)
     fireEvent.click(screen.getByLabelText('New terminal view'))
     expect(screen.getByRole('tab', { name: 'View 2' })).toHaveAttribute('aria-selected', 'true')
     fireEvent.change(screen.getByLabelText('Terminal theme'), { target: { value: 'kitty' } })
-    expect(write).toHaveBeenCalledWith('theme kitty\r')
+    expect(applyTheme).toHaveBeenCalledWith(['kitty'])
+    await waitFor(() => expect(screen.getByLabelText('Terminal theme')).toHaveValue('kitty'))
+    expect(localStorage.getItem('mariana.theme')).toBe('kitty')
+    expect(write).not.toHaveBeenCalled()
     fireEvent.click(screen.getByLabelText('Close View 2'))
     expect(screen.queryByRole('tab', { name: 'View 2' })).not.toBeInTheDocument()
   })

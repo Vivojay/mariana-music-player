@@ -120,9 +120,13 @@ class DownloadIndexingTests(unittest.TestCase):
         self.assertEqual([c["title"] for c in row["chapters"]], ["One", "Two"])
 
     def test_other_containers_tagged_and_checked_with_ffprobe(self):
-        for ext in ("m4a", "opus", "wav", "mp4"):
-            with self.subTest(ext=ext):
-                path = self.make(self.music / ("example." + ext))
+        # Use Mariana's actual output codecs. Defaults vary across FFmpeg builds,
+        # and the 44.1 kHz test tone needs resampling for Opus.
+        codecs = {"m4a": "aac", "opus": "libopus", "wav": "pcm_s16le", "mp4": "aac"}
+        for ext, codec in codecs.items():
+            with self.subTest(ext=ext, codec=codec):
+                rate = "48000" if ext == "opus" else "44100"
+                path = self.make(self.music / ("example." + ext), "-map", "0:a:0", "-c:a", codec, "-ar", rate)
                 finish_tags(path, self.media, {"genre": "Example", "track_number": 1}, lambda *_: self.art)
                 self.assertEqual(covers(File(path)), [self.art.data])
                 self.catalog.scan()
@@ -130,8 +134,14 @@ class DownloadIndexingTests(unittest.TestCase):
                 self.assertEqual(self.catalog.errors(), [])
                 info = self.catalog.info(str(path))["metadata"]
                 self.assertEqual(info["metadata_reader"], "ffprobe")
+                self.assertEqual(info["codec"], "opus" if ext == "opus" else codec)
+                self.assertEqual(info["sample_rate"], rate)
                 self.assertTrue(info["artwork_embedded"])
                 self.assertEqual(info["title"], self.media.title)
+                self.assertEqual(info["artist"], self.media.artist)
+                self.assertEqual(info["album"], self.media.album)
+                self.assertEqual(self.catalog.scan().changed, 0)
+                self.assertEqual(self.catalog.process_jobs("probe"), 0)
 
     def test_direct_conversion_includes_art_and_excludes_movie(self):
         src = self.make(self.base / "source.mp3")

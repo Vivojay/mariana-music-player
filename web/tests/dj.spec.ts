@@ -30,13 +30,13 @@ test('Flow starts a differently paced deck in sync and Console can correct its r
   await expect(b.locator('[data-ui=tempo]')).toHaveText('120.0 BPM · estimated');
   await expect(page.locator('#dj-cross')).toHaveValue('0');
   await page.locator('nav [data-mode=console]').click();
-  await page.locator('#cmd').fill('dj grid B 100 0.21'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('dj grid B 100 0.21'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(b.locator('[data-ui=tempo]')).toHaveText('120.0 BPM · manual');
-  await page.locator('#cmd').fill('dj sync B'); await page.locator('#command button').click();
-  await page.locator('#cmd').fill('dj crossfade 50'); await page.locator('#command button').click();
-  await page.locator('#cmd').fill('dj record start'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('dj sync B'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#cmd').fill('dj crossfade 50'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
+  await page.locator('#cmd').fill('dj record start'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#dj-record-time')).toContainText('0:02');
-  await page.locator('#cmd').fill('dj record stop'); await page.locator('#command button').click();
+  await page.locator('#cmd').fill('dj record stop'); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click();
   await expect(page.locator('#dj-save')).toHaveAttribute('href',/^blob:/);
   const deltas = await page.locator('#dj-save').evaluate(async (anchor:HTMLAnchorElement) => {
     const pcm = new DataView(await (await fetch(anchor.href)).arrayBuffer());
@@ -60,7 +60,7 @@ test('Flow starts a differently paced deck in sync and Console can correct its r
 
 test('Console and Flow record the same stereo master across a live crossfade', async ({page}) => {
   await page.goto('/');
-  const cmd=async (line:string) => { await page.locator('#cmd').fill(line); await page.locator('#command button').click(); };
+  const cmd=async (line:string) => { await page.locator('#cmd').fill(line); await page.locator('#command').getByRole('button', { name: 'Run', exact: true }).click(); };
   await cmd('dj');
   const [a,b]=await page.locator('.dj-deck').all();
   await a.locator('input[type=file]').setInputFiles(tone('left.wav',0,300));

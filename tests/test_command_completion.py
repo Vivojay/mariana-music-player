@@ -9,6 +9,7 @@ from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from mariana import command_prompt
+from mariana.command_assist import command_suggestions, declared_commands
 from mariana.command_completion import MAX_COMPLETIONS, command_completions
 from mariana.terminal_prompt import SessionHistory, TerminalCommandReader
 
@@ -55,8 +56,20 @@ def test_completions_are_bounded_deterministic_and_do_not_add_confirmation_flags
     assert not command_completions("hotspots clear --", 16)
 
 
-def test_history_is_bounded_memory_only_and_not_loaded_into_a_new_session():
-    history = SessionHistory()
+def test_native_video_cache_completion_prefers_read_only_status():
+    prefix = "media vi"
+    route = "media video-cache "
+    assert command_completions(prefix, len(prefix))[0].text == route
+    choices = command_suggestions(route, len(route))
+    assert [choice.label for choice in choices] == ["status", "clear"]
+    assert choices[0].apply(route)[0] == route + "status "
+    assert all(not row["path"].startswith(route.rstrip()) for row in declared_commands("portable"))
+
+
+def test_history_is_bounded_memory_only_and_not_loaded_into_a_new_session(tmp_path):
+    path = tmp_path / "recall.sqlite3"
+    history = SessionHistory(path)
+    assert history.set_saving(False)
     for value in range(150):
         history.append_string(f"progress {value}")
     history.append_string("progress 149")
@@ -65,8 +78,25 @@ def test_history_is_bounded_memory_only_and_not_loaded_into_a_new_session():
     assert len(history.get_strings()) == 100
     assert history.get_strings()[0] == "progress 50"
     assert next(iter(history.load_history_strings())) == "progress 149"
+    history.append_string("progress 60")
+    assert len(history.get_strings()) == 100
+    assert history.get_strings()[-1] == "progress 60"
     history.store_string("never persisted")
-    assert SessionHistory().get_strings() == []
+    history.store_string("media video-cache status")
+    assert history.get_strings()[-1] == "media video-cache status"
+    reopened = SessionHistory(path)
+    assert not reopened.saving
+    assert reopened.get_strings() == []
+
+
+def test_command_recall_persists_native_literals_only_by_default(tmp_path):
+    path = tmp_path / "recall.sqlite3"
+    history = SessionHistory(path)
+    history.store_string("media video-cache status")
+    history.store_string("find private song")
+    history.store_string("media video-cache status private")
+    assert SessionHistory(path).get_strings() == ["media video-cache status"]
+    assert b"private" not in path.read_bytes()
 
 
 def test_terminal_tab_only_completes_and_enter_submits():

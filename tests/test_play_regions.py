@@ -307,3 +307,22 @@ def test_region_format_uses_natural_endpoint_labels():
 def test_clear_missing_region_is_a_safe_noop(tmp_path):
     with MarianaDatabase(tmp_path / "missing.db") as database:
         assert PlayRegionStore(database).clear_bound("missing", "start") is None
+
+
+def test_reset_and_restart_use_distinct_seek_targets(monkeypatch):
+    media = MediaRef(MediaSource.LOCAL, "example.mp3", duration=5000)
+    snapshot = PlaybackSnapshot(PlaybackState.PAUSED, media=media, position=240, duration=5000)
+    monkeypatch.setattr(main.vas.controller, "snapshot", lambda: snapshot)
+    monkeypatch.setattr(main, "_sync_legacy_playback_state", lambda: snapshot)
+    monkeypatch.setattr(main, "PLAY_REGIONS", SimpleNamespace(get=lambda _: SimpleNamespace(start_seconds=182.0)))
+    seeks = []
+
+    def seek(timeval=None, *, start_playing=False, respect_region_start=True):
+        seeks.append((float(timeval), start_playing, respect_region_start))
+        return True
+
+    monkeypatch.setattr(main, "song_seek", seek)
+    assert main.reset_playback()
+    assert main.restart_command([]) == 182.0
+    assert main.restart_command([], start_playing=True) == 182.0
+    assert seeks == [(0.0, False, False), (182.0, False, False), (182.0, True, False)]

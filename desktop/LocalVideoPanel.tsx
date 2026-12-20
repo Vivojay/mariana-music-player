@@ -156,7 +156,15 @@ export function LocalVideoPanel({ playback, ready, seekPending = false, seekErro
     const poll = async () => {
       if (stopped || pending) return
       pending = true
-      try { await inlineApi.videoStatus?.() } catch { clock.current = null } finally { pending = false }
+      const requestedClock = clock.current
+      try {
+        await inlineApi.videoStatus?.()
+      } catch {
+        // An event may already have supplied a newer clock while this request was pending.
+        if (!stopped && clock.current === requestedClock) clock.current = null
+      } finally {
+        pending = false
+      }
     }
     void poll()
     const timer = window.setInterval(() => { void poll() }, visible ? 200 : 1000)

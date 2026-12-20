@@ -55,3 +55,19 @@ def test_find_matches_a_title_containing_literal_quotes(monkeypatch):
     main.process(r'find "The \"Quoted\" Song"')
 
     assert any(title in value for value in printed)
+
+
+def test_youtube_search_receives_literal_escaped_quotes(monkeypatch):
+    searches = []
+    choices = []
+    monkeypatch.setattr(
+        main.YT_query,
+        "search_youtube",
+        lambda search, **_kwargs: searches.append(search) or ("Result", "https://video.test/1"),
+    )
+    monkeypatch.setattr(main, "choose_media_url", lambda **kwargs: choices.append(kwargs))
+
+    main.process(r'/ys "She said \"hello\"" --audio')
+
+    assert searches == ['She said "hello"']
+    assert choices

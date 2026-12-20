@@ -1,5 +1,7 @@
+import { StudioDesk } from './StudioDesk'
 import { PulseFX } from './PulseFX'
-import { InlineFind, isInlineFind, isNumberCommand } from './InlineFind'
+import { InlineFind } from './InlineFind'
+import { isInlineFind, isNumberCommand } from './findCommands'
 import { FrameControls, Shortcuts, TrackTools } from './StageControls'
 import { PlayerIcon } from './PlayerIcon'
 import { exploreCommandSuggestions } from './commandExplorer'
@@ -15,7 +17,7 @@ import { LyricsDock } from './LyricsDock'
 import { DockIcon } from './DockIcon'
 import { ListeningDetails } from './ListeningDetails'
 import { useArtworkStage } from './useArtworkStage'
-import { coverMessage } from './NowPlayingTitle'
+import { coverMessage } from './coverMessage'
 import { PlaybackTimeline } from './PlaybackTimeline'
 import { MediaStudio } from './MediaStudio'
 import '../web/player/terminal-chrome.css'
@@ -25,10 +27,11 @@ import { projectArtworkStatus, projectHomepage } from './discoveryProjection'
 import { StrudelPanel } from './StrudelPanel'
 import { projectStrudelProjection, type StrudelProjection } from './strudelProjects'
 import { ListeningControls } from './ListeningControls'
-import { LibraryWorkspace, libraryView } from './LibraryWorkspace'
+import { LibraryWorkspace } from './LibraryWorkspace'
+import { libraryView } from './libraryBridge'
 import { validateSeekIntent } from './playbackSeek'
 import { readChapterSnapping, SNAP_CHAPTERS_KEY } from './seekPreferences'
-import { isThemeName, readSelection, resolveTheme, selection, themes, themeStyle, type ThemeName } from './themes'
+import { isThemeName, readSelection, resolveTheme, selection, themes, themeStyle } from './themes'
 import { AccountConnections } from './AccountConnections'
 import { PaletteEditor } from './PaletteEditor'
 import {
@@ -204,14 +207,27 @@ export default function App() {
   const [selectedAlbum, setSelectedAlbum] = useState<AlbumSummary | undefined>()
   const [albumQuery, setAlbumQuery] = useState('')
   const [downloads, setDownloads] = useState<DownloadSummary[]>([])
+  const applyTheme = async (args: string[]) => {
+    try {
+      const result = await window.mariana.backend.applyTheme(args)
+      if (result.ok && result.palette && isThemeName(result.palette.name)) {
+        setPalette(selection(result.palette.name, result.palette.colors))
+      } else {
+        setDesktopNotice(result.error || 'Could not apply this theme.')
+      }
+    } catch {
+      setDesktopNotice('Could not reach the player to save this theme.')
+    }
+  }
   const theme = useMemo(() => resolveTheme(palette), [palette])
   const backendFailed = backendState === 'error' || backendState === 'stopped'
   const style = useMemo(() => themeStyle(theme), [theme])
 
   useEffect(() => {
+    for (const [key, value] of Object.entries(style)) document.documentElement.style.setProperty(key, String(value))
     localStorage.setItem('mariana.theme', palette.name)
     localStorage.setItem('mariana.themeColors', JSON.stringify(palette))
-  }, [palette])
+  }, [palette, style])
   useEffect(() => {
     localStorage.setItem('mariana.fontSize', String(fontSize))
   }, [fontSize])
@@ -773,7 +789,12 @@ export default function App() {
     ? autocompleteProjection.suggestions
     : []
   const floating = consolePopup && (homeOpen || libraryOpen)
-  useEffect(()=>{ setConsolePopup(false) },[homeOpen,libraryOpen,activeTab])
+  const scope = JSON.stringify([homeOpen, libraryOpen, activeTab])
+  const [popupScope, setPopupScope] = useState(scope)
+  if (scope !== popupScope) {
+    setPopupScope(scope)
+    setConsolePopup(false)
+  }
   useEffect(()=>{
     if (!floating) return
     const escape = (event:KeyboardEvent) => {
@@ -947,14 +968,12 @@ export default function App() {
             <button title="Find next" aria-label="Find next" onClick={() => requestSearch('next')}>↓</button>
           </div>
           <label className="theme-select"><select aria-label="Terminal theme" value={themeName} onChange={(event) => {
-            const value = event.target.value as ThemeName
-            setPalette(selection(value))
-            sendCommand(`theme ${value}`)
+            void applyTheme([event.target.value])
           }}>
             {Object.entries(themes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
           </select></label>
-          <PaletteEditor key={themeName} theme={theme} onSave={(key, color) => sendCommand(`theme color ${key} ${color}`)}
-            onReset={() => sendCommand('theme reset')} />
+          <PaletteEditor key={themeName} theme={theme} onSave={(key, color) => void applyTheme(['color', key, color])}
+            onReset={() => void applyTheme(['reset'])} />
           <button aria-expanded={strudelOpen} onClick={() => {
             void window.mariana.backend.strudelOpen().then(result => {
               if (!result.ok) setDesktopNotice(result.error || 'The pattern editor could not open.')
@@ -1075,6 +1094,7 @@ export default function App() {
             <LyricsDock ready={backendState === 'ready'} status={playbackStatus} />
             {playbackStatus?.media_id && <ListeningDetails key={playbackStatus.media_id}
               status={playbackStatus} defaultSnap={snapChapters} />}
+            <StudioDesk ready={backendState === 'ready'} send={sendCommand} />
             <PulseFX ready={backendState === 'ready'} status={playbackStatus}
               explore={prefix => {
                 setConsolePopup(false)
@@ -1234,9 +1254,9 @@ export default function App() {
               {downloads.map((job) => {
                 const overall = job.total_items ? Math.round((job.completed_items / job.total_items) * 100) : 0
                 return (
-                  <article className="download-card" key={job.job_id}>
+                  <article className="download-card" key={job.job_id} aria-label={`Download job ${job.job_id}`}>
                     <div><strong>{job.kind} / {job.state}</strong><code>{job.job_id}</code></div>
-                    <progress max="100" value={overall}>{overall}%</progress>
+                    <progress aria-label={`Download progress for ${job.job_id}`} max="100" value={overall}>{overall}%</progress>
                     <small>{job.completed_items}/{job.total_items} tracks{job.error ? ` / ${job.error}` : ''}</small>
                     <div className="card-actions">
                       {job.state === 'running' && <button onClick={() => sendCommand(`download-ya pause ${job.job_id}`)}>Pause</button>}

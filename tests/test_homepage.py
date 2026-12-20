@@ -1026,9 +1026,13 @@ def test_invalid_or_untrusted_feed_images_degrade_to_visual_placeholders(tmp_pat
         ),
         image_cache=image_cache,
     )
-    assert service.refresh_async()
-    assert service.wait()
-    item = projection_items(service.snapshot(), "culture")[0]
+    try:
+        assert service.refresh_async()
+        # Rejecting arbitrary bytes can load all Pillow decoders for the first time.
+        assert service.wait(timeout=30), "image validation worker timeout"
+        item = projection_items(service.snapshot(), "culture")[0]
+    finally:
+        service.close()
     assert item["image_key"] is None
     assert item["image_mime"] is None
     assert item["title"] == "Fresh story"

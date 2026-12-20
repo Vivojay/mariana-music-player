@@ -22,30 +22,184 @@
     const whole = Math.max(0, Math.floor(seconds));
     return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
   }
+  // One fixed page per concurrent deck analysis. Process up to 64 signed 128-frame
+  // buckets in one call, then merge their signed extrema across channels.
+  const blockBuckets = 64, bucketFrames = 128;
+  const blockFrames = blockBuckets * bucketFrames;
+  const littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+  let pcmModule, idlePcm;
+  function compilePcmModule() {
+    // reduce(endByte) walks f32 PCM at offset 0. Output starts at 32 KiB.
+    // pmin/pmax keep the first operand for ties or unordered comparisons,
+    // preserving +0 and ignoring NaNs just like the scalar < and > tests.
+    const get = n => [0x20, n], set = n => [0x21, n];
+    const ptr = 1, end = 2, low = 3, high = 4, samples = 5;
+    const pmin = [0xfd,0xea,1], pmax = [0xfd,0xeb,1];
+    const fold = (v, op, offset) => [
+      // Combine opposite pairs of float lanes and then neighboring lanes.
+      ...[8,4].flatMap(mask => [
+        ...get(v), ...get(v), ...get(v), 0xfd,0x0d,
+        ...Array.from({length:16}, (_,i) => i ^ mask), ...op, ...set(v),
+      ]),
+      // ptr is already one bucket ahead. Store at (ptr / 64) + 32768 - 8.
+      ...get(ptr), 0x41,6, 0x76,
+      ...get(v), 0xfd,0x1f,0, 0x38,2,offset,255,1, // f32x4.extract_lane 0, f32.store
+    ];
+    const body = [
+      2,2,0x7f,3,0x7b, // two i32 and three v128 locals
+      0x03,0x40,
+        0xfd,0x0c,...Array(16).fill(0), 0x22,low, ...set(high),
+        ...get(ptr), 0x41,128,4, 0x6a, ...set(end), // bucket end = ptr + 512 bytes
+        0x03,0x40,
+          ...get(ptr), 0xfd,0,4,0, ...set(samples),
+          ...get(low), ...get(samples), ...pmin, ...set(low),
+          ...get(high), ...get(samples), ...pmax, ...set(high),
+          ...get(ptr), 0x41,16, 0x6a, ...set(ptr),
+          ...get(ptr), ...get(end), 0x49, 0x0d,0,
+        0x0b,
+        ...fold(low,pmin,248), ...fold(high,pmax,252),
+        ...get(ptr), ...get(0), 0x49, 0x0d,0,
+      0x0b,0x0b,
+    ];
+    const sized = bytes => [128 | (bytes.length & 127), bytes.length >>> 7, ...bytes];
+    const code = new Uint8Array([
+      0,97,115,109,1,0,0,0,
+      1,5,1,96,1,127,0, 3,2,1,0, 5,4,1,1,1,1,
+      7,16,2,3,109,101,109,2,0,6,114,101,100,117,99,101,0,0,
+      10,...sized([1,...sized(body)]),
+    ]);
+    return WebAssembly.validate(code) ? new WebAssembly.Module(code) : null;
+  }
+  function pcmBlock() {
+    if (pcmModule === null) return null;
+    if (idlePcm) {
+      const available = idlePcm;
+      idlePcm = null;
+      return available;
+    }
+    try {
+      if (pcmModule === undefined) pcmModule = compilePcmModule();
+      if (!pcmModule) return null;
+      const {mem,reduce} = new WebAssembly.Instance(pcmModule).exports;
+      const input = new Float32Array(mem.buffer,0,blockFrames);
+      const output = new Float32Array(mem.buffer,blockFrames*4,blockBuckets*2);
+      function scan(channels,start,points,bucket,buckets) {
+        const frames = buckets * bucketFrames;
+        const available = channels[0].length - start;
+        // The signed extrema start at zero. Pad just the last partial bucket
+        // once so old samples in this reused page cannot affect any channel.
+        if (available < frames) input.fill(0,available,frames);
+        const peaks = buckets === blockBuckets ? output : output.subarray(0,buckets*2);
+        for (let channel = 0; channel < channels.length; channel++) {
+          input.set(channels[channel].subarray(start,start+frames));
+          reduce(frames * Float32Array.BYTES_PER_ELEMENT);
+          if (channel === 0) points.set(peaks,bucket*2);
+          else {
+            for (let i = 0; i < peaks.length; i += 2) {
+              const p = bucket*2+i;
+              if (output[i] < points[p]) points[p] = output[i];
+              if (output[i+1] > points[p+1]) points[p+1] = output[i+1];
+            }
+          }
+        }
+      }
+      // Keep one page for the next scan. Concurrent decks never borrow a live page.
+      return {scan, release() {
+        if (!pcmModule || idlePcm) return;
+        input.fill(0);
+        output.fill(0);
+        idlePcm = this;
+      }};
+    } catch {
+      pcmModule = null;
+      return null;
+    }
+  }
+  const waveformBackend = () => pcmModule ? 'wasm-simd' : 'javascript';
+  // Yield a full event-loop turn at the existing cancellation boundary.
+  // Timers alone can add a clock tick per chunk even when SIMD finishes early.
+  function waveformScheduler() {
+    let channel;
+    let native = typeof globalThis.scheduler?.yield === 'function';
+    let messages = typeof globalThis.MessageChannel === 'function';
+    const close = () => {
+      channel?.port1.close();
+      channel?.port2.close();
+      channel = undefined;
+    };
+    // One port pair per scan. Each yield finishes before the next can start.
+    async function pause() {
+      if (native) {
+        try {
+          await globalThis.scheduler.yield();
+          return;
+        } catch { native = false; }
+      }
+      if (messages) {
+        try {
+          channel ??= new globalThis.MessageChannel();
+          await new Promise((resolve, reject) => {
+            channel.port1.onmessage = resolve;
+            channel.port1.onmessageerror = reject;
+            channel.port2.postMessage(null);
+          });
+          return;
+        } catch {
+          messages = false;
+          close();
+        }
+      }
+      await new Promise(resolve => setTimeout(resolve, 0));
+    }
+    return {pause, close};
+  }
   // Keep a signed peak for each side of every 128-frame bucket. The minimum
   // and maximum are across channels, so out-of-phase stereo stays visible.
-  async function waveformPeaks(buffer, current = () => true) {
-    const stride = 128;
+  async function waveformPeaks(buffer, current = () => true, accelerated = true) {
+    const stride = bucketFrames;
     const count = Math.ceil(buffer.length / stride);
     const points = new Float32Array(count * 2);
     const channels = Array.from({length:buffer.numberOfChannels}, (_, i) => buffer.getChannelData(i));
-    for (let bucket = 0; bucket < count; bucket++) {
-      if (bucket > 0 && bucket % 1024 === 0) {
-        await new Promise(resolve => setTimeout(resolve, 0));
-        if (!current()) return null;
-      }
-      const start = bucket * stride;
-      const end = Math.min(start + stride, buffer.length);
-      let low = 0, high = 0;
-      for (const samples of channels) {
-        for (let i = start; i < end; i++) {
-          const value = samples[i];
-          if (value < low) low = value;
-          if (value > high) high = value;
+    // Avoid compilation and copying on short sounds. Float32Array views must
+    // use the same byte order as WebAssembly linear memory.
+    let block = accelerated && littleEndian && buffer.length >= 131072 && channels.length > 0 &&
+      channels.every(row => row instanceof Float32Array && row.length === buffer.length) ? pcmBlock() : null;
+    let scheduler;
+    try {
+      for (let bucket = 0; bucket < count;) {
+        if (bucket > 0 && bucket % 1024 === 0) {
+          scheduler ??= waveformScheduler();
+          await scheduler.pause();
+          if (!current()) return null;
         }
+        const start = bucket * stride;
+        if (block) {
+          try {
+            const buckets = Math.min(blockBuckets,count-bucket);
+            block.scan(channels,start,points,bucket,buckets);
+            bucket += buckets;
+            continue;
+          } catch {
+            // A failed channel can leave partial output. Recompute from this bucket.
+            idlePcm = block = pcmModule = null;
+          }
+        }
+        const end = Math.min(start + stride, buffer.length);
+        let low = 0, high = 0;
+        for (const samples of channels) {
+          for (let i = start; i < end; i++) {
+            const value = samples[i];
+            if (value < low) low = value;
+            if (value > high) high = value;
+          }
+        }
+        points[bucket * 2] = low;
+        points[bucket * 2 + 1] = high;
+        bucket++;
       }
-      points[bucket * 2] = low;
-      points[bucket * 2 + 1] = high;
+    } finally {
+      block?.release();
+      scheduler?.close();
     }
     return {points,bucketsPerSecond:buffer.sampleRate / stride};
   }
@@ -435,6 +589,6 @@
   }
   globalThis.MarianaDJEngine = {
     Mixer, DiskCapture, weights, clock, wavHeader, number, MAX_BYTES, SHARE_LIMIT,
-    waveformPeaks, detectBeatGrid, sampleWaveform, stereoMeter
+    waveformPeaks, waveformBackend, detectBeatGrid, sampleWaveform, stereoMeter
   };
 })();

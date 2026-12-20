@@ -1,7 +1,9 @@
 """Shared native FX state. EffectStudio serializes commands and editor requests here."""
 from __future__ import annotations
 
+import hashlib
 import json
+import random
 import re
 import tempfile
 from copy import deepcopy
@@ -12,7 +14,15 @@ from .pulse import validate_controls, validate_points
 
 LANES = ("time", "volume")
 HELP = """fx pulse on | off | toggle | status | meters | open | close | align
-fx pulse time PAD | volume PAD (1–36) | pads [time|volume]
+fx pulse banks | bank 1–15 [time|volume] | combine TIME_BANK VOLUME_BANK | undo-bank
+fx pulse copy|swap time|volume|both SOURCE_PAD TARGET_PAD
+fx pulse find time|volume FILTER | assign LANE TARGET bank-N-pad-N
+fx pulse curve LANE PAD | point LANE PAD INDEX|add POSITION VALUE line|smooth|hold|in|out
+fx pulse remove LANE PAD INDEX | steps LANE PAD VALUE VALUE ... (2–16)
+fx pulse transform LANE PAD invert|repeat|flatten
+Position and volume use 0–100 percent. Time delay uses 0–8 beats.
+fx pulse randomize [time|volume] | hybridize [time|volume]
+fx pulse time PAD | volume PAD | pair TIME_PAD VOLUME_PAD (1–36) | pads [time|volume]
 fx pulse presets [time|volume] [FILTER] | assign time|volume PAD PRESET
 fx pulse bpm 40–240 | beats 1|2|4|8 | sync now|beat|bar | mix time|volume 0–100
 fx pulse set attack 0–500 | release 0–1000 (ms) | phase -4–4 (beats) | tension -100–100
@@ -28,6 +38,17 @@ def library():
 def presets(lane):
     for section in library()["sections"][lane]:
         yield from section["slots"]
+
+
+def factory_slots(lane):
+    data = library()
+    layout_count = len(data["layouts"])
+    pool = list(presets(lane))
+    for index, name in enumerate(data["banks"]):
+        start = (index - layout_count) * 36
+        slots = data["layouts"][index][lane] if start < 0 else pool[start:start + 36]
+        for number, slot in enumerate(slots, 1):
+            yield f"bank-{index + 1}-pad-{number}", name, slot
 
 
 def slug(name):
@@ -74,6 +95,49 @@ def pad(text):
     if not re.fullmatch(r"0?[1-9]|[12][0-9]|3[0-6]", text):
         raise ValueError("Choose a Pulse pad from 1 to 36.")
     return int(text) - 1
+
+
+def pad_version(slot):
+    # An editor can change the curve without changing the selected pad number.
+    data = json.dumps(slot, sort_keys=True, separators=(",", ":")).encode()
+    return "v-" + hashlib.sha256(data).hexdigest()[:16]
+
+
+def _edit_points(action, lane, slot, args):
+    points = deepcopy(slot["points"])
+    scale = 100 if lane == "volume" else 1
+    if action == "steps" and 2 <= len(args) <= 16:
+        points = [[i / len(args), float(value) / scale, "hold"] for i, value in enumerate(args)]
+        points.append([1, points[-1][1], "hold"])
+    elif action == "point" and len(args) == 4:
+        key, position, value, mode = args
+        item = [float(position) / 100, float(value) / scale, mode]
+        if key == "add":
+            points.append(item)
+            points.sort(key=lambda p: p[0])
+        elif key.isdecimal() and 1 <= int(key) <= len(points):
+            points[int(key) - 1] = item
+        else:
+            raise ValueError("Use a listed point number or add.")
+    elif action == "remove" and len(args) == 1:
+        if not args[0].isdecimal() or not 1 < int(args[0]) < len(points):
+            raise ValueError("Only interior points can be removed.")
+        points.pop(int(args[0]) - 1)
+    elif action == "transform" and args == ["invert"]:
+        top = 1 if lane == "volume" else max(p[1] for p in points)
+        points = [[x, top - y, mode] for x, y, mode in points]
+    elif action == "transform" and args == ["repeat"]:
+        if points[-2][2] != "hold" and points[0][1] != points[-1][1]:
+            raise ValueError("Match the endpoints or hold the final segment before doubling.")
+        endpoint = points[-1]
+        points = [[(i + x) / 2, y, mode] for i in (0, 1) for x, y, mode in points[:-1]]
+        points.append(endpoint)
+    elif action == "transform" and args == ["flatten"]:
+        points = [[x, int(lane == "volume"), "line"] for x in (0, 1)]
+    else:
+        raise ValueError("Invalid Pulse curve edit. Use fx pulse help.")
+    validate_points(points, 8 if lane == "time" else 1)
+    return points
 
 
 class PulseRack:
@@ -247,6 +311,13 @@ class PulseRack:
             if not self.notify(action):
                 return "The editor requires Electron. Use fx pulse help for console controls."
             return "Pulse FX editor " + ("opened." if action == "open" else "closed.")
+        if action == "banks" and not args:
+            return "\n".join(f"{i}. {name}" for i, name in enumerate(library()["banks"], 1))
+        if action == "find" and len(args) >= 2 and args[0] in LANES:
+            query = slug(" ".join(args[1:]))
+            found = [f"{code} · {name} / {slot['name']}" for code, name, slot in factory_slots(args[0])
+                     if query and query in slug(name + " " + slot["name"] + " " + code)]
+            return "\n".join(found) or "No matching Pulse pads."
         if action == "presets":
             return self._list(action, args)
         processor = self.processor()
@@ -264,8 +335,97 @@ class PulseRack:
             return self.status()
         enabled = processor.status()["enabled"]
         k, bank = self.knobs.copy(), self._active_bank()
+        if action in {"curve", "steps", "point", "remove", "transform"} and len(args) >= 2 and args[0] in LANES:
+            lane, number, *values = args
+            index = pad(number)
+            slot = bank[lane][index]
+            if action == "curve" and not values:
+                unit = " beats" if lane == "time" else "%"
+                scale = 1 if lane == "time" else 100
+                rows = [f"{i}. {x * 100:g}% · {y * scale:g}{unit} · {mode}"
+                        for i, (x, y, mode) in enumerate(slot["points"], 1)]
+                return "\n".join([slot["name"] + " · " + pad_version(slot), *rows])
+            if (values and values[0].startswith("v-")
+                    and (values.pop(0) != pad_version(slot) or k[lane + "Slot"] != index)):
+                raise ValueError("The selected pad changed. Refresh Pulse before editing.")
+            points = _edit_points(action, lane, slot, values)
+            if points == slot["points"]:
+                if k[lane + "Slot"] != index:
+                    k[lane + "Slot"] = index
+                    self._apply(enabled, k, bank)
+                return self.status()
+            updated = bank.copy()
+            updated[lane] = bank[lane].copy()
+            updated[lane][index] = {"name": f"Custom {lane} {index + 1}", "points": points}
+            check_bank(updated)
+            k[lane + "Slot"] = index
+            self._apply(enabled, k, updated)
+            self._previous_bank = bank
+            return self.status()
+        if action in ("copy", "swap"):
+            if len(args) != 3 or args[0] not in (*LANES, "both"):
+                raise ValueError("Use fx pulse copy|swap time|volume|both SOURCE_PAD TARGET_PAD.")
+            source, target = pad(args[1]), pad(args[2])
+            updated = bank.copy()
+            for lane in LANES if args[0] == "both" else (args[0],):
+                slots = updated[lane] = bank[lane].copy()
+                slots[target] = deepcopy(bank[lane][source])
+                if action == "swap":
+                    slots[source] = deepcopy(bank[lane][target])
+            if updated != bank:
+                check_bank(updated)
+                self._apply(enabled, k, updated)
+                self._previous_bank = bank
+            return self.status()
+        if action in ("bank", "combine"):
+            catalog = library()
+            valid = {str(i + 1) for i in range(len(catalog["banks"]))}
+            if action == "combine":
+                if len(args) != 2 or any(number not in valid for number in args):
+                    raise ValueError("Use fx pulse combine TIME_BANK VOLUME_BANK with numbers 1–15.")
+                sources = dict(zip(LANES, args, strict=True))
+            else:
+                if (len(args) not in (1, 2) or args[0] not in valid
+                        or (len(args) == 2 and args[1] not in LANES)):
+                    raise ValueError("Use fx pulse bank 1–15 [time|volume].")
+                sources = dict.fromkeys(args[1:] or LANES, args[0])
+            previous = bank
+            bank = bank.copy()
+            layouts = catalog["layouts"]
+            for lane, number in sources.items():
+                index = int(number) - 1
+                start = (index - len(layouts)) * 36
+                bank[lane] = deepcopy(layouts[index][lane] if start < 0 else list(presets(lane))[start:start + 36])
+            if bank != previous:
+                check_bank(bank)
+                self._apply(enabled, k, bank)
+                self._previous_bank = previous
+            names = " / ".join(catalog["banks"][int(number) - 1] for number in (args if action == "combine" else args[:1]))
+            return "Pulse bank " + names + " · fx pulse undo-bank to restore"
+        if action in ("randomize", "hybridize") and (not args or (len(args) == 1 and args[0] in LANES)):
+            previous = bank
+            bank = bank.copy()
+            for lane in (args or LANES):
+                pool = list(presets(lane))
+                indices = range(36) if action == "randomize" else range(1, 36, 2)
+                bank[lane] = bank[lane].copy()
+                for index, slot in zip(indices, random.sample(pool, len(indices)), strict=True):
+                    bank[lane][index] = deepcopy(slot)
+            check_bank(bank)
+            self._apply(enabled, k, bank)
+            self._previous_bank = previous
+            return "Pulse bank changed · fx pulse undo-bank to restore"
+        if action == "undo-bank" and not args:
+            previous = getattr(self, "_previous_bank", None)
+            if previous is None:
+                raise ValueError("No bank switch to undo.")
+            self._apply(enabled, k, previous)
+            self._previous_bank = bank
+            return "Pulse bank restored."
         if action in ("on", "toggle") and not args:
             enabled = action == "on" or not enabled
+        elif action == "pair" and len(args) == 2:
+            k["timeSlot"], k["volumeSlot"] = pad(args[0]), pad(args[1])
         elif action in LANES and len(args) == 1:
             k[action + "Slot"] = pad(args[0])
         elif action == "assign" and len(args) >= 3 and args[0] in LANES:
@@ -273,10 +433,21 @@ class PulseRack:
             index, key = pad(number), slug(" ".join(name))
             preset = next((s for s in presets(lane) if slug(s["name"]) == key), None)
             if preset is None:
+                preset = next((s for code, _, s in factory_slots(lane) if code == key), None)
+            if preset is None:
                 raise ValueError(f"Unknown preset. Use fx pulse presets {lane}.")
-            bank = bank.copy()
-            bank[lane] = bank[lane].copy()
-            bank[lane][index] = preset
+            if bank[lane][index] != preset:
+                previous = bank
+                bank = bank.copy()
+                bank[lane] = bank[lane].copy()
+                bank[lane][index] = deepcopy(preset)
+                check_bank(bank)
+                k[lane + "Slot"] = index
+                self._apply(enabled, k, bank)
+                self._previous_bank = previous
+                return self.status()
+            if k[lane + "Slot"] == index:
+                return self.status()
             k[lane + "Slot"] = index
         elif action in ("bpm", "beats", "sync") and len(args) == 1:
             k[action] = {"bpm": float, "beats": int, "sync": str}[action](args[0])

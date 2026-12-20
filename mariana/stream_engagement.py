@@ -75,6 +75,11 @@ class StreamEngagement:
             self._pending.clear()
             return True
 
+    @property
+    def partial(self) -> bool:
+        """Some counters have been discarded in this process."""
+        return self._overflow
+
     def page(self, media_id, offset=0):
         if not media_id or type(offset) is not int or not 0 <= offset <= 100_000_000:
             raise ValueError("Invalid stream history request.")
@@ -87,7 +92,7 @@ class StreamEngagement:
             "SELECT started, seconds FROM stream_engagement WHERE stable_id=? "
             "ORDER BY started DESC, rowid DESC LIMIT ? OFFSET ?", (media_id, self.PAGE, offset))
         return {"count": totals["count"], "seconds": round(totals["seconds"], 3),
-                "partial": self._overflow,
+                "partial": self.partial,
                 "plays": [{"started": row["started"], "seconds": round(row["seconds"], 3)} for row in rows]}
 
     def close(self):

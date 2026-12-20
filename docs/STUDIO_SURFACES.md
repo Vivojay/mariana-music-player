@@ -9,7 +9,6 @@ Mariana has two playback sessions you can run on one computer. The Python sessio
 Start from the checkout that contains the update. These examples assume the repo’s existing Python 3.12 virtual environment.
 
 ```powershell
-Set-Location -LiteralPath 'D:\Vivo Jay\projs\mariana-music-player' -ErrorAction Stop
 $python = (Resolve-Path -LiteralPath '.\.venv\Scripts\python.exe' -ErrorAction Stop).Path
 ```
 

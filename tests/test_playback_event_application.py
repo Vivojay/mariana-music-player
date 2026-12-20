@@ -1,7 +1,7 @@
 """Capture consent, live composition, and trusted control-origin boundaries."""
 from copy import deepcopy
 from types import SimpleNamespace
-from unittest.mock import Mock, call
+from unittest.mock import Mock
 
 import pytest
 
@@ -85,9 +85,24 @@ def test_runtime_refresh_reuses_capture_worker_and_rebinds_replacement_controlle
     service = SimpleNamespace(capture=Mock(), configure=Mock())
     controllers = []
     loudness_repository = object()
+    observe = Mock()
+    monkeypatch.setattr(main, "ONLINE_LOUDNESS", SimpleNamespace(observe=observe))
+    monkeypatch.setattr(main, "VIDEO", SimpleNamespace(activate=Mock()))
+    monkeypatch.setattr(main, "PLAYBACK_RESUME", SimpleNamespace(activate=Mock()))
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_REMOVE", None)
+    monkeypatch.setattr(main, "_ONLINE_AUDIO_GENERATION", None)
+    monkeypatch.setattr(main, "SESSIONS", None)
 
     def configure(**kwargs):
-        controller = SimpleNamespace(sink=kwargs["playback_event_sink"], add_active_media_sink=Mock())
+        callbacks = []
+
+        def attach(callback):
+            callbacks.append(callback)
+            return lambda: callbacks.remove(callback)
+
+        controller = SimpleNamespace(
+            sink=kwargs["playback_event_sink"], add_active_media_sink=attach, callbacks=callbacks,
+        )
         main.vas.controller = controller
         controllers.append(controller)
 
@@ -113,12 +128,25 @@ def test_runtime_refresh_reuses_capture_worker_and_rebinds_replacement_controlle
     for name in ("MEDIA_TOOLS", "RUNTIME_REPORT", "FATAL_ERROR_INFO", "AUTOPLAY_ENABLED", "visible", "loglevel", "DEFAULT_EDITOR"):
         monkeypatch.setattr(main, name, getattr(main, name))
     main.refresh_runtime_configuration()
+    # Capture the observer set before detachment, as an in-flight dispatch would.
+    first_callbacks = tuple(controllers[0].callbacks)
+    for callback in first_callbacks:
+        callback(None, None)
+    observe.assert_called_once_with(None, None)
+    observe.reset_mock()
     main.refresh_runtime_configuration()
     assert len(controllers) == 2
     assert all(controller.sink is main._capture_committed_playback_event for controller in controllers)
     for controller in controllers:
         assert controller.loudness_repository is loudness_repository
-        assert controller.add_active_media_sink.call_args_list.count(call(main.ONLINE_LOUDNESS.observe)) == 1
+        assert controller.engagement_sink == main.STREAM_TIME.submit
+    assert controllers[0].callbacks == []
+    for callback in first_callbacks:
+        callback(None, None)
+    observe.assert_not_called()
+    for callback in controllers[1].callbacks:
+        callback(None, None)
+    observe.assert_called_once_with(None, None)
     service.configure.assert_called_with(enabled=enabled, retention_days=7, forward_to_log=False)
     assert service.configure.call_count == 2
     service.capture.assert_not_called()

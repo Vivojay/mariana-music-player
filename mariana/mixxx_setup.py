@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from . import mixxx_control as bridge
+from . import studio_jobs
 
 _LOOPMIDI_PACKAGE = "TobiasErichsen.loopMIDI"
 _LOOPBACK_ID = "MarianaMixxxBridge"
@@ -21,7 +22,7 @@ _MIDI_BACKEND = "python-rtmidi==1.5.8"
 
 def _ask(read, message: str) -> bool:
     if read is None:
-        raise ValueError("Run dj mixxx setup in an interactive Mariana terminal to continue setup.")
+        raise ValueError("Run dj mixxx midi setup in an interactive Mariana terminal to continue setup.")
     try:
         return (read(f"{message} [y/N] ") or "").strip().casefold() in {"y", "yes"}
     except (EOFError, KeyboardInterrupt):
@@ -29,10 +30,15 @@ def _ask(read, message: str) -> bool:
 
 
 def _run(arguments: list[str], *, timeout: int, capture: bool = False):
+    studio_jobs.mixxx.checkpoint()
     try:
-        return subprocess.run(arguments, timeout=timeout, capture_output=capture, text=True, check=False)
+        result = subprocess.run(arguments, timeout=timeout, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                                stderr=subprocess.PIPE if capture else subprocess.DEVNULL, text=True, check=False)
     except subprocess.TimeoutExpired:
-        raise ValueError(f"{Path(arguments[0]).name} timed out. Run dj mixxx setup again to resume.") from None
+        raise ValueError(f"{Path(arguments[0]).name} timed out. Run dj mixxx midi setup again to resume.") from None
+    studio_jobs.mixxx.checkpoint()
+    return result
 
 
 def _ensure_backend(read, progress) -> bool:
@@ -46,7 +52,7 @@ def _ensure_backend(read, progress) -> bool:
         progress("Installing the Mariana MIDI backend…")
         result = _run([sys.executable, "-m", "pip", "install", _MIDI_BACKEND], timeout=240)
         if result.returncode:
-            raise ValueError("MIDI backend installation failed. Review the installer output and rerun setup.") from None
+            raise ValueError("MIDI backend installation failed. Check pip and rerun setup.") from None
         importlib.invalidate_caches()
         try:
             importlib.import_module("rtmidi")
@@ -76,7 +82,9 @@ def _ports() -> str | None:
 def _wait_for(probe, seconds: float):
     deadline = time.monotonic() + seconds
     while True:
+        studio_jobs.mixxx.checkpoint()
         found = probe()
+        studio_jobs.mixxx.checkpoint()
         if found or time.monotonic() >= deadline:
             return found
         time.sleep(0.25)
@@ -124,7 +132,8 @@ def _ensure_port(read, progress) -> str | None:
         if executable is None:
             raise ValueError(f"Could not locate loopMIDI after WinGet exited with code {result.returncode}. "
                              "Open loopMIDI from Start and rerun setup.")
-    subprocess.Popen([str(executable)])
+    studio_jobs.mixxx.checkpoint()
+    subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if name := _wait_for(_ports, 3):
         return name
     if not _ask(read, f"In the loopMIDI window, type '{bridge.PORT_NAME}' in New port-name, click +, "
@@ -179,9 +188,12 @@ def _controller_config(
 
 
 def _enable_controller(
-    config: Path, name: str, mapping: Path, *, english: bool = False, visible_menu: bool = False
+    config: Path, name: str, mapping: Path, *, english: bool = False, visible_menu: bool = False,
+    reviewed: bytes | None = None,
 ) -> None:
     original = config.read_bytes()
+    if reviewed is not None and original != reviewed:
+        raise ValueError("Mixxx settings changed during review. Close Mixxx and rerun setup.")
     updated = _controller_config(
         original.decode("utf-8"), name, mapping, english=english, visible_menu=visible_menu
     ).encode("utf-8")
@@ -205,47 +217,57 @@ def _enable_controller(
 
 
 def setup(executable, read, progress) -> str:
+    studio_jobs.mixxx.checkpoint()
     if os.name != "nt":
         raise ValueError("Guided Mixxx bridge setup is currently available on Windows.")
     if not executable:
-        raise ValueError("Mixxx must be installed. Run dj mixxx to launch its setup.")
+        raise ValueError("Mixxx must be installed. Run dj mixxx external to launch its setup.")
     executable = Path(executable)
     if progress is None:
         progress = print
     if not _ensure_backend(read, progress) or not (port := _ensure_port(read, progress)):
-        return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
+        return "Mixxx bridge setup paused. Run dj mixxx midi setup to resume."
     try:
         bridge._exchange(None)
     except ValueError:
         pass
     else:
-        return "Mixxx bridge is connected and responding. Run dj mixxx status."
+        return "Mixxx bridge is connected and responding. Run dj mixxx midi status."
+    studio_jobs.mixxx.checkpoint()
     folder = bridge._install_mapping()
     config = folder.parent / "mixxx.cfg"
     running = _mixxx_running(executable)
     if not running and not config.is_file():
         if not _ask(read, "Open Mixxx once to finish its first-run setup?"):
-            return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
-        subprocess.Popen([str(executable)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return "Mixxx bridge setup paused. Run dj mixxx midi setup to resume."
+        studio_jobs.mixxx.checkpoint()
+        subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         running = True
     if running and not _ask(read, "Finish any first-run Mixxx prompts, save your work, and close Mixxx. "
                                   "Continue after it has closed?"):
-        return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
+        return "Mixxx bridge setup paused. Run dj mixxx midi setup to resume."
     if _mixxx_running(executable) or not config.is_file():
         raise ValueError(f"Mixxx must be closed and have settings in {config.parent}. "
                          "If you use a custom settings folder, load Mariana Mixxx Bridge in that instance manually.")
+    before_review = config.read_bytes()
     if not _ask(read, f"Enable the Mariana controller on '{port}' and open Mixxx to verify it?"):
-        return "Mixxx bridge setup paused. Run dj mixxx setup to resume."
+        return "Mixxx bridge setup paused. Run dj mixxx midi setup to resume."
     english = _ask(read, "Use English (United States) in Mixxx? This only changes Mixxx.")
     visible_menu = _ask(read, "Keep the Mixxx menu bar visible and skip its menu-bar prompt?")
+    # A worker may be parked for minutes while the host reviews three decisions.
+    if _mixxx_running(executable):
+        raise ValueError("Mixxx reopened during review. Close it and rerun setup.")
+    studio_jobs.mixxx.checkpoint()
     _enable_controller(config, port, folder / "Mariana-Mixxx.midi.xml",
-                       english=english, visible_menu=visible_menu)
+                       english=english, visible_menu=visible_menu, reviewed=before_review)
+    studio_jobs.mixxx.checkpoint()
     from .mixxx_audio import prepare_followed_launch
 
     if notice := prepare_followed_launch(executable):
         progress(notice)
+    studio_jobs.mixxx.checkpoint()
     progress("Starting Mixxx and checking controller feedback…")
-    subprocess.Popen([str(executable)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.Popen([str(executable)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def responds():
         try:
@@ -253,7 +275,7 @@ def setup(executable, read, progress) -> str:
         except ValueError:
             return False
 
-    success = "Mixxx bridge is connected and responding. Run dj mixxx status."
+    success = "Mixxx bridge is connected and responding. Run dj mixxx midi status."
     if _wait_for(responds, 15):
         return success
 
@@ -276,5 +298,5 @@ def setup(executable, read, progress) -> str:
              "If the checkbox is greyed out, select the mapping first.")
     if _ask(read, "Retry the connection now?") and _wait_for(responds, 6):
         return success
-    return (f"Mixxx has yet to confirm the bridge. Run dj mixxx setup to retry. "
+    return (f"Mixxx has yet to confirm the bridge. Run dj mixxx midi setup to retry. "
             f"Mixxx startup log: {log_path}")

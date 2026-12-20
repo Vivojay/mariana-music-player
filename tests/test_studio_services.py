@@ -1,0 +1,397 @@
+"""Exercise the paired boundary, including a real offline transcode."""
+
+import http.client
+import json
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import nullcontext
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+from mariana import paired_picture, studio_api
+from mariana.models import MediaRef, MediaSource, PlaybackSnapshot, PlaybackState
+from mariana.video import VideoUnavailable
+from mariana.video_sources import VideoTrack, VideoTracks
+from mariana.web_session import NativeSession, make_server, terminal_control
+
+
+class StudioServices(unittest.TestCase):
+    def setUp(self):
+        self.now = 0.0
+        session = NativeSession(clock=lambda: self.now, trusted=True, share_output=True)
+        session.library = list
+        self.session = session
+        self.token = session.request("pair", session.invite, {"library": True}, [])[1]["token"]
+
+    def test_audio_reference_services_use_engine_constants_and_separate_permissions(self):
+        from mariana import equalizer
+        from mariana.loudness import DEFAULT_HEADROOM_DBTP, TARGET_LUFS, ReplayGainMode
+
+        eq, gain = "studio/v1/equalizer-bands", "studio/v1/replaygain"
+        for route, expected in (
+            (eq, {"frequenciesHz": list(equalizer.FREQUENCIES), "qualityFactor": equalizer.Q,
+                  "transitionSeconds": equalizer.TRANSITION_SECONDS, "maxPresets": equalizer.MAX_PRESETS}),
+            (gain, {"targetLufs": TARGET_LUFS, "defaultHeadroomDbtp": DEFAULT_HEADROOM_DBTP,
+                    "modes": [mode.value for mode in ReplayGainMode]}),
+        ):
+            code, data = self.session.request(route, self.token, {}, [])
+            self.assertEqual((code, data), (200, {"version": 1, **expected}))
+            self.assertEqual(self.session.request(route, self.token, {"write": True}, [])[0], 400)
+            self.session.services("deny " + route.split("/")[-1])
+            self.assertEqual(self.session.request(route, self.token, {}, [])[0], 403)
+            schema = self.session.request("studio/v1/schema", self.token, {}, [])[1]
+            self.assertNotIn("/api/" + route, schema["responses"])
+        self.assertIn(1000, equalizer.FREQUENCIES)
+
+    def test_builtin_podcast_names_exclude_dynamic_urls_and_follow_their_grant(self):
+        from beta import podcasts
+
+        route = "studio/v1/podcast-aliases"
+        with patch.dict(podcasts.vendors, {"private-feed": "https://example.test/secret"}):
+            code, reply = self.session.request(route, self.token, {}, [])
+            self.assertEqual(code, 200)
+            self.assertEqual(reply, {"version": 1, "aliases": list(podcasts.BUILTIN_ALIASES)})
+            self.assertIn("maintenance_phase", reply["aliases"])
+            self.assertNotIn("private-feed", reply["aliases"])
+            self.assertNotIn("://", str(reply))
+            reply["aliases"].clear()
+            self.assertTrue(self.session.request(route, self.token, {}, [])[1]["aliases"])
+        self.session.service_routes -= {route}
+        self.assertEqual(self.session.request(route, self.token, {}, [])[0], 403)
+        schema = self.session.request("studio/v1/schema", self.token, {}, [])[1]
+        self.assertNotIn("/api/" + route, schema["responses"])
+
+    def test_catalogue_and_pulse_families_are_filtered_and_revocable(self):
+        for key in ("catalogue", "pulse-families"):
+            route = "studio/v1/" + key
+            code, payload = self.session.request(route, self.token, {}, [])
+            self.assertEqual(code, 200)
+            if key == "catalogue":
+                self.assertTrue(payload["entries"])
+                for entry in payload["entries"]:
+                    self.assertEqual(set(entry), {"id", "title", "kind", "language", "publisher", "category", "native"})
+            else:
+                for lane in ("time", "volume"):
+                    self.assertEqual(sum(g["count"] for g in payload["families"] if g["lane"] == lane), 216)
+            self.session.service_routes -= {route}
+            self.assertEqual(self.session.request(route, self.token, {}, [])[0], 403)
+
+    def test_factory_envelopes_are_complete_detached_and_independently_revocable(self):
+        from mariana.pulse import validate_points
+        from mariana.pulse_rack import factory_slots
+
+        for lane in ("time", "volume"):
+            route = f"studio/v1/pulse-{lane}-curves"
+            code, payload = self.session.request(route, self.token, {}, [])
+            self.assertEqual(code, 200)
+            self.assertEqual(payload["lane"], lane)
+            self.assertEqual([item["number"] for item in payload["banks"]], list(range(1, 16)))
+            actual = [(b["name"], pad) for b in payload["banks"] for pad in b["pads"]]
+            self.assertEqual(len(actual), 540)
+            for (bank, pad), (_, source, slot) in zip(actual, factory_slots(lane), strict=True):
+                self.assertEqual((bank, pad["name"], pad["points"]), (source, slot["name"], slot["points"]))
+                validate_points(pad["points"], 8 if lane == "time" else 1)
+            actual[0][1]["points"][0][0] = 42
+            self.assertEqual(self.session.request(route, self.token, {}, [])[1]["banks"][0]["pads"][0]["points"][0][0], 0)
+            self.session.services(f"deny pulse-{lane}-curves")
+            self.assertEqual(self.session.request(route, self.token, {}, [])[0], 403)
+            self.assertNotIn("/api/" + route, self.session.request("studio/v1/schema", self.token, {}, [])[1]["responses"])
+        self.assertEqual(self.session.request("studio/v1/pulse-pads", self.token, {}, [])[0], 200)
+
+    def test_all_pad_addresses_and_control_limits_are_static_and_revocable(self):
+        from mariana.fx_presets import CHOICES, CONTROLS
+        from mariana.pulse_rack import LANES, factory_slots
+
+        def read(name, expected=200):
+            code, data = self.session.request("studio/v1/" + name, self.token, {}, [])
+            self.assertEqual(code, expected)
+            return data
+
+        banks = read("pulse-pads")["banks"]
+        self.assertEqual([b["number"] for b in banks], list(range(1, 16)))
+        for b in banks:
+            self.assertEqual(set(b), {"number", "name", *LANES})
+            self.assertEqual([len(b[lane]) for lane in LANES], [36, 36])
+        for lane in LANES:
+            self.assertEqual([(b["name"], name) for b in banks for name in b[lane]],
+                             [(name, slot["name"]) for _, name, slot in factory_slots(lane)])
+        controls = read("effect-controls")["controls"]
+        self.assertEqual(len(controls), 54)
+        self.assertEqual({c["id"]: (c["minimum"], c["maximum"], c["default"]) for c in controls}, CONTROLS)
+        for c in controls:
+            self.assertEqual(c["choices"], list(CHOICES.get(c["id"], ())))
+        banks[0]["time"][0] = "edited client copy"
+        self.assertNotEqual(read("pulse-pads")["banks"][0]["time"][0], banks[0]["time"][0])
+        for name in ("effect-controls", "pulse-pads"):
+            route = "studio/v1/" + name
+            self.assertIn("/api/" + route, read("schema")["responses"])
+            self.session.service_routes -= {route}
+            read(name, 403)
+            self.assertNotIn("/api/" + route, read("schema")["responses"])
+
+    def test_job_and_recipe_metadata_are_private_read_only_and_independently_revocable(self):
+        from mariana import studio_jobs
+        from mariana.fx_presets import PRESET_GROUPS
+
+        session, token = self.session, self.token
+        session.studio_view = Mock(side_effect=AssertionError("Service must not start a bridge"))
+        jobs, recipes = "studio/v1/mixxx-job", "studio/v1/effect-settings"
+        job = studio_jobs.StudioJob()
+        ready = threading.Event()
+
+        def wait_for_approval():
+            job.phase("install")
+            job.progress("private-metadata")
+            ready.set()
+            job.ask("private-question", timeout=3)
+
+        with patch.object(studio_jobs, "mixxx", job):
+            self.assertEqual(session.request(jobs, token, {}, [])[1]["state"], "idle")
+            job.start(wait_for_approval, grace=0, cancellable=True)
+            try:
+                self.assertTrue(ready.wait(1))
+                deadline = time.monotonic() + 1
+                while job.status() != "waiting" and time.monotonic() < deadline:
+                    time.sleep(0.005)
+                code, status = session.request(jobs, token, {}, [])
+                self.assertEqual((code, status["state"], status["phase"]), (200, "waiting", "install"))
+                self.assertNotIn("private", json.dumps(status))
+                self.assertEqual(session.request(jobs, token, {"answer": "yes"}, [])[0], 400)
+                self.assertEqual(job.status(), "waiting")
+            finally:
+                job.respond()
+                job.thread.join(2)
+            self.assertEqual(session.request(jobs, token, {}, [])[1]["state"], "cancelled")
+        session.service_routes -= {jobs}
+        self.assertEqual(session.request(jobs, token, {}, [])[0], 403)
+        code, response = session.request(recipes, token, {}, [])
+        self.assertEqual(code, 200)
+        self.assertEqual(len(response["recipes"]), 89)
+        for row in response["recipes"]:
+            values = {v["id"]: v["value"] for v in row["parameters"]}
+            self.assertEqual(values, PRESET_GROUPS[row["group"]][row["name"]])
+        session.service_routes -= {recipes}
+        self.assertEqual(session.request(recipes, token, {}, [])[0], 403)
+        session.studio_view.assert_not_called()
+
+    def test_static_catalogs_obey_the_same_per_service_grants(self):
+        def read(name):
+            code, result = self.session.request("studio/v1/" + name, self.token, {}, [])
+            self.assertEqual(code, 200)
+            return result
+
+        banks = read("pulse-banks")
+        self.assertEqual([row["number"] for row in banks["banks"]], list(range(1, 16)))
+        self.assertEqual(banks["padsPerLane"], 36)
+        self.assertEqual(banks["lanes"], ["time", "volume"])
+        self.assertEqual(sum(len(row["instruments"]) for row in read("wavetables")["families"]), 64)
+        self.assertEqual(sum(len(row["recipes"]) for row in read("effect-recipes")["groups"]), 89)
+        for key in ("wavetables", "pulse-banks", "effect-recipes"):
+            self.session.service_routes -= {"studio/v1/" + key}
+            self.assertEqual(self.session.request("studio/v1/" + key, self.token, {}, [])[0], 403)
+            self.assertNotIn("/api/studio/v1/" + key, read("schema")["responses"])
+
+    def test_contract_permissions_and_budget(self):
+        session = self.session
+        for index, route in enumerate(sorted(studio_api.ROUTES)):
+            if index and index % studio_api.BURST == 0:
+                self.assertEqual(session.request(route, self.token, {}, [])[0], 429)
+                self.now += studio_api.PERIOD
+            self.assertEqual(session.request(route, "wrong", {}, [])[0], 403)
+            self.assertEqual(session.request(route, self.token, {"path": "x"}, [])[0], 400)
+            status, data = session.request(route, self.token, {}, [])
+            self.assertEqual(status, 200, route)
+            self.assertEqual(data["version"], 1)
+            self.assertNotIn(self.token, json.dumps(data))
+        route = "studio/v1/services"
+        for _ in range(-len(studio_api.ROUTES) % studio_api.BURST):
+            self.assertEqual(session.request(route, self.token, {}, [])[0], 200)
+        self.assertEqual(session.request(route, self.token, {}, [])[0], 429)
+        self.now += 1
+        with patch.object(studio_api, "describe", side_effect=lambda *a, **k: session.review()):
+            self.assertEqual(session.request(route, self.token, {}, [])[0], 403)
+        self.assertEqual(session.request(route, self.token, {}, [])[0], 403)
+
+    def test_schema_matches_responses_and_omits_identifiers(self):
+        session = self.session
+        session.controls = True
+        session.playback = {
+            "state": "playing", "source": "local", "seekable": True, "media_id": "private-rotation-37ab4e",
+            "occurrence": "private-rotation-37ab4e", "position_seconds": 12, "duration_seconds": 50, "playback_rate": 1.5,
+            "chapter_markers": [{"title": "private-rotation-37ab4e", "start_time": 5.5, "end_time": 24.0}],
+        }
+        schema = session.request("studio/v1/schema", self.token, {}, [])[1]
+        self.assertEqual(set(schema["responseFields"]), {"/api/" + route for route in studio_api.ROUTES})
+        for index, (path, fields) in enumerate(schema["responseFields"].items(), 1):
+            if index % studio_api.BURST == 0:
+                self.now += studio_api.PERIOD
+            code, payload = session.request(path.removeprefix("/api/"), self.token, {}, [])
+            self.assertEqual(code, 200)
+            self.assertEqual(set(fields), set(payload))
+            self.assertNotIn("private-rotation-37ab4e", json.dumps(payload, allow_nan=False))
+            if path.endswith("/transport"):
+                self.assertTrue(payload["controls"] and payload["seekable"])
+                self.assertEqual((payload["positionSeconds"], payload["rate"]), (12, 1.5))
+            if path.endswith("/chapters"):
+                self.assertEqual(payload["segments"], [{"startSeconds": 5.5, "endSeconds": 24}])
+
+    def test_projection_bounds_and_live_behavior(self):
+        data = {"position_seconds": float("nan"), "duration_seconds": 20, "source": "/secret",
+                "state": "secret", "playback_rate": True, "live": True, "seekable": True,
+                "buffered_seconds": 2**99, "chapter_markers": [None, {}, {"start_time": 5, "end_time": 2},
+                {"start_time": -1, "end_time": 5}] + [None] * studio_api.MAX_SEGMENTS}
+        result = studio_api.describe("studio/v1/transport", similarity=False, playback=data)
+        for key in ("state", "source", "positionSeconds", "durationSeconds", "bufferedSeconds", "rate"):
+            self.assertIsNone(result[key])
+        self.assertFalse(result["seekable"])
+        self.assertEqual(studio_api.describe("studio/v1/chapters", similarity=False, playback=data),
+                         {"version": 1, "segments": [], "truncated": True})
+        with self.assertRaises(ValueError):
+            studio_api.describe("studio/v1/unknown", similarity=False)
+
+    def test_projection_does_not_cross_a_track_change(self):
+        session = self.session
+        session.playback = {"occurrence": "old"}
+
+        def switch(*_args, **_kwargs):
+            session.playback = {"occurrence": "new"}
+            return {"version": 1}
+
+        with patch.object(studio_api, "describe", side_effect=switch):
+            self.assertEqual(session.request("studio/v1/chapters", self.token, {}, [])[0], 409)
+        with session.studio_lock:
+            self.assertEqual(session.request("studio/v1/transport", self.token, {}, [])[0], 409)
+        self.now += 91
+        self.assertEqual(session.request("studio/v1/transport", self.token, {}, [])[0], 403)
+
+    def test_picture_metadata_and_changed_window(self):
+        session = self.session
+        media = MediaRef(MediaSource.LOCAL, "private.mp4")
+        snapshot = PlaybackSnapshot(PlaybackState.PAUSED, media=media, session_id="one")
+        with patch.object(paired_picture, "LocalVideo") as local:
+            presentation = paired_picture.Presentation(None, lambda: snapshot, None, media)
+        session.picture = presentation
+        player = local.return_value
+        player.snapshot.return_value = snapshot
+        status = {"state": "ready", "handle": "private", "captions": False, "window_start_seconds": 1,
+                  "window_end_seconds": 10, "position_seconds": 3, "playing": False, "playback_rate": 1}
+        player.status.return_value = status
+
+        def request(**kwargs):
+            return session.request("video-window", self.token, kwargs, [])
+
+        for bad in ("x" * 64, "a" * 63, None, 3):
+            self.assertEqual(request(ticket=bad)[0], 400)
+        self.assertEqual(request(path="private")[0], 400)
+        player.status.assert_not_called()
+        with session.picture_lock:
+            self.assertEqual(request()[0], 409)
+        with presentation.busy:
+            self.assertEqual(request()[0], 409)
+        code, info = request()
+        self.assertEqual((code, info["caption"], info["end"]), (200, "", 10))
+        status["captions"] = {"text": "x" * 2200}
+        self.assertEqual(request()[1]["caption"], "x" * 2048)
+        ticket = info["ticket"]
+        player.status.side_effect = [status, dict(status, handle="new")]
+        self.assertEqual(request(ticket=ticket)[0], 409)
+        player.status.side_effect = None
+        player.status.return_value = {"state": "preparing"}
+        self.assertEqual(request(), (200, {"state": "preparing"}))
+        self.assertEqual(request(ticket=ticket)[0], 409)
+        self.assertTrue(session.request("state", self.token, {}, [])[1]["picture"])
+        session.review()
+        self.assertEqual(request()[0], 403)
+
+    def test_host_controls_do_not_acquire_browser_origin(self):
+        session = self.session
+        output = []
+        self.assertFalse(terminal_control(session, "video open", output.append))
+        self.assertIsNone(paired_picture.browser())
+        for action in ("view flow", "focus command", "notice hello", "draft video open", "library jazz", "clear"):
+            self.assertTrue(terminal_control(session, "web " + action, output.append))
+            data = session.request("state", self.token, {}, [])[1]["browserAction"]
+            self.assertEqual(data["action"], action.split()[0])
+            self.assertEqual(session.request("browser-ack", self.token, {"id": data["id"]}, [])[0], 200)
+            self.assertIsNone(session.browser_action)
+        for action in ("approve private", "approve share", "status", "revoke", "close"):
+            self.assertTrue(terminal_control(session, "web " + action, output.append))
+            if action.startswith("approve"):
+                self.assertEqual(session.share_output, action.endswith("share"))
+        self.assertTrue(session.closed)
+        self.assertFalse(session.trusted)
+
+    def test_loopback_server(self):
+        assets = Path(__file__).resolve().parents[1] / "web/player"
+        with make_server(self.session, assets, [], lambda: True) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                port = server.server_port
+                for origin, expected in [(f"http://127.0.0.1:{port}", 200), ("https://example.org", 403)]:
+                    client = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+                    try:
+                        client.request("POST", "/api/studio/v1/services", "{}", headers={
+                            "Authorization": "Bearer " + self.token, "Origin": origin,
+                            "Content-Type": "application/json"})
+                        reply = client.getresponse()
+                        self.assertEqual(reply.status, expected)
+                        payload = json.loads(reply.read())
+                        if expected == 200:
+                            self.assertEqual(payload["paths"], sorted("/api/" + k for k in studio_api.ROUTES))
+                    finally:
+                        client.close()
+            finally:
+                server.shutdown()
+                thread.join(3)
+
+    def test_superseded_open_cannot_replace_close(self):
+        session = self.session
+        media = MediaRef(MediaSource.LOCAL, "private.mp4")
+        player = Mock()
+        def close(*_args, **_kwargs):
+            return paired_picture.show(session, None, None, None, None, "audio")
+        player.player.request.side_effect = close
+        with patch.object(paired_picture, "Presentation", return_value=player), self.assertRaises(VideoUnavailable):
+            paired_picture.show(session, None, None, None, media, "video")
+        self.assertIsNone(session.picture)
+        player.player.close.assert_called_once()
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires FFmpeg")
+    def test_provider_uses_only_silent_windows(self):
+        with tempfile.TemporaryDirectory() as base:
+            folder = Path(base)
+            path = folder / "private.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=blue:size=160x96:duration=2",
+                            "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "2", "-c:v", "mpeg4",
+                            "-c:a", "aac", str(path)], check=True, timeout=15)
+            media = MediaRef(MediaSource.YOUTUBE, "https://youtu.be/abcdefghijk")
+            state = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="test")
+            tracks = VideoTracks(VideoTrack("https://private.invalid/video", container="mp4"), duration=2)
+            resolver = Mock(return_value=tracks)
+            with patch("mariana.video.video_track_proxy", return_value=nullcontext(path)):
+                paired_picture.show(self.session, folder / "frames", lambda: state, lambda tool: tool,
+                                    media, "video", resolve_video=resolver)
+                try:
+                    end = time.monotonic() + 14
+                    while True:
+                        status, data = self.session.request("video-window", self.token, {}, [])
+                        self.assertEqual(status, 200)
+                        self.assertNotIn("private", str(data))
+                        if data["state"] != "preparing" or time.monotonic() >= end:
+                            break
+                        time.sleep(0.05)
+                    self.assertEqual(data["state"], "ready", self.session.picture.player.status())
+                    resolver.assert_called_once()
+                    code, blob, mime = self.session.request("video-window", self.token, {"ticket": data["ticket"]}, [])
+                    self.assertEqual((code, mime), (200, "video/mp4"))
+                    result = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                                             "-of", "csv=p=0", "pipe:0"], input=blob, capture_output=True,
+                                            timeout=10, check=True)
+                    self.assertEqual(result.stdout.strip(), b"video")
+                finally:
+                    self.session.picture.player.close()
