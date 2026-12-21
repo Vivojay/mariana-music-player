@@ -62,11 +62,15 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await expect(commandSuggestions).not.toHaveAttribute('aria-busy')
     await expect(suggestionStatus).toContainText(/^\d+ command suggestions/)
     await expect(suggestions.getByRole('option', { selected: true }).locator('strong')).toHaveText('play')
-    // Backend readiness precedes the interactive prompt reaching the renderer.
-    // Wait for that final startup output before testing transcript stability.
     await expect(page.getByLabel('Terminal output')).toContainText(/ready\s*❱/, { timeout: 10_000 })
+    // The PTY can redraw an idle prompt after it first appears. Check what
+    // the explorer sends to the PTY independently of those output redraws.
     const inputCounts = await observeTerminalInput(application, 'sleep status')
-    const terminalBeforeAcceptance = await page.getByLabel('Terminal output').textContent()
+    const expectNoTerminalInput = async (action: string) => {
+      expect(await inputCounts.jsonValue(), `${action} must not write to the PTY`).toEqual({
+        submitted: 0, unexpected: 0,
+      })
+    }
     await commandSuggestions.press('ArrowDown')
     await expect(commandSuggestions).toHaveAttribute('aria-activedescendant', /command-suggestion-/)
     await expect(suggestions.getByRole('option', { selected: true }).locator('strong')).toHaveText('playlist')
@@ -74,17 +78,18 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await expect(commandSuggestions).toHaveValue('playlist')
     await expect(suggestions).toBeHidden()
     await expect(commandSuggestions).toBeFocused()
-    expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
+    await expectNoTerminalInput('Tab completion')
     await commandSuggestions.fill('pla')
     await suggestions.getByRole('option').getByText('play', { exact: true }).click()
     await expect(commandSuggestions).toHaveValue('play')
     await expect(suggestions).toBeHidden()
-    expect(await page.getByLabel('Terminal output').textContent()).toBe(terminalBeforeAcceptance)
+    await expectNoTerminalInput('Clicking a suggestion')
     await commandSuggestions.fill('pla')
     await expect(suggestions).toBeVisible()
     await commandSuggestions.press('Escape')
     await expect(suggestions).toBeHidden()
-    expect(await inputCounts.jsonValue()).toEqual({ submitted: 0, unexpected: 0 })
+    await expect(commandSuggestions).toHaveValue('pla')
+    await expectNoTerminalInput('Dismissing suggestions with Escape')
     const commandCatalog = await page.evaluate(() => window.mariana.backend.commandCatalog())
     expect(commandCatalog.ok).toBe(true)
     if (commandCatalog.ok) {
@@ -109,6 +114,7 @@ test('hosts the real Mariana PTY in the riced terminal shell', async () => {
     await expect(page.getByLabel('Desktop operational status')).toContainText('PTY')
     await expect(page.getByLabel('Terminal theme')).toHaveValue('aurora')
     await commandSuggestions.fill('sleep status')
+    await expectNoTerminalInput('Typing the command')
     await commandSuggestions.press('Enter')
     await expect(commandSuggestions).toHaveValue('')
     await expect(page.getByLabel('Terminal output')).toContainText('Sleep timer is inactive', { timeout: 10_000 })
