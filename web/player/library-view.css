@@ -50,17 +50,47 @@ body[data-mode=flow] .player-dock {
 }
 
 /* The paired player stays reachable while readers browse Home and Library. */
+body[data-mode=flow] { --paired-dock: calc(64px + env(safe-area-inset-bottom, 0px)); }
+/* Scrolling belongs to the workspace. Focusing controls must leave the
+   header and playback row in the viewport. */
+:root:has(body[data-mode=flow] #native-controls:not([hidden])) { overflow: hidden; overflow: clip; }
+body[data-mode=flow]:has(#native-controls:not([hidden])) {
+  display:grid; grid-template-rows:auto minmax(0,1fr) var(--paired-dock);
+  grid-template-columns:minmax(0,1fr); height:100vh; height:100dvh; min-height:0; overflow:hidden;
+}
+body[data-mode=flow]:has(#native-controls:not([hidden])) .top {
+  min-height:0; padding-block:.45rem; flex-wrap:wrap; gap:.35rem;
+}
+body[data-mode=flow]:has(#native-controls:not([hidden])) #native-workspace {
+  width:100%; min-height:0; overflow:auto; overscroll-behavior:contain; padding-block:1rem;
+}
+@media (max-width:52rem) {
+  body[data-mode=flow]:has(#native-controls:not([hidden])) #native-workspace { padding-top:0; }
+  body[data-mode=flow] #native-flow-nav { margin-top:.5rem; }
+}
+@media (min-width:52.01rem) {
+  body[data-mode=flow] #native-flow-nav {
+    top:0; max-height:calc(100vh - 10rem); max-height:calc(100dvh - 10rem - env(safe-area-inset-bottom, 0px));
+    overflow-y:auto; flex-wrap:nowrap; scrollbar-width:thin; scrollbar-gutter:stable; padding-right:.5rem;
+  }
+  body[data-mode=flow] #native-flow-nav button { flex-shrink:0; }
+}
+body[data-mode=flow] #native-home .editorial-ticker { position:static; }
+
 body[data-mode=flow] #native-workspace #native-transport {
   display:flex; position:fixed; z-index:14; inset:auto 0 0; justify-content:center;
-  gap:.5rem; margin:0; padding:.65rem .6rem max(.65rem,env(safe-area-inset-bottom));
-  background:var(--panel); border-top:1px solid var(--border); box-shadow:0 -6px 28px #0004;
+  height:var(--paired-dock); align-items:center; flex-wrap:nowrap; gap:.5rem; margin:0;
+  padding:0 .6rem env(safe-area-inset-bottom, 0px);
+  background:linear-gradient(var(--panel),var(--panel)),var(--background);
+  border-top:1px solid var(--border); box-shadow:0 -6px 28px #0003;
 }
 #native-workspace #native-transport button {
   width:auto; min-height:2.5rem; border-radius:2rem; padding:.4rem 1rem;
   font:600 .92rem/1.15 system-ui,sans-serif;
 }
-body[data-mode=flow] #native-controls {padding-bottom:calc(4.5rem + env(safe-area-inset-bottom))}
-body[data-mode=flow] #native-home .browser-editorial {--editorial-dock:calc(4rem + env(safe-area-inset-bottom))}
+@supports not selector(:has(*)) {
+  body[data-mode=flow] #native-controls { padding-bottom:var(--paired-dock); }
+}
 #paired-accounts {min-width:0; border:1px solid var(--border); padding:1rem}
 #paired-accounts :is(button,select) {margin-top:.55rem}
 body[data-mode=flow] .player-feature .player-dock .transport {display:flex;flex-wrap:wrap}
@@ -129,7 +159,7 @@ body[data-mode=flow] .player-feature .player-dock .transport button[data-glyph] 
   body[data-handset=android] .player-dock .transport button{border-radius:16px}
   body[data-handset=android] #workspace-navigation .workspace-links button{min-block-size:48px}
   body[data-mode=flow] :is(.workspace-links,#native-flow-nav) button {min-height:44px}
-  body[data-mode=flow] #native-transport{overflow-x:auto;flex-wrap:nowrap;justify-content:flex-start;gap:6px}
+  body[data-mode=flow] #native-workspace #native-transport{overflow-x:auto;justify-content:safe center;gap:6px}
   body[data-mode=flow] #native-transport button{min-width:44px;min-height:44px;flex-shrink:0}
   @media (prefers-reduced-motion:no-preference) {
     body[data-mode=flow] :is(.player-dock,#native-transport) button{transition:transform .16s ease,background-color .16s ease}

@@ -116,7 +116,9 @@ button:not(:disabled):active { transform: translateY(1px); }
   color: var(--paper);
   border-color: var(--ink);
 }
-#pair:hover { background: #423246; }
+#pair:enabled:hover { background: #423246; }
+#pair-status { margin: .85rem 0 0; font-size: .9rem; }
+#pair-status:empty { display: none; }
 #pair::after { content: ""; display: inline-block; width: .48em; height: .48em; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); margin-left: .8em; }
 #pairing :focus-visible, .player-cover :focus-visible { outline-color: #6d3493; }
 
@@ -154,16 +156,59 @@ body[data-mode=flow] #native-controls {
   color: var(--ink);
   box-shadow: inset .23rem 0 #7250b6;
 }
-.flow-content { min-width: 0; display: grid; gap: 1rem; }
+.flow-content { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .flow-content > section {
   margin: 0;
   padding: clamp(1rem, 2.5vw, 2.3rem);
   border-radius: .8rem;
-  scroll-margin-block-start: 4.6rem;
+  scroll-margin-block-start: 1rem;
+}
+/* Leave space to align even a short panel with the top of the sidebar. */
+body[data-mode=flow] .flow-content > section:not(#native-player) {
+  min-block-size: max(0px, calc(100dvh - 10rem - env(safe-area-inset-bottom, 0px)));
 }
 .flow-content h2 { margin: 0; font: 800 clamp(1.5rem, 2.8vw, 2.65rem)/1.08 var(--display); letter-spacing: -.055em; }
 .flow-content h3 { letter-spacing: -.025em; }
 .flow-content p, .native-connection { overflow-wrap: anywhere; }
+/* Tool panels share the Home markup, but have two groups of controls.
+   Size the groups to the space inside the panel, independent of window chrome. */
+.native-workspace-tools .editorial-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  grid-auto-rows: auto;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+.native-workspace-tools .editorial-card {
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--border);
+  border-radius: .7rem;
+  background: var(--background);
+}
+.native-workspace-tools .editorial-card-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+.native-workspace-tools .editorial-card-copy h3 {
+  flex-basis: 100%;
+  margin: 0 0 .2rem;
+  font-size: 1.06rem;
+}
+.native-workspace-tools .editorial-card-copy button,
+.native-workspace-tools > button, #paired-accounts :is(button, select) {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  font-size: .9rem;
+  background: var(--panel);
+}
+#native-studio-desk:not(:empty) { margin-bottom: 1rem; }
+#native-studio-desk .msd { background: var(--background); color: var(--text); }
+#native-studio-desk .msd :is(.msd-row, .msd-grid) { min-width: 0; }
+#native-studio-desk .msd :is(button, select, input) { min-width: 0; }
 #native-player { padding: 0; overflow: hidden; }
 .player-cover {
   display: grid;
@@ -182,34 +227,37 @@ body[data-mode=flow] #native-controls {
 }
 #native-artist { font-size: clamp(1rem, 1.7vw, 1.45rem); font-weight: 650; }
 #native-position { margin-top: .4rem; color: #5d525e; font: .83rem/1.5 var(--mono); }
-#native-transport { margin: 1.35rem 0 0; gap: .36rem; }
+/* Transport is on the dark dock, independent of the light sleeve. */
 #native-transport button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: .4rem .75rem;
   min-width: 2.75rem;
   min-height: 2.75rem;
-  border: 1px solid #aaa0a5;
+  border: 1px solid var(--muted);
   border-radius: 2rem;
-  color: var(--ink);
-  background: transparent;
+  color: var(--text);
+  background: var(--background);
   font: 700 .88rem/1 var(--sans);
 }
-#native-transport button:not(:disabled):hover { border-color: var(--ink); background: #e0d6de; }
-#native-transport #native-play-pause { color: var(--paper); background: var(--ink); border-color: var(--ink); padding-inline: 1rem; gap: .5rem; }
-#native-transport #native-play-pause:not(:disabled):hover { background: #483646; }
-#native-play-pause::before, .skip-icon {
-  content: "";
-  width: 0;
-  height: 0;
-  border-block: .38rem solid transparent;
-  border-inline-start: .56rem solid currentColor;
+#native-transport button:not(:disabled):hover {
+  color: var(--text);
+  background: var(--border);
+  border-color: var(--text);
 }
-#native-play-pause[data-glyph=pause]::before { width: .6rem; height: .8rem; border: solid currentColor; border-width: 0 .19rem; }
-.skip-icon { position: relative; }
-.skip-icon::after { content: ""; position: absolute; left: 1px; top: -.38rem; height: .76rem; border-right: 2px solid currentColor; }
-button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
+#native-transport button[data-glyph] { position: relative; }
+#native-transport button[data-glyph]::before {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+#native-transport #paired-replay { flex: 0 0 44px; }
+#native-workspace #native-transport button[data-glyph]:not(.primary):enabled:hover {
+  background: var(--border);
+}
+#native-play-pause[data-glyph=play]::before,
+#native-play-pause[data-glyph=pause]::before { width: 20px; height: 20px; border: 0; }
+#native-workspace #native-transport .primary:enabled:hover { filter: brightness(1.1); }
 
 .playback-tools, .session-strip { padding-inline: clamp(1rem, 2.3vw, 2rem); }
 #native-scrubber { display: flex; align-items: center; gap: 1rem; padding-block: .75rem .25rem; }
@@ -294,6 +342,14 @@ button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
 .flow-content :is(input, select) { max-width: 100%; }
 #native-collections .collection-record[aria-current=true] { border-inline-start: .2rem solid var(--accent); padding-inline-start: .7rem; }
 
+/* Keep the artwork proportional to the visible window on a short desktop. */
+@media (min-width: 39.01rem) {
+  .player-cover { grid-template-columns: minmax(0, 1fr) clamp(10rem, 24vw, 21rem); }
+  .player-cover .sleeve-print { width: min(78%, 26vh); }
+  .player-copy { padding: clamp(1.15rem, 3vh, 2.2rem) clamp(1rem, 2.3vw, 2rem); }
+  #native-title { margin-block: .5rem .3rem; font-size: clamp(2rem, min(4vw, 6vh), 4rem); }
+  #native-position { margin-top: .2rem; }
+}
 @media (max-width: 52rem) {
   body[data-mode=flow] #native-controls { display: block; }
   #native-flow-nav {
@@ -310,6 +366,10 @@ button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
     scroll-padding-inline: .4rem;
   }
   #native-flow-nav button { flex: none; }
+  .flow-content > section { scroll-margin-block-start: 5.25rem; }
+  body[data-mode=flow] .flow-content > section:not(#native-player) {
+    min-block-size: max(0px, calc(100dvh - 14.5rem - env(safe-area-inset-bottom, 0px)));
+  }
   #native-flow-nav .rail-title { display: none; }
   #native-flow-nav button[aria-current=page] { box-shadow: inset 0 -.15rem #7250b6; }
 }
@@ -323,14 +383,20 @@ button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
   .player-cover .sleeve-art { grid-row: 1; height: clamp(5rem, 16vh, 8rem); }
   .player-cover .sleeve-print { width: 49%; max-width: 12rem; }
   #native-title { margin-top: .65rem; }
-  #native-transport { gap: .3rem; margin-top: 1rem; }
   #native-transport button { padding-inline: .64rem; }
   #native-preferences { display: block; }
-  .quick-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
-  #native-find-similar { grid-column: 2 / -1; justify-self: start; }
-  .quick-controls .volume-control { grid-column: 1 / 3; grid-row: 2; }
+  .quick-controls { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .45rem; }
+  .quick-controls #listening-lyrics { justify-self: start; }
+  .quick-controls #native-find-similar { grid-column: 1 / -1; justify-self: start; }
+  .quick-controls #native-mute { grid-column: 3; grid-row: 2; }
+  .quick-controls .volume-control { grid-column: 1 / 3; grid-row: 2; min-width: 0; }
   #native-volume { flex: 1; min-width: 0; }
-  #native-mute { grid-column: 3; grid-row: 2; }
+  .quick-controls button { max-width: 100%; }
+  #native-command-card #native-command { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+  #native-command-card #native-text { width: 100%; }
+  #native-command-card #native-catalog-toolbar :is(label, select, input) { width: 100%; min-width: 0; }
+  #native-command-card #native-catalog-toolbar label { display: grid; gap: .3rem; }
+  #native-command-card #native-command button { justify-self: start; }
   #native-library-results li, #native-library-results li.similar-available {
     display: flex;
     flex-wrap: wrap;
@@ -338,6 +404,9 @@ button[data-command=".prev"] .skip-icon { transform: rotate(180deg); }
   }
   #native-library-results li > div { flex: 1 1 100%; }
   .native-session-actions button { min-height: 2.75rem; }
+  #native-studio-desk .msd, .native-workspace-tools .editorial-card { padding: .75rem; }
+  #native-studio-desk .msd select { max-width: 100%; }
+  #native-studio-desk .msd .msd-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .top nav button, #native-flow-nav button, #native-transport button { transition: background-color .15s ease, color .15s ease; }

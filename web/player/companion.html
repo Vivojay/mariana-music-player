@@ -46,7 +46,8 @@
         <label class="native-library-optin">
           <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. With session and output approval, share lyrics, Studio controls, XP and paired history. Requested video and available captions appear here. Audio stays on the host.
         </label>
-        <button id="pair" class="primary">Connect native session</button>
+        <button id="pair" class="primary" disabled aria-describedby="pair-status">Connect native session</button>
+        <p id="pair-status" role="status">Loading controls… If this message stays here, open the terminal invitation in a regular browser tab.</p>
       </div>
       <div class="sleeve-art" aria-hidden="true">
         <div class="sleeve-print"><span class="vinyl-disc"></span><span class="vinyl-jacket"></span></div>

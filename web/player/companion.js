@@ -25,7 +25,12 @@
   }
   if (!byId('native-workspace')) return;
   const invitation = new URLSearchParams(location.hash.slice(1)).get('pair');
+  const pairStatus = byId('pair-status');
   history.replaceState(null, '', location.pathname + location.search);
+  if (!window.MarianaCommandInput?.mount || !globalThis.MarianaLibraryView?.mount) {
+    pairStatus.textContent = 'The command or library controls failed to load. Open the terminal invitation in a regular browser tab.';
+    return;
+  }
   const output = byId('native-log'), note = byId('native-message'), pending = byId('native-pending');
   const catalog = [];
   let token, timer, lastJob, busy = false;
@@ -99,13 +104,33 @@
     for (const btn of switches) btn.setAttribute('aria-pressed', String(btn.dataset.mode === mode));
     consoleView?.setMode(mode);
     showPanel(panel,true);
+    if (token) window.scrollTo?.(0,0);
   }
   for (const btn of switches) btn.onclick = () => setView(btn.dataset.mode);
   for (const btn of nav) btn.onclick = () => {
     showPanel(btn.dataset.panel);
-    if (window.matchMedia('(max-width: 52rem)').matches) {
-      byId(btn.getAttribute('aria-controls'))?.scrollIntoView({block:'start'});
+    const section = byId(btn.getAttribute('aria-controls'));
+    if (!section || section.hidden) return;
+    const workspace = byId('native-workspace');
+    if (getComputedStyle(workspace).overflowY === 'visible') {
+      // Older layouts scroll the document instead of the workspace.
+      section.scrollIntoView({block:'start'});
+      return;
     }
+    const rail = byId('native-flow-nav');
+    const compact = window.matchMedia('(max-width: 52rem)').matches;
+    const bounds = rail.getBoundingClientRect();
+    const item = btn.getBoundingClientRect();
+    if (compact) {
+      if (item.left < bounds.left) rail.scrollLeft += item.left - bounds.left;
+      if (item.right > bounds.right) rail.scrollLeft += item.right - bounds.right;
+    } else {
+      if (item.top < bounds.top) rail.scrollTop += item.top - bounds.top;
+      if (item.bottom > bounds.bottom) rail.scrollTop += item.bottom - bounds.bottom;
+    }
+    const padding = parseFloat(getComputedStyle(workspace).paddingTop) || 0;
+    const offset = section.getBoundingClientRect().top - workspace.getBoundingClientRect().top;
+    workspace.scrollTop += offset - (compact ? bounds.height + 12 : padding);
   };
   byId('native-find-similar').onclick = () => {
     if (shownMedia.occurrence) showPanel('similar',true,{occurrence:shownMedia.occurrence,title:shownMedia.title});
@@ -772,10 +797,11 @@
     input.oninput = () => { catalogOffset = 0; suggest(); };
   byId('native-catalog-prev').onclick = () => { catalogOffset = Math.max(0,catalogOffset-32); suggest(); };
   byId('native-catalog-next').onclick = () => { catalogOffset += 32; suggest(); };
-  byId('pair').disabled = !invitation;
-  if (!invitation) note.textContent = 'Run web session at the Mariana prompt and open its private invitation.';
-  byId('pair').onclick = async () => {
-    byId('pair').disabled = true;
+  const connect = byId('pair');
+  connect.onclick = async () => {
+    if (!invitation || connect.disabled) return;
+    connect.disabled = true;
+    pairStatus.textContent = 'Connecting to the Mariana terminal…';
     try {
       const result = await api('pair', invitation, {library:byId('share-native-library').checked});
       token = result.token;
@@ -792,10 +818,13 @@
       flow?.setEnabled(result.controls === true, result.library === true);
       showPanel(panelAvailable('home') ? 'home' : 'commands',true);
       drawSession(result.session);
+      window.scrollTo?.(0,0);
       consoleView?.focus();
       await poll();
     } catch (error) { finish('Could not connect. Run web session again. ' + error.message); }
   };
+  pairStatus.textContent = invitation ? '' : 'Open the private invitation printed by web session in Mariana.';
+  connect.disabled = !invitation;
   revoke.onclick = async () => {
     if (!token || revoking) return;
     const auth = token;

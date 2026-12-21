@@ -2,7 +2,8 @@
   'use strict';
 
   function mount({root, request, submit, requestArtwork, requestMedia, openCollection, canOpenCollection}) {
-    if (!root) return null;
+    // A missing editorial bundle should only take Home out of the navigation.
+    if (!root || typeof globalThis.MarianaEditorialFlow?.mount !== 'function') return null;
     let visible = false, busy = false, hostBusy = false, timer, model, modelKey, generation = 0;
 
     function make(tag, label, className) {
@@ -147,7 +148,9 @@
         partial: 'Some discovery sources unavailable', error: 'Online discovery unavailable', offline: 'Local and cached sources',
       };
       const stateLabel = model.onlineEnabled ? labels[model.state] : 'Online discovery off';
-      const status = [stateLabel, model.message !== stateLabel ? model.message : null].filter(Boolean).join(' · ');
+      const message = (model.message || '').trim();
+      const repeat = !model.onlineEnabled && /^Online discovery (?:is )?off[.!]?$/i.test(message);
+      const status = [stateLabel, !repeat && message !== stateLabel && message].filter(Boolean).join(' · ');
       const consent = action(model.onlineEnabled ? 'Turn online discovery off' : 'Enable online discovery',
         model.onlineEnabled ? 'home online disable' : 'home online enable');
       const update = action('Refresh news and releases', 'home refresh');

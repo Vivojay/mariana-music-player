@@ -160,6 +160,10 @@
       const tour = sections.find(section => section.key === 'on-tour')?.items[0];
       const follow = sections.find(section => section.key === 'following-news')?.items[0];
       const story = tour || follow || sections.find(section => section.key === 'culture')?.items[0];
+      // The paired masthead already displays status. A second, animated copy
+      // beside playback controls makes the ticker's Pause look like audio.
+      ticker.hidden = !story && root.id === 'native-home-content';
+      if (ticker.hidden) return;
       const text = story ? [tour && tour.published, story.title, tour ? tour.summary : publisher(story)].filter(Boolean).join(' · ') : status.textContent;
       const label = tour ? 'On tour' : follow ? 'Following' : story ? 'Latest' : 'Home';
       const reduced = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -172,7 +176,8 @@
       }
       viewport.append(track); ticker.append(make('span', 'ticker-label', label), viewport);
       if (story?.link) ticker.append(button('Open', () => globalThis.MarianaPublisherViewer.open(story.link, story.title, story.summary)));
-      if (!reduced) ticker.append(button(paused ? 'Resume' : 'Pause', event => {
+      const labelAction = paused ? 'Resume' : 'Pause';
+      if (!reduced) ticker.append(button(root.id === 'native-home-content' ? labelAction + ' ticker' : labelAction, event => {
         paused = !paused; tick(sections); ticker.lastElementChild?.focus();
       }));
     }

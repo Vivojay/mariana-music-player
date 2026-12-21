@@ -70,3 +70,8 @@ test('all relative assets in the shared Flow home stylesheet ship with the app',
     assert.ok(asset.isFile() && asset.size > 0, path);
   }
 });
+
+test('a missing editorial bundle cannot interrupt native session startup', async () => {
+  await import('../web/player/companion-home.js');
+  assert.equal(globalThis.MarianaPairedHome.mount({root:{}}), null);
+});
