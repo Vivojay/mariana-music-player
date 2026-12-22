@@ -69,7 +69,10 @@
     },
     "app-builder-lib@26.15.3": {
       "tar": "8.1.9"
-    }
+    },
+    "plist@^3.0.0": "5.0.1",
+    "minimatch@>=7 <11": "11.0.18",
+    "semver@>=7 <7.8.6": "7.8.6"
   },
   "build": {
     "appId": "io.github.vivojay.mariana",
