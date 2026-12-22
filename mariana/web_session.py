@@ -15,7 +15,7 @@ from collections.abc import Callable, Iterable
 from contextlib import nullcontext, redirect_stdout, suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from . import paired_picture, studio_api
@@ -27,6 +27,9 @@ from .studio_view import VIEWS as STUDIO_VIEWS
 from .terminal_player import _TERMINAL_CODES, _OutputTail
 from .web_console_style import styled_console_output
 from .web_transport import prepare as prepare_control
+
+if TYPE_CHECKING:
+    from prompt_toolkit.formatted_text import AnyFormattedText
 
 # These exact noninteractive commands can run without additional approval.
 TRANSPORT = frozenset(("p", ".next", ".prev", "seek -10s", "seek +10s", "now", "progress"))
@@ -766,7 +769,8 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
     return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
 
-def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=False, details=None, command_editor=None):
+def _read_while(message: str | Callable[[], AnyFormattedText], active, prompt=None, draft="", *,
+                close_on_interrupt=False, details=None, command_editor=None):
     """Read on the owning terminal and return its draft if the prompt yields."""
     from .terminal_io import current_session
 
@@ -784,7 +788,7 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
             host.close_view((True, buffer.text) if active() else (False, buffer.text))
             return True
 
-        def label():
+        def label() -> AnyFormattedText:
             if not active():
                 host.close_view((False, editor.text))
             return message() if callable(message) else message

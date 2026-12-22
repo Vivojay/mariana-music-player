@@ -14,6 +14,8 @@ import numpy as np
 
 
 def _windows():
+    if sys.platform != "win32":
+        raise OSError("WASAPI capture detection requires Windows.")
     # WASAPI, eCapture only. Use the public COM interfaces without a pywin32 dependency.
     ole = c.OleDLL("ole32")
     ole.CoInitializeEx(None, 0)  # MTA on this worker

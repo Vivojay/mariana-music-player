@@ -36,7 +36,7 @@ def _target(view, key, **extra):
     return {"view": view, "key": key, **extra}
 
 
-def _row(kind, title, detail="", target=None, **data):
+def _row(kind, title, detail: str | None = "", target=None, **data):
     return dict(kind=kind, title=_text(title), detail=_text(detail), target=target, **data)
 
 

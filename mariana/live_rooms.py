@@ -178,7 +178,6 @@ class _Server(ThreadingHTTPServer):
         if not self.slots.acquire(False):
             self.shutdown_request(request)
             return
-        request.settimeout(5)
         try:
             super().process_request(request, client_address)
         except BaseException:
@@ -194,6 +193,8 @@ class _Server(ThreadingHTTPServer):
 
 def _handler(room):
     class Listener(BaseHTTPRequestHandler):
+        timeout = 5
+
         def log_message(self, *args):
             pass
 
