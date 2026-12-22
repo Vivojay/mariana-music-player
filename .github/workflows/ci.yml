@@ -133,7 +133,58 @@ jobs:
         if: runner.os == 'Linux'
         run: xvfb-run -a npm run test:e2e:dev
       - name: Audit locked Python dependencies
-        run: python -m pip_audit -r requirements.txt
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          import sys
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          audit = [sys.executable, "-m", "pip_audit", "-r", "requirements.txt"]
+          # Temporary development exception for GHSA-rr9w-vmjp-9cg9. Remove on the Pillow upgrade.
+          # 18:30 UTC on 7 January is midnight IST at the start of 8 January.
+          expires = datetime(2027, 1, 7, 18, 30, tzinfo=timezone.utc)
+          if not (
+              os.getenv("GITHUB_REPOSITORY", "").lower() == "vivojay/mariana-music-player"
+              and os.getenv("GITHUB_EVENT_NAME") == "push"
+              and os.getenv("GITHUB_REF") == "refs/heads/dev-7"
+              and datetime.now(timezone.utc) < expires
+              and "pillow==13.0.0" in Path("requirements.txt").read_text(encoding="utf-8").splitlines()
+          ):
+              sys.exit(subprocess.call(audit))
+
+          result = subprocess.run([*audit, "--strict", "--format", "json", "--desc", "off"], stdout=subprocess.PIPE)
+          if result.returncode not in (0, 1):
+              sys.exit(result.returncode)
+
+          # A tool error, incomplete report or additional advisory must still block the build.
+          from packaging.requirements import Requirement
+          from packaging.utils import canonicalize_name
+
+          deps = json.loads(result.stdout)["dependencies"]
+          if any("skip_reason" in dep or not isinstance(dep["vulns"], list) for dep in deps):
+              sys.exit("Incomplete pip-audit results")
+          audited = {dep["name"]: dep["version"] for dep in deps}
+          for line in Path("requirements.txt").read_text(encoding="utf-8").splitlines():
+              if line.strip() and not line.lstrip().startswith("#"):
+                  req = Requirement(line)
+                  if req.marker is None or req.marker.evaluate():
+                      version = audited.get(canonicalize_name(req.name))
+                      if version is None or version not in req.specifier:
+                          sys.exit(f"Incomplete pip-audit report for {req.name}")
+          findings = [(dep["name"], dep["version"], vuln["id"], vuln["fix_versions"])
+                      for dep in deps for vuln in dep["vulns"]]
+          for finding in findings:
+              print(*finding)
+          if not findings:
+              sys.exit(result.returncode)
+          if (result.returncode != 1 or datetime.now(timezone.utc) >= expires
+                  or findings != [("pillow", "13.0.0", "CVE-2026-137940", [])]):
+              sys.exit(1)
+          print("::warning::CVE-2026-137940 remains open in Pillow 13.0.0. Development only through 7 Jan 2027 IST. "
+                "Upgrade Pillow and remove this exception as soon as a fix is available.")
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
         with:
