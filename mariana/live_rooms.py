@@ -219,10 +219,7 @@ def _handler(room):
                     if wanted == room.seq + 1:
                         room.available.wait_for(lambda: room.seq >= wanted or room.done.is_set(), timeout=3)
                     index = room.seq - wanted
-                    if not 0 <= index < len(room.audio):
-                        data = None
-                    else:
-                        data = room.audio[-1-index]
+                    data = room.audio[-1 - index] if 0 <= index < len(room.audio) else None
                 if room.done.is_set():
                     return self.send_error(404)
                 if index == -1:

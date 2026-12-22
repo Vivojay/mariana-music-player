@@ -255,9 +255,17 @@ class TestExplore(unittest.TestCase):
         self.assertEqual(page["nextOffset"], 6)
 
     def test_storefront_release_kinds_and_tracks(self):
-        rows = [dict(wrapperType="collection", collectionType="Album", artistId=1,
-                     collectionId=i, collectionName=title, artistName="Daft Punk")
-                for i, title in enumerate(["Discovery", "One More Time - Single", "Digital Love - EP"], 1)]
+        rows = [
+            {
+                "wrapperType": "collection",
+                "collectionType": "Album",
+                "artistId": 1,
+                "collectionId": i,
+                "collectionName": title,
+                "artistName": "Daft Punk",
+            }
+            for i, title in enumerate(["Discovery", "One More Time - Single", "Digital Love - EP"], 1)
+        ]
         with patch("mariana.explore.apple_rows", return_value=rows):
             page = self.explorer.page({"view":"apple-artist","key":"apple:1"})
         self.assertEqual([row["kind"] for row in page["rows"]], ["Album", "Single", "EP"])

@@ -170,7 +170,7 @@ class Explorer:
 
     def _browse(self, result, view, key, offset, kind):
         read = self.client.explore
-        args = dict(limit=PAGE, offset=offset)
+        args = {"limit": PAGE, "offset": offset}
         if view == "artist":
             person = read("artist/" + key, inc="genres+aliases")
             if _id(person) != key:
@@ -293,7 +293,7 @@ class Explorer:
                 if target["view"] == "artist" and artist_name:
                     raise ValueError(f"{exc}\nTry the alternate catalogue with  explore apple {artist_name}") from exc
                 raise
-            self.history = self.history[-19:] + [result]
+            self.history = [*self.history[-19:], result]
             return self._format(result)
 
     @staticmethod
