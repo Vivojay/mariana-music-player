@@ -57,6 +57,9 @@
     submit:(command,key) => send(command,true,key),
   });
   let shownMedia = {};
+  const explore = globalThis.MarianaExplore?.mount({
+    request:data => api('explore',token,data), send:command => send(command), current:() => shownMedia,
+  });
   const collectionPanels = new Set(['queue','playlists','albums','favorites','live']);
   const nav = [...byId('native-flow-nav').querySelectorAll('button[data-panel]')];
   const switches = [...document.querySelectorAll('.top nav button[data-mode]')];
@@ -103,6 +106,7 @@
     document.body.dataset.mode = mode;
     for (const btn of switches) btn.setAttribute('aria-pressed', String(btn.dataset.mode === mode));
     consoleView?.setMode(mode);
+    explore?.mode(mode);
     showPanel(panel,true);
     if (token) window.scrollTo?.(0,0);
   }
@@ -136,6 +140,7 @@
     if (shownMedia.occurrence) showPanel('similar',true,{occurrence:shownMedia.occurrence,title:shownMedia.title});
   };
   function finish(message) {
+    explore?.enable(false);
     lyricView?.allow(false);
     historyAllowed=false; historyRequest++;
     assist.forget();
@@ -182,6 +187,7 @@
     if (locked) assist.dismiss();
     busy = locked;
     for (const control of commands) control.disabled = locked;
+    explore?.lock(locked);
     collections?.setBusy(locked); flow?.setBusy(locked); home?.setBusy?.(locked); similar?.setBusy?.(locked);
     for (const control of byId('native-library-results').querySelectorAll('button')) control.disabled = locked;
     byId('native-find-similar').disabled = locked || byId('native-find-similar').hidden;
@@ -218,6 +224,7 @@
     if (approval.textContent !== status) approval.textContent = status;
     sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : '';
     revoke.hidden = state?.mode !== 'session';
+    explore?.enable(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
     allowHistory(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
     lyricView?.allow(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
   }
@@ -352,6 +359,7 @@
     } else {
       if (lastJob !== job.id) {
         if (job.ok === false) showError(job.output,job.details);
+        explore?.job(job);
         if (consoleView) consoleView.appendJob(job);
         else {
           output.textContent = (output.textContent + '\n› ' + job.command + '\n' + job.output).trimStart().slice(-64000);
@@ -694,6 +702,14 @@
     if (/^recall(?:\s|$)/i.test(line.trim())) {
       assist.dismiss(); editor.value='';
       await pairedHistory(line.trim().slice(6).trim().toLowerCase() || 'status');
+      return;
+    }
+    if (explore?.command(line.trim())) {
+      assist.dismiss();
+      assist.remember(line);
+      editor.value = '';
+      if (document.body.dataset.mode === 'flow') showPanel('discover');
+      else byId('catalogue-console').open = true;
       return;
     }
     const query = globalThis.MarianaLibraryView.findQuery(line);

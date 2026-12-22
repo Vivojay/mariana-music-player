@@ -22,6 +22,9 @@ from .toolchain import find_tool_executable
 
 FORMATS = ("auto", "m4a", "wav", "mp3", "mp4", "story")
 HELP = """Clip the current recording, even when playback is paused.
+  clip last [SECONDS] [FORMAT]          Save the previous 15 seconds by default
+  clip snap [TIME]                     Save a PNG frame at the playhead or TIME
+  clip start · clip save [FORMAT]      Save from your start mark to here
   clip status | clear | social          Public music link composer
   clip link                             YouTube link at the start mark or playhead
   clip start [TIME] · clip end [TIME]   Omit TIME to mark the playhead
@@ -98,6 +101,25 @@ def _bounds(start, end, duration):
     return start, min(duration, end)
 
 
+def _media_failure(stderr):
+    # Only return fixed descriptions. Tool logs can contain URLs, headers and paths.
+    log = stderr.lower()
+    for pattern, message in (
+        (b"unrecognized option", "This media tool does not support a required option."),
+        (b"no such filter", "This FFmpeg build is missing a required video filter."),
+        (b"unknown encoder", "This FFmpeg build is missing the requested encoder."),
+        (b"ff_frame_thread_encoder_init", "FFmpeg could not start the encoder threads."),
+        (b"matches no streams", "The selected media stream is missing."),
+        (b"not on whitelist", "The input uses a restricted format or protocol."),
+        (b"permission denied", "Check read and write permissions."),
+        (b"no space left", "Check free disk space."),
+        (b"invalid data found", "The media tool could not decode the input."),
+    ):
+        if pattern in log:
+            return message
+    return "Check the media file and the installed FFmpeg build."
+
+
 def _run(command, timeout, failure):
     try:
         result = subprocess.run(command, capture_output=True, timeout=timeout, check=False,
@@ -105,8 +127,7 @@ def _run(command, timeout, failure):
     except subprocess.TimeoutExpired as error:
         raise ValueError(f"{failure} The media tool timed out.") from error
     if result.returncode:
-        # FFmpeg error logs may include signed source URLs or headers.
-        raise ValueError(failure)
+        raise ValueError(f"{failure} {_media_failure(result.stderr)} (exit {result.returncode})")
     return result.stdout
 
 
@@ -202,6 +223,52 @@ def render_clip(source, start, end, fmt, folder, configured=None, destination=No
         raise ValueError(str(error)) from error
 
 
+def save_frame(source, position, folder, configured=None):
+    position = _number(position)
+    if not 0 <= position <= source.duration:
+        raise ValueError("Choose a time inside this video.")
+    ffprobe = find_tool_executable("ffprobe", configured)
+    ffmpeg = find_tool_executable("ffmpeg", configured)
+    if not ffprobe or not ffmpeg:
+        raise ValueError("FFmpeg and FFprobe are required. Run tools setup first.")
+    if source.local_stamp is not None and source.local_stamp != _stamp(Path(source.uri)):
+        raise ValueError("The source changed. Reload it before capturing.")
+    _, video, duration = _probe(source, ffprobe)
+    if not video:
+        raise ValueError("This recording has no video frames. Use clip last for audio.")
+    # Make the playhead time zero. Rounding up puts every later frame in a
+    # positive time slot, so the first sample holds the last frame at or before
+    # the playhead. Extend the final frame across EOF for a snap at duration.
+    at = min(position, duration)
+    offset = max(0, int(at) - 2)
+    target_us = round((at - offset) * 1_000_000)
+    filters = (f"tpad=stop_mode=clone:stop_duration=4,settb=AVTB,setpts=PTS-{target_us},"
+               "fps=1:start_time=0:round=up")
+    name = f"Mariana - Frame - {round(position * 1000)}-{uuid4().hex[:8]}.png"
+    try:
+        target = bind_output_target(folder / name)
+        if target.existed:
+            raise ValueError("That frame already exists. Try again.")
+        with tempfile.TemporaryDirectory(dir=target.path.parent, prefix=".mariana-frame-") as work:
+            partial = Path(work) / "frame.png"
+            png = _run([ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", *_input_options(source),
+                        "-ss", str(offset), "-i", source.uri, "-map", "0:V:0", "-an", "-sn", "-dn",
+                        "-map_metadata", "-1", "-vf", filters, "-frames:v", "1", "-threads:v", "1",
+                        "-c:v", "png", "-f", "image2pipe", "pipe:1"],
+                       90, "Could not capture this frame.")
+            if not png:
+                raise ValueError("No video frame at this position. Try an earlier time.")
+            if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(b"\0\0\0\0IEND\xae\x42\x60\x82"):
+                raise ValueError("FFmpeg returned an incomplete PNG. No frame was saved.")
+            with partial.open("xb") as stream:
+                stream.write(png)
+            if source.local_stamp is not None and source.local_stamp != _stamp(Path(source.uri)):
+                raise ValueError("The file changed during capture.")
+            return target.activate(partial)
+    except OutputTargetError as error:
+        raise ValueError(str(error)) from error
+
+
 class ClipSession:
     def __init__(self):
         self.lock = threading.RLock()
@@ -257,6 +324,26 @@ class ClipSession:
         if not status["available"] and not (link_marks and status["duration_seconds"]):
             return status["reason"]
         source = source_for(snapshot, link_marks=link_marks)
+        if operation == "snap" and len(values) <= 1:
+            position = parse_region_time(values[0]) if values else snapshot.position
+            return f"Saved frame: {save_frame(source, position, folder, configured)}"
+        if operation in {"last", "save"}:
+            end = min(source.duration, _number(snapshot.position))
+            values = list(values)
+            fmt = values.pop().casefold() if values and values[-1].casefold() in FORMATS else "auto"
+            if operation == "last" and len(values) <= 1:
+                length = parse_region_time(values[0]) if values else 15
+                if length <= 0 or end <= 0:
+                    raise ValueError("Play some of the recording and choose a positive duration.")
+                start = max(0., end - length)
+            elif operation == "save" and not values:
+                start = status["start_seconds"]
+                if start is None:
+                    raise ValueError("Mark a start with clip start first.")
+            else:
+                raise ValueError(HELP)
+            path = render_clip(source, start, end, fmt, folder, configured)
+            return f"Exported clip: {path}"
         with self.lock:
             self._sync(source)
             if operation == "clear" and not values:

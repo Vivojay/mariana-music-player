@@ -124,6 +124,28 @@ public final class MainActivity extends Activity {
     private final Set<String> directoryLinks = new HashSet<>();
     private final Set<String> providerProfiles = new HashSet<>();
     private WebView player;
+    private android.media.AudioManager captureManager;
+    private final android.media.AudioManager.AudioRecordingCallback recording =
+        new android.media.AudioManager.AudioRecordingCallback() {
+            @Override public void onRecordingConfigChanged(
+                    java.util.List<android.media.AudioRecordingConfiguration> configs) {
+                updateRecording(!configs.isEmpty());
+            }
+        };
+    private void updateRecording(boolean active) {
+        if (player != null && !isDestroyed() && ("https://" + HOST + "/index.html").equals(player.getUrl())) {
+            player.evaluateJavascript("window.MarianaInputActivity?.('android'," + active + ")", null);
+        }
+    }
+    private void observeRecording() {
+        try {
+            if (captureManager == null) {
+                captureManager = (android.media.AudioManager)getSystemService(AUDIO_SERVICE);
+                captureManager.registerAudioRecordingCallback(recording, new android.os.Handler(getMainLooper()));
+            }
+            updateRecording(!captureManager.getActiveRecordingConfigurations().isEmpty());
+        } catch (SecurityException unavailable) { updateRecording(false); }
+    }
     private ClipShare clipShare;
     private ValueCallback<Uri[]> chooser;
     private static final int MIC_PERMISSION = 52;
@@ -152,6 +174,7 @@ public final class MainActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 if (("https://" + HOST + "/index.html").equals(url)) {
                     clipShare.attach(view, Uri.parse("https://" + HOST));
+                    observeRecording();
                 }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -278,6 +301,7 @@ public final class MainActivity extends Activity {
         if (selected != null && "content".equals(selected.getScheme())) items.add(selected);
     }
     @Override protected void onDestroy() {
+        if (captureManager != null) captureManager.unregisterAudioRecordingCallback(recording);
         if (chooser != null) { chooser.onReceiveValue(null); chooser=null; }
         if (pendingMic != null) { pendingMic.deny(); pendingMic = null; }
         clipShare.close();

@@ -197,7 +197,7 @@ class AlbumCatalog:
             result.append((row, metadata, recording_mbid))
         return result
 
-    def local_albums(self) -> list[AlbumRef]:
+    def local_albums(self, *, persist=True) -> list[AlbumRef]:
         groups: dict[str, list[tuple[Any, dict[str, Any], str | None]]] = {}
         for row, metadata, recording_mbid in self._local_rows():
             title = str(metadata.get("album") or "").strip()
@@ -253,7 +253,7 @@ class AlbumCatalog:
                         provenance=["local-library"],
                     )
                 )
-            albums.append(self._persist(album))
+            albums.append(self._persist(album) if persist else album)
         return sorted(albums, key=lambda value: (_normalized(value.album_artist), _normalized(value.title), value.date or ""))
 
     @staticmethod
@@ -354,6 +354,13 @@ class AlbumCatalog:
                     )
                 )
         return tracks
+
+    def remember_edition(self, payload):
+        """Preserve resolved or local tracks when browsing the same release again."""
+        stub = self._release_stub(payload)
+        if self.database.fetchone("SELECT 1 FROM albums WHERE album_id=?", (stub.album_id,)) is None:
+            self._persist(stub)
+        return stub.album_id
 
     def inspect_release(self, release_mbid: str) -> AlbumRef:
         """Fetch one exact edition without changing CLI search or resolving playback."""

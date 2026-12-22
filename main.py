@@ -139,6 +139,8 @@ from config_manager import load_system_settings, load_user_settings, save_user_s
 from mariana import playback_diagnostics
 from mariana.albums import AlbumCatalog, AlbumError
 from mariana.artwork import ArtworkState, create_artwork_manager
+from mariana.explore import Explorer
+from mariana.live_rooms import LiveRooms
 from mariana.broadcast import BroadcastError, BroadcastState, IcecastBroadcaster
 from mariana.chapters import normalize_chapters
 from mariana.canonical_media import find_canonical_media, find_duplicate_favorites
@@ -828,6 +830,7 @@ ALBUMS = AlbumCatalog(
     musicbrainz=IDENTITY.musicbrainz,
     browser_profile=SETTINGS.get('sources', {}).get('youtube', {}).get('browser profile'),
 )
+EXPLORER = Explorer(ALBUMS, IDENTITY.musicbrainz)
 LIBRIVOX = LibrivoxCatalog()
 DOWNLOADS = DownloadManager(
     DATABASE,
@@ -1048,6 +1051,8 @@ BROADCASTER = IcecastBroadcaster.from_settings(
     credentials=CredentialStore(),
     on_update=lambda status: DESKTOP_CONTROL.emit('broadcast', status.to_dict()),
 )
+LIVE_ROOMS = LiveRooms(MEDIA_TOOLS.get('ffmpeg bin'))
+vas.controller.add_program_sink(LIVE_ROOMS.offer)
 vas.controller.add_program_sink(BROADCASTER.offer)
 vas.controller.add_metadata_sink(BROADCASTER.metadata)
 SLEEP_TIMER = SleepTimer(
@@ -7330,6 +7335,12 @@ def help_command(arguments):
         return speech_command(['help'])
     if topic == 'dj':
         return dj_command(['help'])
+    if topic == 'explore':
+        return IPrint(EXPLORER.command(['help']), visible=visible)
+    if topic == 'live':
+        return IPrint(LIVE_ROOMS.command(['help']), visible=visible)
+    if topic == 'duck':
+        return IPrint(vas.controller.mic_duck.command(['help']), visible=visible)
     if topic == 'clip':
         return clip_command(['help'])
     if topic == 'region':
@@ -8423,7 +8434,7 @@ def web_session_command(arguments):
         COMMAND_BUSY.clear()
         return serve_session(
             assets=RUNTIME_PATHS.resource('web', 'player'), catalog=serialize_command_catalog(include_compatibility=True),
-            studio_view=_paired_studio_view,
+            studio_view=_paired_studio_view, host_prompt=prompt_text, explore=EXPLORER.page,
             project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control, lyrics_projection=shared_lyrics,
             dispatch_local=lambda command: dispatch(command, native_terminal=True),
             value_provider=make_value_provider(sys.modules[__name__]),
@@ -10664,6 +10675,7 @@ def exitplayer(sys_exit=False):
         ('playback resume', close_resume),
         ('downloads', DOWNLOADS.close),
         ('desktop downloads', DESKTOP_DOWNLOADS.close),
+        ('live rooms', LIVE_ROOMS.close),
         ('broadcast', BROADCASTER.close),
         ('homepage', HOMEPAGE.close),
         ('catalogue', CATALOGUE_READER.close),
@@ -12774,6 +12786,10 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             IPrint(_command_rejection(raw_command, str(error)), visible=visible)
         return None
 
+    if fx_words == ('live', 'stop') and native_terminal:
+        IPrint(LIVE_ROOMS.command(['stop']), visible=visible)
+        return None
+
     if _SESSION_REPLAY_ACTIVE.is_set() and commandslist and commandslist[0].casefold() not in {
         'session', 'help', 'h', '?', 'exit', 'quit', 'lyrics',
     }:
@@ -12783,6 +12799,13 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
     if len(commandslist) == 2 and commandslist[0].casefold() == 'play' and commandslist[1].startswith('@'):
         commandslist = ['forward', 'play', commandslist[1]]
 
+    if commandslist and commandslist[0].casefold() == 'live':
+        if not native_terminal:
+            IPrint('Manage Live Rooms at the host terminal.', visible=visible)
+            return None
+        if not visible or _SESSION_REPLAY_ACTIVE.is_set():
+            IPrint('Use Live Rooms at a visible host prompt outside replay.', visible=visible)
+            return None
     if commandslist and not FOCUS_MODE.allows_command(commandslist):
         IPrint(
             _focus_status_text(FOCUS_MODE.status()) if FOCUS_MODE.recovery_required else
@@ -12875,6 +12898,11 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             '.rating': lambda values: rating_command(values, play=True),
             'ratings': ratings_command,
             'session': session_command,
+            'live': lambda args: IPrint(LIVE_ROOMS.command(args), visible=visible),
+            'duck': lambda args: IPrint(vas.controller.mic_duck.command(args), visible=visible),
+            'explore': lambda args: IPrint(
+                (EXPLORER if native_terminal else Explorer(ALBUMS, IDENTITY.musicbrainz)).command(args), visible=visible
+            ),
             'jam': jam_command,
             'fanroom': fanroom_command,
             'room': room_command,
@@ -14312,10 +14340,19 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                 report_youtube_error(error, 'search/playback')
 
         elif commandslist[0].lower() in ['/yl', '/youtube-link']:
-            YOUTUBE_PLAY_TYPE = 0
-            if len(commandslist) == 2:
+            usage = 'Use /yl <YouTube URL> [--audio|--video|--auto].'
+            if len(commandslist) == 1 or (len(commandslist) == 2 and not commandslist[1].strip()):
+                message = 'Missing YouTube URL. ' + usage
+            elif len(commandslist) > 2:
+                message = 'Expected one YouTube URL. Remove the extra arguments. ' + usage
+            else:
                 media_url = commandslist[1]
-                if id_if_url_is_of_yt_format(media_url):
+                try:
+                    valid_link = bool(id_if_url_is_of_yt_format(media_url))
+                except ValueError:
+                    valid_link = False
+                if valid_link:
+                    YOUTUBE_PLAY_TYPE = 0
                     try:
                         play_vas_media(media_url=media_url, single_video=True,
                                        **_presentation_options(presentation))
@@ -14325,14 +14362,9 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                         if offer_youtube_signin and _offer_youtube_signin(error, native_terminal=native_terminal):
                             return process(raw_command, native_terminal=native_terminal, offer_youtube_signin=False)
                         report_youtube_error(error, 'playback')
-
-                else:
-                    SAY(visible=visible, display_message='Entered Youtube URL is invalid', log_message='Entered Youtube URL is invalid', log_priority = 2)
-            else:
-                SAY(visible=visible,
-                    display_message = "Invalid YouTube-link command (too long)",  # Too many args
-                    log_message = "Invalid YouTube-link command (too long)",
-                    log_priority = 2)
+                    return None
+                message = 'Invalid YouTube URL. ' + usage
+            SAY(visible=visible, display_message=message, log_message=message, log_priority=2)
 
         elif commandslist[0] in ['/ml', '/media-link']:
             if len(commandslist) == 2:
@@ -14485,7 +14517,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             IPrint(_command_rejection(raw_command, 'Unrecognized command or arguments. Type help for commands.'), visible=visible)
 
 
-def prompt_text():
+def prompt_text(web_badge=''):
     """Build the testing snapshot's richer two-line prompt from live state."""
     palette = resolved_theme(SETTINGS.get('appearance', {}))['terminal']
     def ink(key):
@@ -14532,6 +14564,10 @@ def prompt_text():
     else:
         first = ink('magenta') + '┏━' + ink('foreground') + ' (Not Playing)'
         status = 'ready'
+    if web_badge:
+        status += ' ━ ' + web_badge
+    if LIVE_ROOMS.room and not LIVE_ROOMS.room.done.is_set():
+        status += ' ━ ' + ('ON AIR' if LIVE_ROOMS.room.url.startswith('https:') else 'LOCAL PREVIEW')
     second = (
         ink('magenta') + '┗━ ' +
         ink('cyan') + status + ' ' +
@@ -14741,7 +14777,7 @@ def run():
             reasons.append('sleep-timer')
         if vas.controller.snapshot().state not in {PlaybackState.IDLE, PlaybackState.PAUSED, PlaybackState.FAILED}:
             reasons.append('playback-active')
-        if BROADCASTER.snapshot().state != BroadcastState.IDLE:
+        if BROADCASTER.snapshot().state != BroadcastState.IDLE or LIVE_ROOMS.room is not None:
             reasons.append('broadcast-active')
         jobs = LIBRARY_SERVICE.status().get('jobs', [])
         if any(job.get('status') == 'leased' for job in jobs):

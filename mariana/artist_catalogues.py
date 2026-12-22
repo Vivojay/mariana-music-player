@@ -5,6 +5,8 @@ import os
 import re
 import threading
 import time
+from email.utils import parsedate_to_datetime
+from math import ceil
 
 import requests
 
@@ -14,14 +16,35 @@ _APPLE_LOCK = threading.Lock()
 _last_apple_request = float("-inf")
 
 
+def retry_delay(response):
+    """Read a provider's requested delay without guessing when it will recover."""
+    raw = response.headers.get("Retry-After", "").strip()
+    if re.fullmatch(r"[0-9]{1,10}", raw):
+        return int(raw)
+    try:
+        date = parsedate_to_datetime(raw)
+        if date.tzinfo is not None:
+            return max(0, ceil(date.timestamp() - time.time()))
+    except (ValueError, TypeError, OSError, OverflowError):
+        pass
+    return None
+
+
+def busy_message(provider, status, delay):
+    reason = "rate limit" if status == 429 else "service unavailable"
+    if delay:
+        unit = "second" if delay == 1 else "seconds"
+        hint = f"Wait at least {delay} {unit} before retrying."
+    else:
+        hint = "Try again later."
+    return f"{provider} returned HTTP {status} ({reason}). {hint}"
+
+
 def catalogue_error(provider, error):
     if isinstance(error, requests.HTTPError) and error.response is not None:
         status = error.response.status_code
         if status in {429, 503}:
-            reason = "rate limit" if status == 429 else "service unavailable"
-            after = error.response.headers.get("Retry-After", "")
-            wait = f" in {after} seconds" if re.fullmatch(r"[0-9]{1,6}", after) else " later"
-            return f"{provider} returned HTTP {status} ({reason}). Try again{wait}."
+            return busy_message(provider, status, retry_delay(error.response))
         return f"{provider} returned HTTP {status}."
     if isinstance(error, requests.exceptions.SSLError):
         return f"{provider} TLS connection failed. Check the system clock and trusted certificates."

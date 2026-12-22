@@ -28,6 +28,8 @@
   <script src="/command-input.js" defer></script>
   <link rel="stylesheet" href="/studio-desk.css">
   <script src="/studio-desk.js" defer></script>
+  <link rel="stylesheet" href="/companion-explore.css">
+  <script src="/companion-explore.js" defer></script>
   <script src="/companion.js" defer></script>
 </head>
 <body data-mode="console">
@@ -199,6 +201,7 @@
         </section>
         <section id="native-discover" class="editorial-section native-workspace-tools" hidden>
           <header><h2 tabindex="-1">Discover</h2></header>
+          <div id="catalogue-flow"></div>
           <div class="editorial-cards">
             <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Sources and artists</h3>
               <button type="button" data-native-draft="home sources">Browse sources</button>
@@ -209,6 +212,7 @@
         </section>
         <section id="native-studio" class="editorial-section native-workspace-tools" hidden>
           <header><h2 tabindex="-1">Studio</h2></header>
+          <div id="studio-capture"></div>
           <div id="native-studio-desk"></div>
           <button type="button" id="picture-open">Show current video here</button>
           <div class="editorial-cards">
@@ -222,6 +226,12 @@
         </section>
         <section id="native-rooms" class="editorial-section native-workspace-tools" hidden>
           <header><h2 tabindex="-1">Rooms</h2></header>
+          <article class="mx-live"><strong>Mariana Live</strong>
+            <h3>One link. Just press play.</h3>
+            <p>At your host terminal, enter <code>live start</code> and share the public listener link.
+            Everyone hears your programme even when your speakers are muted.</p>
+            <p><code>live local</code> previews on this computer. <code>live stop</code> ends the room.</p>
+          </article>
           <div class="editorial-cards">
             <article class="editorial-card" data-card="hero"><div class="editorial-card-copy"><h3>Listening rooms</h3>
               <button type="button" data-native-draft="jam help">Open room controls</button></div></article>
@@ -274,6 +284,10 @@
 
       <section id="native-console" aria-label="Mariana terminal console" hidden>
         <header class="console-heading terminal-chrome"><span class="terminal-mark" aria-hidden="true">›_</span><h1>Mariana Console</h1></header>
+        <details id="catalogue-console"><summary>Discover music &amp; capture</summary>
+          <div id="catalogue-compact"></div>
+          <div id="compact-capture"></div>
+        </details>
       </section>
     </div>
     <p id="native-message" role="status" aria-live="polite"></p>

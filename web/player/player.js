@@ -9,6 +9,34 @@ localAudio.addEventListener('mariana-speech-bypass', () => {
   if (audio === localAudio) el('voice-note').textContent = 'Voice processing stopped. Playing the original audio.';
 });
 let audio = dryAudio;
+// Keep independent activity sources so one ending cannot release another's duck.
+(() => {
+  const inputs = new Set();
+  const outputs = [dryAudio, localAudio, localPicture].filter(Boolean);
+  const base = new Map();
+  let level = 1, animation;
+  window.MarianaInputActivity = (key, active) => {
+    const before = inputs.size > 0;
+    if (active) inputs.add(key); else inputs.delete(key);
+    if (before === (inputs.size > 0)) return;
+    if (!base.size) for (const item of outputs) base.set(item,item.volume);
+    const start = performance.now(), from = level, to = inputs.size ? .25 : 1;
+    const length = to < from ? 140 : 480;
+    cancelAnimationFrame(animation);
+    if (window.MarianaNativeShell === 'ios') void window.MarianaSpeech?.duck?.(localAudio,to,length);
+    const tick = time => {
+      const fraction = Math.max(0,Math.min(1,(time-start)/length));
+      level = from + (to-from)*fraction;
+      for (const item of outputs) {
+        if (item === localAudio && window.MarianaNativeShell === 'ios') continue;
+        if (Number.isFinite(base.get(item))) item.volume = Math.min(1,base.get(item)*level);
+      }
+      if (fraction < 1) animation = requestAnimationFrame(tick);
+      else if (to === 1) base.clear();
+    };
+    animation = requestAnimationFrame(tick);
+  };
+})();
 let toneRequest = 0;
 function mediaEvent(event, handler) {
   for (const player of [dryAudio, localAudio, localPicture].filter(Boolean)) player.addEventListener(event, () => {

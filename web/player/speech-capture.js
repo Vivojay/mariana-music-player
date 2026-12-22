@@ -41,6 +41,7 @@
     }
 
     function release(stream) {
+      env.MarianaInputActivity?.(stream,false);
       for (const track of stream?.getTracks() || []) track.stop();
     }
     function releaseInputs(session) {
@@ -80,6 +81,7 @@
       if (!shared.getAudioTracks().length)
         throw Error('The selected tab supplied no audio. Select the jam tab and enable Share tab audio.');
       const mic = ownStream(session, await env.navigator.mediaDevices.getUserMedia({audio:true,video:false}));
+      env.MarianaInputActivity?.(mic,true);
       const resumeError = await resumed;
       if (resumeError) throw resumeError;
       if (take !== session) throw Error('Capture request cancelled.');
@@ -225,6 +227,7 @@
         const stream = jam ? await jamInput(session) :
           ownStream(session, await env.navigator.mediaDevices.getUserMedia({audio:true, video:false}));
         if (take !== session) throw Error('Capture request cancelled.');
+        if (!jam) env.MarianaInputActivity?.(stream,true);
         const mimeType = ['audio/webm;codecs=opus','audio/mp4','audio/ogg;codecs=opus','audio/webm'].find(
           type => env.MediaRecorder.isTypeSupported?.(type));
         const recorder = new env.MediaRecorder(stream, mimeType ? {mimeType} : undefined);

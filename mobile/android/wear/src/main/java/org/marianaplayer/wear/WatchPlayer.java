@@ -27,6 +27,26 @@ import java.io.IOException;
 public final class WatchPlayer extends Activity {
     private MediaPlayer player;
     private AudioManager audioManager;
+    private boolean capturing, focusDuck;
+    private float gain = 1f;
+    private android.animation.ValueAnimator ramp;
+    private final AudioManager.AudioRecordingCallback recording = new AudioManager.AudioRecordingCallback() {
+        @Override public void onRecordingConfigChanged(java.util.List<android.media.AudioRecordingConfiguration> configs) {
+            capturing = !configs.isEmpty();
+            fade();
+        }
+    };
+    private void fade() {
+        if (ramp != null) ramp.cancel();
+        float target = capturing || focusDuck ? .25f : 1f;
+        ramp = android.animation.ValueAnimator.ofFloat(gain, target);
+        ramp.setDuration(target < gain ? 140 : 480);
+        ramp.addUpdateListener(animation -> {
+            gain = (float)animation.getAnimatedValue();
+            if (player != null && ready) player.setVolume(gain, gain);
+        });
+        ramp.start();
+    }
     private AudioFocusRequest focus;
     private final AudioAttributes attributes = new AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build();
@@ -59,11 +79,18 @@ public final class WatchPlayer extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         audioManager = (AudioManager)getSystemService(AUDIO_SERVICE);
+        try {
+            audioManager.registerAudioRecordingCallback(recording, new android.os.Handler(getMainLooper()));
+            capturing = !audioManager.getActiveRecordingConfigurations().isEmpty();
+            if (capturing) gain = .25f;
+        } catch (SecurityException unavailable) { capturing = false; }
         focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
             .setAudioAttributes(attributes)
             .setWillPauseWhenDucked(true)
             .setOnAudioFocusChangeListener(change -> {
-                if (change < 0 && ready) pauseStream();
+                focusDuck = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK;
+                fade();
+                if (change < 0 && !focusDuck && ready) pauseStream();
             }).build();
         ScrollView scroll = new ScrollView(this);
         LinearLayout ui = new LinearLayout(this);
@@ -203,6 +230,7 @@ public final class WatchPlayer extends Activity {
             if (practice != null && Math.abs((long)p.getDuration() - practice.duration) > 250) {
                 closePlayer(); status.setText("Karaoke unavailable · recording duration differs from timing sheet."); return;
             }
+            p.setVolume(gain, gain);
             ready = true; play.setEnabled(true); play.setText("Play"); status.setText(title);
             if (practice != null) {
                 status.setText(title + " · " + (int)Math.round(100 * practice.confidence) + "% timing");
@@ -240,5 +268,10 @@ public final class WatchPlayer extends Activity {
         }
     }
     @Override protected void onStop() { super.onStop(); if (ready) pauseStream(); }
-    @Override protected void onDestroy() { closePlayer(); super.onDestroy(); }
+    @Override protected void onDestroy() {
+        audioManager.unregisterAudioRecordingCallback(recording);
+        if (ramp != null) ramp.cancel();
+        closePlayer();
+        super.onDestroy();
+    }
 }

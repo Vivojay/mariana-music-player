@@ -23,7 +23,7 @@ from mutagen import File as MutagenFile  # pyright: ignore[reportMissingImports]
 from mutagen import MutagenError  # pyright: ignore[reportMissingImports]
 
 from . import lyric_lookup, lyric_recording, lyric_timing
-from .artist_catalogues import catalogue_error
+from .artist_catalogues import busy_message, catalogue_error, retry_delay
 from .database import MarianaDatabase
 from .listening_cache import DAY, MISS, ListeningCache, checkpoint, count, extra_sources, key_for, refreshing
 from .lyric_fallback import OtherLyrics
@@ -228,6 +228,8 @@ class MusicBrainzClient:
         self._lock = threading.Lock()
         self._cache: dict[str, dict[str, Any]] = {}
         self._lyric_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+        self._explore_retry_at = 0.0
+        self._explore_status = 503
 
     def _request(
         self,
@@ -237,6 +239,7 @@ class MusicBrainzClient:
         cache_key: str | None,
         refresh: bool = False,
         report_errors: bool = False,
+        exploring: bool = False,
     ) -> dict[str, Any] | None:
         checkpoint()
         cache = getattr(self, "_listening", None)
@@ -250,8 +253,13 @@ class MusicBrainzClient:
             return self._cache[cache_key]
         with self._lock:
             payload = None
+            if exploring and (remaining := self._explore_retry_at - time.monotonic()) > 0:
+                raise ValueError(busy_message("MusicBrainz", self._explore_status, math.ceil(remaining)))
             for attempt in range(self.retries):
-                delay = self.minimum_interval - (time.monotonic() - self._last_request)
+                earliest = self._last_request + self.minimum_interval
+                if exploring:
+                    earliest = max(earliest, self._explore_retry_at)
+                delay = earliest - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
                 checkpoint()
@@ -269,6 +277,18 @@ class MusicBrainzClient:
                     break
                 except (requests.RequestException, ValueError, AttributeError) as error:
                     self._last_request = time.monotonic()
+                    if exploring and isinstance(error, requests.HTTPError) and error.response is not None:
+                        status = error.response.status_code
+                        if status in (429, 503):
+                            # Retry a brief outage once. Keep a longer cooldown off the
+                            # interactive path and let the listener use another catalogue.
+                            requested = retry_delay(error.response)
+                            pause = max(2, requested or 0)
+                            self._explore_retry_at = self._last_request + pause
+                            self._explore_status = status
+                            if status == 503 and attempt == 0 and self.retries > 1 and pause <= 3:
+                                continue
+                            raise ValueError(busy_message("MusicBrainz", status, pause)) from error
                     if report_errors:
                         raise ValueError(catalogue_error("MusicBrainz", error)) from error
                     if attempt + 1 < self.retries:
@@ -326,6 +346,13 @@ class MusicBrainzClient:
                 self._lyric_cache[key] = (now + 1800, compact)
             return compact
         return []
+
+    def explore(self, endpoint, **params):
+        result = self._request(endpoint, params={"fmt": "json", **params}, cache_key=None,
+                               report_errors=True, exploring=True)
+        if not isinstance(result, dict) or result.get("error"):
+            raise ValueError("MusicBrainz could not supply this catalogue page.")
+        return result
 
     def artist_catalogue_search(self, entity: str, query: str) -> list[dict[str, Any]]:
         result_key = {"artist": "artists", "recording": "recordings", "release-group": "release-groups"}[entity]

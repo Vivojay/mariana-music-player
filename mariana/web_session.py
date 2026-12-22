@@ -45,6 +45,8 @@ FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
          "/command-input.js": ("command-input.js", "text/javascript"),
          "/command-input.css": ("command-input.css", "text/css"),
          "/video-filters.js": ("video-filters.js", "text/javascript"),
+         "/companion-explore.js": ("companion-explore.js", "text/javascript"),
+         "/companion-explore.css": ("companion-explore.css", "text/css"),
          "/companion-flow.js": ("companion-flow.js", "text/javascript"),
          "/companion-similar.js": ("companion-similar.js", "text/javascript"),
          "/companion-similar.css": ("companion-similar.css", "text/css"),
@@ -97,6 +99,8 @@ def clean_command(text):
     words = split_command(command)
     if not words or not words[0]:
         raise ValueError("Enter a Mariana command.")
+    if words[0].casefold() == "live":
+        raise ValueError("Manage public rooms at the host terminal.")
     if words[0].casefold() == "web":
         raise ValueError("The native browser session is already open.")
     return command
@@ -168,6 +172,8 @@ class NativeSession:
         self.homepage_image: Callable[[str], tuple[bytes, str] | None] | None = None
         self.similarity = None
         self.similarity_lock = threading.Lock()
+        self.explore: Callable | None = None
+        self.explore_lock = threading.Lock()
         self.collections = None
         self.collection_request = None
         self.controls = False
@@ -442,6 +448,28 @@ class NativeSession:
                     lyrics = read()
                 except Exception:
                     lyrics = None
+        if route == "explore":
+            with self.lock:
+                if (not self.token or not self._recall_allowed() or not isinstance(bearer, str)
+                        or not hmac.compare_digest(bearer, self.token) or not self.explore):
+                    return 403, {"error": "Connect with library access and use web approve share on the host."}
+                revision = self.studio_epoch
+                read_page = self.explore
+                self.last_contact = self.clock()
+            if not self.explore_lock.acquire(blocking=False):
+                return 409, {"error": "Another search is in progress."}
+            try:
+                page = read_page(data)
+            except ValueError as error:
+                return 400, {"error": str(error)}
+            except Exception:
+                return 503, {"error": "Catalogue unavailable. Try searching the local library."}
+            finally:
+                self.explore_lock.release()
+            with self.lock:
+                if not self._recall_allowed() or revision != self.studio_epoch or bearer != self.token:
+                    return 403, {"error": "Search access ended."}
+                return 200, page
         if route == "similarity":
             return self.similarity_page(bearer, data)
         if route in {"homepage-image", "current-image"}:
@@ -714,7 +742,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if self.path not in STUDIO_PATHS and self.path not in {
                                  "/api/pair", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
                                  "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
-                                 "/api/similarity", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
+                                 "/api/similarity", "/api/explore", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
                 self.reply(404, {})
                 return
             try:
@@ -729,7 +757,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
                 return
             reply = session.request(self.path[5:], authorization[7:], data, catalog)
             if (self.path in STUDIO_PATHS or self.path in {
-                "/api/similarity", "/api/homepage-image", "/api/current-image",
+                "/api/explore", "/api/similarity", "/api/homepage-image", "/api/current-image",
             }) and not available():
                 self.reply(410, {"error": "Native session closed."})
                 return
@@ -759,10 +787,24 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
         def label():
             if not active():
                 host.close_view((False, editor.text))
-            return message
+            return message() if callable(message) else message
+
+        def lines():
+            from prompt_toolkit.formatted_text import to_formatted_text
+            from prompt_toolkit.formatted_text.utils import split_lines
+
+            return list(split_lines(to_formatted_text(label())))
+
+        def first_line():
+            parts = lines()
+            return parts[0] if len(parts) > 1 else ""
+
+        def input_prefix():
+            return lines()[-1]
 
         completer, history = command_editor if command_editor else (None, None)
         editor = TextArea(text=draft, multiline=False, height=1, accept_handler=submit,
+                          prompt=input_prefix if callable(message) else "",
                           completer=completer, history=history, complete_while_typing=bool(completer))
         editor.buffer.cursor_position = len(draft)
         keys = KeyBindings()
@@ -772,7 +814,8 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
         def skip(event):
             host.close_view((None if close_on_interrupt else True, ""))
 
-        contents = [Window(FormattedTextControl(label), wrap_lines=True), editor]
+        contents = [Window(FormattedTextControl(first_line if callable(message) else label),
+                           wrap_lines=True, dont_extend_height=True), editor]
         if details:
             contents.insert(0, Window(FormattedTextControl(details), wrap_lines=True, dont_extend_height=True))
         if completer is not None:
@@ -803,7 +846,7 @@ def _read_while(message, active, prompt=None, draft="", *, close_on_interrupt=Fa
     def start_watcher():
         prompt.app.create_background_task(watch_session())
 
-    result = prompt.prompt(message, default=draft, pre_run=start_watcher)
+    result = prompt.prompt(message, default=draft, pre_run=start_watcher, refresh_interval=.45 if callable(message) else 0)
     return (True, result) if isinstance(result, str) else (False, prompt.default_buffer.text)
 
 
@@ -882,7 +925,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
                   value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None,
-                  home_selection_id=lambda: None, studio_view=None):
+                  home_selection_id=lambda: None, studio_view=None, host_prompt=None, explore=None):
     from .terminal_io import current_session
 
     host = current_session()
@@ -898,6 +941,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
     session.stream_page = stream_page
     session.history_page = history_page
     session.library, session.library_path = library, library_path
+    session.explore = explore
     session.homepage, session.homepage_image, session.collections = homepage, homepage_image, collections
     session.homepage_media = homepage_media
     session.similarity = similarity
@@ -984,9 +1028,16 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
 
         editor = (CommandCompleter(value_provider), SessionHistory()) if host is not None else None
         prompt = None if host is not None else TerminalCommandReader(value_provider=value_provider).session
+        def paired_label():
+            from prompt_toolkit.formatted_text import ANSI
+
+            with session.lock:
+                badge = "WS connected" if session.token else "WS waiting"
+            return ANSI(host_prompt(badge) if host_prompt else f"Mariana · {badge} ❱ ")
+
         def read_paired_terminal(active, text):
             return _read_while(
-                "Paired Mariana (web help for browser controls) › ", active, prompt, text,
+                paired_label, active, prompt, text,
                 close_on_interrupt=True, details=details if host is not None else None, command_editor=editor,
             )
 

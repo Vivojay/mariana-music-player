@@ -17,6 +17,27 @@ final class StreamPlayer: ObservableObject {
     private var player: AVPlayer?
     private var observation: NSKeyValueObservation?
     private var ending: AnyCancellable?
+    private var interruptions: AnyCancellable?
+    private var fade: AnyCancellable?
+
+    // watchOS reports interruptions, not arbitrary microphone use in other apps.
+    init() {
+        interruptions = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] event in
+                guard let self, let player = self.player,
+                      let raw = event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let kind = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+                let from = player.volume
+                let target: Float = kind == .began ? 0.25 : 1
+                let steps = kind == .began ? 9 : 30
+                self.fade = Timer.publish(every: 0.016, on: .main, in: .common)
+                    .autoconnect().prefix(steps).scan(0) { count, _ in count + 1 }
+                    .sink { [weak player] tick in
+                        player?.volume = from + (target - from) * Float(tick) / Float(steps)
+                    }
+            }
+    }
     private var clockObserver: Any?
     @Published var practice: PracticeScore?
     @Published var positionMs = 0

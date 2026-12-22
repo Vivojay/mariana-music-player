@@ -764,6 +764,24 @@ def test_explicit_youtube_download_validates_syntax_without_network(cli, monkeyp
     assert any("Invalid YouTube URL for video download" in message["display_message"] for message in cli.messages)
 
 
+@pytest.mark.parametrize(("command", "reason"), [
+    ("/yl", "Missing YouTube URL."),
+    ("/youtube-link --audio", "Missing YouTube URL."),
+    ("/yl invalid", "Invalid YouTube URL."),
+    ("/yl https://[", "Invalid YouTube URL."),
+    ("/yl first second", "Expected one YouTube URL."),
+])
+def test_youtube_link_usage_preserves_playback(cli, monkeypatch, command, reason):
+    monkeypatch.setattr(main, "YOUTUBE_PLAY_TYPE", 1)
+    main.process(command)
+    message = cli.messages[-1]["display_message"]
+    assert message.startswith(reason)
+    assert "/yl <YouTube URL>" in message
+    assert "too long" not in message
+    assert main.YOUTUBE_PLAY_TYPE == 1
+    assert not any(action[0] in {"play-vas", "stop"} for action in cli.actions)
+
+
 def test_youtube_link_validates_syntax_then_defers_network_resolution(cli, monkeypatch):
     monkeypatch.setattr(
         main,

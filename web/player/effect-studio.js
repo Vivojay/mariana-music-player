@@ -82,6 +82,7 @@
     function stopMic() {
       ticket++; pending=false;
       if (mic) {
+        window.MarianaInputActivity?.(mic.stream,false);
         mic.stream.getTracks().forEach(track=>track.stop());
         mic.context.close().catch(()=>{});
         mic=null;
@@ -107,6 +108,7 @@
         node.port.postMessage(forAudio(layers));
         source.connect(node); node.connect(gain); gain.connect(context.destination);
         mic={context,node,stream};
+        window.MarianaInputActivity?.(stream,true);
         node.port.onmessage=({data})=>{
           if (mic?.node===node) { mic.meters=data.meters; showMeter(); }
         };

@@ -27,6 +27,7 @@ import sounddevice
 
 from .equalizer import EqualizerProcessor
 from .media_details import display_media_error, normalized_provider_metadata
+from .mic_duck import MicDuck
 from .models import MediaCapabilities, MediaRef, MediaSource, PlaybackSnapshot, PlaybackState, PlayRegion, canonical_uri
 from .output_devices import OutputDeviceInfo, default_output_device
 from .playback_diagnostics import operation, record
@@ -804,6 +805,7 @@ class PlaybackController:
         self.on_failure: Callable[[MediaRef, MediaFailure], None] | None = None
         self._watch_stop = threading.Event()
         self._identity_generation = 0
+        self.mic_duck = MicDuck()
         self._program_sinks: list[Callable[[object, int], None]] = []
         self._identification_sinks: list[
             Callable[[object, int, str, str, str, float, bool], None]
@@ -1885,6 +1887,8 @@ class PlaybackController:
                 record(2, "output_previous.close_failed")
             stream = None
             try:
+                if self._native_output:
+                    self.mic_duck.start()
                 stream = self.output_factory(
                     samplerate=SAMPLE_RATE,
                     channels=CHANNELS,
@@ -2014,9 +2018,9 @@ class PlaybackController:
                 handled = self._render_recipe_mix(outdata, frames)
             finally:
                 self._lock.release()
-            if handled:
-                return
-            self._render_ordinary_audio(outdata, frames, _time_info, _status)
+            if not handled:
+                self._render_ordinary_audio(outdata, frames, _time_info, _status)
+            self.mic_duck.apply(outdata, frames, SAMPLE_RATE)
         finally:
             self._audio_block_lock.release()
 
@@ -3106,6 +3110,7 @@ class PlaybackController:
 
     @operation("close")
     def close(self) -> None:
+        self.mic_duck.close()
         self.pulse.close()
         self.stop()
         self._recipe_mix_worker_stop.set()

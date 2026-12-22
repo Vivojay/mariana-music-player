@@ -131,5 +131,19 @@
       return false;
     }
   }
-  window.MarianaSpeech = Object.freeze({ setLevel, setRack });
+  let duckRevision = 0;
+  async function duck(audio, target, ms) {
+    const revision = ++duckRevision;
+    let state = states.get(audio);
+    if (!state?.bus && target !== 1) {
+      await setLevel(audio, state?.mode || 'off', true);
+      state = states.get(audio);
+    }
+    if (!state?.bus || revision !== duckRevision) return;
+    const param = state.bus.gain, time = state.context.currentTime;
+    param.cancelScheduledValues(time);
+    param.setValueAtTime(param.value,time);
+    param.linearRampToValueAtTime(target,time + ms/1000);
+  }
+  window.MarianaSpeech = Object.freeze({ setLevel, setRack, duck });
 })();

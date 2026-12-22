@@ -351,9 +351,15 @@ COMMAND_CATALOG = (
     _spec("dj", "dj", CommandCategory.COMPOSITION, "Mix two local decks, cue and loop audio, record or share the stereo master",
           risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("status", "load", "play", "pause", "stop", "seek", "cue", "loop",
                                                        "gain", "rate", "crossfade", "record", "export", "share", "mixxx", "close")),
+    _spec("live", "live", CommandCategory.PAIRED_DESKTOPS, "Host an anonymous listen-only room from this terminal",
+          risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("help", "status", "local", "start", "stop")),
+    _spec("duck", "duck", CommandCategory.PLAYBACK, "Lower local playback while an input is in use",
+          risk=CommandRisk.STATE_CHANGING, forms=_forms("help", "on", "off", "status")),
+    _spec("explore", "explore", CommandCategory.ONLINE, "Find artists, releases, editions and recordings",
+          risk=CommandRisk.EXTERNAL_ACTION, forms=_forms("help", "search", "local", "apple", "artist", "open", "back", "next")),
     _spec("clip", "clip", CommandCategory.COMPOSITION, "Select, export and share part of the loaded recording",
           risk=CommandRisk.EXTERNAL_ACTION, forms=(
-              *_forms("help", "status", "clear", "link", "social"), *_forms("start", "end", arguments=("time",)),
+              *_forms("help", "status", "clear", "link", "social", "last", "save", "snap"), *_forms("start", "end", arguments=("time",)),
               *_forms("range", arguments=("start", "end")), *_forms("export", arguments=("filename",), flags=("--format",)),
               *_forms("share", flags=("--format",)))),
     _spec(

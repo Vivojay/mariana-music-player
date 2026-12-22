@@ -1,5 +1,14 @@
 # Mariana Command Help
 
+[Live Rooms, Discover, automatic microphone ducking and quick capture](docs/LIVE_AND_DISCOVERY.md)
+
+| Try | Action |
+| --- | --- |
+| `live local` · `live start [NAME]` · `live status` · `live stop` | Preview locally, share public programme audio, inspect or close the listener link. Muting speakers leaves the broadcast audible. |
+| `explore NAME` · `explore open 1` · `explore next` · `explore back` | Browse artists, release groups, editions and tracks. Use `explore local NAME` offline. |
+| `duck on` · `duck off` · `duck status` | Control automatic speaker attenuation during microphone use. |
+| `clip last 15` · `clip snap` · `clip start` then `clip save` | Export a recent excerpt, a still or a marked region to the host. |
+
 Studio supports **Previous bank** and **Next bank** with the same source pad selected. In the host console, use `speech preview replace effects with tape echo` to review a rack replacement or `speech preview add effect tape echo` for an additional layer. The host can revoke new paired references with `web services deny mixxx-controls` or `web services deny speech-engines`.
 
 Press **Tab** in the Mariana prompt to complete a command, subcommand or flag. In the TUI press **:** first. For example, type `dj cro` then Tab to insert `dj crossfade`. See [keyboard and touch command completion](docs/COMMAND_COMPLETION.md).
