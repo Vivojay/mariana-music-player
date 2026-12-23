@@ -21,7 +21,7 @@ class PlaybackIntents(TestCase):
         self.snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=self.song)
         self.enterContext(patch.multiple(
             main, visible=True, vas=Mock(), CLI_VIDEO=Mock(is_open=False), VIDEO=Mock(), IPrint=Mock(), tbl=Mock(),
-            PREFERENCES=Mock(), LIBRARY=Mock(), QUEUE=Mock(), DESKTOP_CONTROL=Mock(enabled=False),
+            PREFERENCES=Mock(), LIBRARY=Mock(completed_scan_id=None), QUEUE=Mock(), DESKTOP_CONTROL=Mock(enabled=False),
             _preference_media=Mock(side_effect=lambda media: media), _is_media_blocked=Mock(return_value=False),
             _library_media=Mock(return_value=self.song), _sound_files=[self.song.original_uri],
             _media_listing_fields=Mock(return_value=("", "WAV")), _active_media_marker=Mock(return_value=""),
@@ -323,6 +323,7 @@ class PlaybackIntents(TestCase):
             self.assertEqual([row[1] for row in main.regions_command([])], ["Moon", "Local media", "Saved media"])
 
     def test_preview_limits_scopes_and_random_selection_respects_blocks(self):
+        main.DATABASE.fetchall.return_value = []
         entries = [{"position": 2, "media": self.song, "stable_id": self.song.stable_id, "label": "Moon", "search": "Moon"}]
         main._find_preview_rows.cache_clear()
         self.addCleanup(main._find_preview_rows.cache_clear)

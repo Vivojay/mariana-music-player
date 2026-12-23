@@ -764,15 +764,32 @@ def test_startup_enforces_platform_and_fatal_state(monkeypatch):
     assert error.value.code == 1
 
 
+@pytest.fixture
+def isolated_library_view(monkeypatch):
+    # Both reload paths publish a new snapshot into the shared main module.
+    for name in (
+        "_sound_files", "_sound_files_names_only", "_sound_files_names_enumerated",
+        "_LIBRARY_SCAN_ID", "_LIBRARY_MEMBERS", "_FIND_LIBRARY_REVISION", "paths",
+    ):
+        monkeypatch.setattr(main, name, getattr(main, name, None), raising=False)
+
+
+@pytest.mark.usefixtures("isolated_library_view")
 def test_reload_sounds_uses_index_cache_and_full_scan(monkeypatch, tmp_path):
     cache = tmp_path / "data" / "snd_files.json"
     cache.parent.mkdir()
     library_file = tmp_path / "lib.lib"
     library_file.write_text(str(tmp_path), encoding="utf-8")
     indexed = [str(tmp_path / "indexed.mp3")]
+
+    def scan(mode):
+        catalog.scan_mode = mode
+        catalog.completed_scan_id = "rescanned"
+        indexed[:] = [str(tmp_path / "rescanned.mp3")]
+
     catalog = SimpleNamespace(
-        paths=lambda: indexed,
-        scan=lambda mode: setattr(catalog, "scan_mode", mode),
+        completed_scan_id="initial",
+        scan=scan,
         roots=lambda: [{"path": str(tmp_path), "available": True}],
         media_refs=lambda: [main.MediaRef(main.MediaSource.LOCAL, path) for path in indexed],
     )
@@ -791,25 +808,21 @@ def test_reload_sounds_uses_index_cache_and_full_scan(monkeypatch, tmp_path):
     assert main._sound_files_names_only == ["indexed"]
     assert synced[-1] == indexed
 
-    indexed[:] = [str(tmp_path / "rescanned.mp3")]
+    assert main._LIBRARY_SCAN_ID == "initial"
     main.reload_sounds(quick_load=False, full=True)
     assert catalog.scan_mode == "full"
+    assert main._LIBRARY_SCAN_ID == "rescanned"
+    assert main._sound_files == synced[-1] == indexed
     assert json.loads(cache.read_text(encoding="utf-8")) == indexed
 
 
+@pytest.mark.usefixtures("isolated_library_view")
 def test_reload_sounds_cache_fallback_and_missing_library(monkeypatch, tmp_path):
     cache = tmp_path / "snd_files.json"
     cache.write_text(json.dumps([str(tmp_path / "cached.mp3")]), encoding="utf-8")
     missing_library = tmp_path / "missing.lib"
     messages = []
-    catalog = SimpleNamespace(
-        paths=list,
-        scan=lambda _mode: None,
-        roots=list,
-        media_refs=lambda: [
-            main.MediaRef(main.MediaSource.LOCAL, str(tmp_path / "cached.mp3"))
-        ],
-    )
+    catalog = SimpleNamespace(completed_scan_id=None, media_refs=list)
     monkeypatch.setattr(main, "LIBRARY", catalog)
     monkeypatch.setattr(main, "SOUND_CACHE_PATH", cache)
     monkeypatch.setattr(main, "RUNTIME_PATHS", SimpleNamespace(library_file=missing_library))
@@ -817,6 +830,7 @@ def test_reload_sounds_cache_fallback_and_missing_library(monkeypatch, tmp_path)
     monkeypatch.setattr(main, "FIRST_BOOT", False)
     monkeypatch.setattr(main.QUEUE, "sync_library_defaults", lambda _items: None)
     main.reload_sounds()
+    assert main._sound_files == [str(tmp_path / "cached.mp3")]
     assert main._sound_files_names_only == ["cached"]
     cache.unlink()
     main.reload_sounds()

@@ -22,7 +22,7 @@ class QueueIntents(TestCase):
         self.enterContext(patch.multiple(
             main, visible=True, vas=Mock(), FOCUS_MODE=Mock(), SETTINGS={}, IPrint=Mock(), tbl=Mock(),
             DESKTOP_CONTROL=Mock(enabled=True), _SESSION_REPLAY_ACTIVE=Event(), SESSIONS=Mock(), STATION=Mock(),
-            RECOMMENDER=Mock(), QUEUE=Mock(), ONLINE_PREFETCH=Mock(), LIBRARY=Mock(), LIBRIVOX=Mock(),
+            RECOMMENDER=Mock(), QUEUE=Mock(), ONLINE_PREFETCH=Mock(), LIBRARY=Mock(completed_scan_id=None), LIBRIVOX=Mock(),
             _LOOP_OVERRIDE={"mode": "off", "media_id": None, "title": None}, _autofill_preview=None,
             _is_media_blocked=Mock(return_value=False), _play_queue_item=Mock(), AUTOPLAY_ENABLED=True,
             _set_current_media_state=Mock(), _record_queue_history=Mock(), _record_successful_start=Mock(),
@@ -160,6 +160,7 @@ class QueueIntents(TestCase):
         with patch.object(main, "LIBRARY_SERVICE", service):
             main.library_command(["status"])
             self.assertIn("FFprobe 3", main.IPrint.call_args.args[0])
+            main.LIBRARY.scanned_media.assert_not_called()
         main.LIBRARY.info.return_value = None
         for args in (["jobs"], ["jobs", "missing"], ["info", "missing"], ["unknown"]):
             with self.assertRaises(main.LibraryError):

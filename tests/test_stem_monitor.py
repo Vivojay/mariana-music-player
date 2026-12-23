@@ -1,3 +1,4 @@
+import io
 import struct
 import wave
 from pathlib import Path
@@ -320,9 +321,11 @@ def test_decoder_builds_a_local_multi_stem_mix_without_resolving_original(monkey
     commands = []
 
     class Process:
-        stdout = SimpleNamespace(read=lambda _size: b"")
-        stderr = SimpleNamespace(readline=lambda: b"")
         pid = 1
+
+        def __init__(self):
+            self.stdout = io.BytesIO()
+            self.stderr = io.BytesIO()
 
         def poll(self):
             return 0
@@ -338,7 +341,12 @@ def test_decoder_builds_a_local_multi_stem_mix_without_resolving_original(monkey
     drums.write_bytes(b"d")
 
     session = playback.DecoderSession(media, input_sources=[vocals, drums], start_at=3)
-    session.start()
+    try:
+        session.start()
+        assert not session.wait_for_buffer(timeout=2)
+        assert session.eof
+    finally:
+        session.stop()
 
     command = commands[0]
     assert command.count("-i") == 2

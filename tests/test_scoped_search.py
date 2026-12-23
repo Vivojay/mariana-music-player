@@ -318,18 +318,13 @@ def test_scoped_play_rejects_unavailable_queue_results(monkeypatch):
 
 def test_advanced_scoped_search_reports_empty_and_short_results(monkeypatch):
     monkeypatch.setattr(main.QUEUE, "items", list)
-    empty = SimpleNamespace(
-        scope=main.SearchScope.QUEUE, scope_name=None, action="list",
-        query=("zzz-no-match",), mode="all", limit=None, result_index=None,
-    )
+    monkeypatch.setattr(main, "_LAST_SEARCH_CONTEXT", None)
+    empty = main.parse_search(["find", "zzz-no-match", "--in", "queue"])
     assert main._advanced_scoped_search(empty) == []
     monkeypatch.setattr(main, "_scoped_search_entries", lambda _request: [
         {"position": 1, "media": _relative_media(), "stable_id": "relative-media",
          "label": "Relative", "search": "Relative"},
     ])
-    short = SimpleNamespace(
-        scope=main.SearchScope.QUEUE, scope_name=None, action="first",
-        query=("Relative",), mode="all", limit=None, result_index=5,
-    )
+    short = main.parse_search([".find5", "Relative", "--in", "queue"])
     with pytest.raises(ValueError, match="only 1 match"):
         main._advanced_scoped_search(short)
