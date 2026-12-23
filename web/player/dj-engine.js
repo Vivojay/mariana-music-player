@@ -33,7 +33,7 @@
     // pmin/pmax keep the first operand for ties or unordered comparisons,
     // preserving +0 and ignoring NaNs just like the scalar < and > tests.
     const get = n => [0x20, n], set = n => [0x21, n];
-    const ptr = 1, end = 2, low = 3, high = 4, samples = 5;
+    const ptr = 1, end = 2, low = 3, high = 4, samples = 5, oddLow = 6, oddHigh = 7;
     const pmin = [0xfd,0xea,1], pmax = [0xfd,0xeb,1];
     const fold = (v, op, offset) => [
       // Combine opposite pairs of float lanes and then neighboring lanes.
@@ -45,18 +45,26 @@
       ...get(ptr), 0x41,6, 0x76,
       ...get(v), 0xfd,0x1f,0, 0x38,2,offset,255,1, // f32x4.extract_lane 0, f32.store
     ];
+    // Reduce alternating vectors in parallel. Each chain starts at positive
+    // zero, preserving the scalar comparisons for NaNs and signed zeros.
+    const accumulate = (offset, lo, hi) => [
+      ...get(ptr), 0xfd,0,4,offset, ...set(samples),
+      ...get(lo), ...get(samples), ...pmin, ...set(lo),
+      ...get(hi), ...get(samples), ...pmax, ...set(hi),
+    ];
     const body = [
-      2,2,0x7f,3,0x7b, // two i32 and three v128 locals
+      2,2,0x7f,5,0x7b, // two i32 and five v128 locals
       0x03,0x40,
-        0xfd,0x0c,...Array(16).fill(0), 0x22,low, ...set(high),
+        0xfd,0x0c,...Array(16).fill(0), 0x22,low, 0x22,high, 0x22,oddLow, ...set(oddHigh),
         ...get(ptr), 0x41,128,4, 0x6a, ...set(end), // bucket end = ptr + 512 bytes
         0x03,0x40,
-          ...get(ptr), 0xfd,0,4,0, ...set(samples),
-          ...get(low), ...get(samples), ...pmin, ...set(low),
-          ...get(high), ...get(samples), ...pmax, ...set(high),
-          ...get(ptr), 0x41,16, 0x6a, ...set(ptr),
+          ...accumulate(0,low,high), ...accumulate(16,oddLow,oddHigh),
+          ...accumulate(32,low,high), ...accumulate(48,oddLow,oddHigh),
+          ...get(ptr), 0x41,0xc0,0, 0x6a, ...set(ptr), // signed LEB128 +64
           ...get(ptr), ...get(end), 0x49, 0x0d,0,
         0x0b,
+        ...get(low), ...get(oddLow), ...pmin, ...set(low),
+        ...get(high), ...get(oddHigh), ...pmax, ...set(high),
         ...fold(low,pmin,248), ...fold(high,pmax,252),
         ...get(ptr), ...get(0), 0x49, 0x0d,0,
       0x0b,0x0b,

@@ -8,6 +8,8 @@ import re
 import socket
 import stat
 import sys
+import threading
+import time
 from contextvars import ContextVar
 from pathlib import Path
 from time import monotonic
@@ -15,7 +17,33 @@ from time import monotonic
 _SEND_BY: ContextVar[float | None] = ContextVar("mixxx_send_by", default=None)
 
 
-def live_control(words: list[str]) -> str:
+# Reuse proof of a recent state read, never a socket or a deck snapshot.
+# Every operation still authenticates to the current private endpoint.
+_recent: tuple[int, str, float] | None = None
+_recent_lock = threading.Lock()
+_EXPECTED: ContextVar[tuple[int, str] | None] = ContextVar("mixxx_expected", default=None)
+
+
+def _invalidate(address):
+    global _recent
+    with _recent_lock:
+        if _recent and _recent[:2] == (address["port"], address["token"]):
+            _recent = None
+
+
+def recently_connected() -> bool:
+    with _recent_lock:
+        proof = _recent
+    if not proof or not 0 <= time.monotonic() - proof[2] < 30:
+        return False
+    try:
+        address = _address()
+    except ValueError:
+        return False
+    return address.get("controls") == 1 and proof[:2] == (address["port"], address["token"])
+
+
+def live_control(words: list[str], *, expected=None) -> str:
     """Let the bridge finish its single accepted request without holding the command loop."""
     from . import studio_jobs
     from .mixxx_control import command
@@ -26,12 +54,19 @@ def live_control(words: list[str]) -> str:
     def exchange():
         job.phase("control")
         token = _SEND_BY.set(deadline)
+        endpoint = _EXPECTED.set(expected)
         try:
             return command(words)
         finally:
+            _EXPECTED.reset(endpoint)
             _SEND_BY.reset(token)
 
-    return job.start(exchange)
+    # A longer wait for an acknowledgement never extends the 40 ms send deadline.
+    words_lower = [word.casefold() for word in words]
+    patient = words_lower in (["state"], ["state", "json"], ["status"]) or (
+        len(words_lower) == 4 and words_lower[0] == "deck" and words_lower[2] == "pfl"
+    )
+    return job.start(exchange, grace=0.45 if patient else 0.04)
 
 
 _MAX_MESSAGE = 65536
@@ -99,7 +134,25 @@ def supports_controls() -> bool:
 
 def request(values: dict, *, controls: bool = True) -> dict:
     """Exchange one authenticated request with the running native bridge."""
+    global _recent
     address = _address()
+    expected = _EXPECTED.get()
+    if expected is not None and (address["port"], address["token"]) != expected:
+        raise ValueError("Decks changed during the check. No command was sent.")
+    try:
+        reply = _exchange(values, address, controls)
+    except (OSError, ValueError):
+        _invalidate(address)
+        raise
+    if (values.get("operation") == "state" and address.get("controls") == 1
+            and isinstance(reply.get("decks"), list) and reply["decks"]
+            and all(isinstance(row, dict) for row in reply["decks"])):
+        with _recent_lock:
+            _recent = address["port"], address["token"], time.monotonic()
+    return reply
+
+
+def _exchange(values, address, controls):
     port, token = address["port"], address["token"]
     if controls and address.get("controls") != 1:
         raise ValueError("This Mixxx build supports live loading only. The updated native bridge is required.")

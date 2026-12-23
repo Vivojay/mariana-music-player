@@ -116,6 +116,10 @@ public final class MainActivity extends Activity {
         // Match only the canonical external address prepared by Connections.
         return url.toString().matches("https://music\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}");
     }
+    private static boolean isYouTubeWatch(Uri url) {
+        if ("https://www.youtube.com/".equals(url.toString())) return true;
+        return url.toString().matches("https://www\\.youtube\\.com/watch\\?v=[A-Za-z0-9_-]{11}");
+    }
     private static boolean isVoiceInvite(Uri url) {
         return "https".equals(url.getScheme()) && "meet.jit.si".equalsIgnoreCase(url.getEncodedAuthority())
             && url.getEncodedQuery() == null && url.getEncodedFragment() == null
@@ -179,7 +183,7 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri url = request.getUrl();
-                if (request.isForMainFrame() && request.hasGesture() && (directoryLinks.contains(directoryKey(url)) || isProviderProfile(url) || isYouTubeRecording(url) || isVoiceInvite(url))) {
+                if (request.isForMainFrame() && request.hasGesture() && (directoryLinks.contains(directoryKey(url)) || isProviderProfile(url) || isYouTubeRecording(url) || isYouTubeWatch(url) || isVoiceInvite(url))) {
                     try { startActivity(new Intent(Intent.ACTION_VIEW,url).addCategory(Intent.CATEGORY_BROWSABLE)); }
                     catch (android.content.ActivityNotFoundException ignored) {
                         android.widget.Toast.makeText(MainActivity.this,"Copy the address to open it in a browser.",android.widget.Toast.LENGTH_LONG).show();

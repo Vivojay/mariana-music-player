@@ -2731,9 +2731,15 @@ def _select_youtube_queue_result(choices):
 
 
 def _queue_youtube_search(arguments):
+    origin = paired_picture.browser()
+    if origin is not None and len(arguments) == 3 and arguments[0] == 'pick':
+        return _queue_youtube_choice(*origin.choose_video('queue ys', *arguments[1:]))
     query, result_count = _youtube_queue_request(arguments)
     try:
-        result = YT_query.search_youtube(search=query, rescount=result_count)
+        if origin is None:
+            result = YT_query.search_youtube(search=query, rescount=result_count)
+        else:
+            result = YT_query.search_youtube(search=query, rescount=result_count, display_results=False)
     except (OSError, YouTubeError) as error:
         if 'no youtube results found' in str(error).casefold():
             raise QueueError('YouTube search returned no results; no item was queued') from error
@@ -2744,10 +2750,16 @@ def _queue_youtube_search(arguments):
     choices = [(1, result[0], result[1])] if result_count == 1 else list(result)
     if not choices:
         raise QueueError('YouTube search returned no results; no item was queued')
+    if origin is not None and len(choices) > 1:
+        origin.offer_videos('queue ys', choices)
+        return None
     selected = _select_youtube_queue_result(choices)
     if selected is None:
         return None
-    title, result_url = selected
+    return _queue_youtube_choice(*selected)
+
+
+def _queue_youtube_choice(title, result_url):
     durable_url = canonical_uri(MediaSource.YOUTUBE, result_url)
     if not id_if_url_is_of_yt_format(durable_url):
         raise QueueError('YouTube search returned an invalid canonical media reference')
@@ -4736,7 +4748,7 @@ def youtube_browser_profile():
 
 def _offer_youtube_signin(error, *, native_terminal):
     """Ask once inside a local command, and keep retry tied to that command."""
-    if not native_terminal or not visible or sys.platform != 'win32':
+    if not native_terminal or not visible or sys.platform not in ('win32', 'darwin', 'linux'):
         return False
     detail = str(getattr(error, 'cause', None) or error).casefold()
     if any(marker in detail for marker in (
@@ -4754,13 +4766,17 @@ def _offer_youtube_signin(error, *, native_terminal):
     try:
         if reference:
             browser = reference.partition(':')[0].casefold()
-            if browser not in {'firefox', 'edge'}:
+            if browser != 'firefox' and (browser != 'edge' or sys.platform != 'win32' or os.getenv('MARIANA_REVIEW_FIREFOX')):
                 return False
             if not _confirm_action(f'YouTube needs sign-in. Open the selected {browser.title()} profile?'):
                 return False
         else:
-            choice = input('YouTube needs sign-in. Open [F]irefox or [E]dge (Enter cancels): ').strip().casefold()
-            reference = {'f': 'firefox', 'e': 'edge:Default'}.get(choice)
+            choices = {'f': 'firefox'}
+            if sys.platform == 'win32' and not os.getenv('MARIANA_REVIEW_FIREFOX'):
+                choices['e'] = 'edge:Default'
+            options = '[F]irefox or [E]dge' if 'e' in choices else '[F]irefox'
+            choice = input(f'YouTube needs sign-in. Open {options} (Enter cancels): ').strip().casefold()
+            reference = choices.get(choice)
             if not reference:
                 return False
         youtube_auth_command(['signin', reference], for_retry=True)
@@ -4834,10 +4850,22 @@ def _firefox_signin_profile(root, requested):
 
 
 def _open_youtube_signin(reference):
-    if sys.platform != 'win32':
-        raise ValueError('Guided sign-in is available on Windows. Sign in in your browser and use youtube auth set.')
+    from mariana.browser_signin import firefox_locations
+
     browser, _, requested = reference.partition(':')
     browser = browser.casefold()
+    private = os.getenv('MARIANA_REVIEW_FIREFOX')
+    if private and browser != 'firefox':
+        raise ValueError('Only the isolated Firefox profile is available during review.')
+    if sys.platform != 'win32':
+        if browser != 'firefox' or sys.platform not in ('linux', 'darwin'):
+            raise ValueError('Use Firefox for guided sign-in or select a browser with youtube auth set.')
+        executable, root = firefox_locations(sys.platform)
+        profile = _firefox_signin_profile(root, requested)
+        if private and profile != Path(private).resolve():
+            raise ValueError('Select the isolated Firefox profile.')
+        sp.Popen([executable, '--no-remote', '--profile', str(profile), '--new-window', 'https://www.youtube.com/'])
+        return f'firefox:{profile}'
     branches = {
         'firefox': Path('Mozilla Firefox/firefox.exe'),
         'edge': Path('Microsoft/Edge/Application/msedge.exe'),
@@ -4859,7 +4887,11 @@ def _open_youtube_signin(reference):
         if not root:
             raise ValueError('Firefox profile location is unavailable. Use youtube auth set.')
         profile = _firefox_signin_profile(Path(root) / 'Mozilla/Firefox', requested)
+        if private and profile != Path(private).resolve():
+            raise ValueError('Select the isolated Firefox profile.')
         options = ['--profile', str(profile), '--new-window']
+        if private:
+            options.insert(0, '--no-remote')
     else:
         profile = requested or 'Default'
         if not re.fullmatch(r'Default|Profile [0-9]+', profile):
@@ -12380,6 +12412,9 @@ def timed_lyrics_command(arguments):
     operation = arguments[0].casefold() if arguments else 'status'
     usage = 'Usage: lyrics current [--refresh] | search TITLE [--artist ARTIST] | pick N | status | offset <signed-ms> | hide'
     snapshot = vas.controller.snapshot()
+    origin = paired_picture.browser()
+    if origin is not None and getattr(origin, 'lyrics_target', None) and origin.lyrics_target != snapshot.session_id:
+        raise ValueError('The recording changed. Open Lyrics again.')
     if operation != 'hide':
         TIMED_LYRICS.update_playback(snapshot, session_id=snapshot.session_id)
     if operation == 'status' and len(arguments) <= 1:
@@ -12399,7 +12434,8 @@ def timed_lyrics_command(arguments):
             state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id, query=(title, artist))
         elif operation == 'pick' and len(arguments) == 2 and arguments[1] in '123456' and len(arguments[1]) == 1:
             state = TIMED_LYRICS.request(media_id=snapshot.media.stable_id, choice=int(arguments[1]),
-                                         ticket=TIMED_LYRICS.projection().get('ticket'))
+                                         ticket=(origin.lyrics_ticket if getattr(origin, 'lyrics_ticket', None) is not None
+                                                 else TIMED_LYRICS.projection().get('ticket')))
         else:
             raise ValueError(usage)
         if DESKTOP_CONTROL.enabled:
@@ -12873,7 +12909,8 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
     if len(commandslist) == 2 and commandslist[0].casefold() == 'play' and commandslist[1].startswith('@'):
         commandslist = ['forward', 'play', commandslist[1]]
 
-    if commandslist and commandslist[0].casefold() == 'schedule' and not native_terminal:
+    if (commandslist and commandslist[0].casefold() == 'schedule'
+            and not native_terminal and paired_picture.browser() is None):
         IPrint('Manage the schedule at the host terminal.', visible=visible)
         return None
     if commandslist and commandslist[0].casefold() == 'live':
@@ -14364,6 +14401,11 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             YOUTUBE_PLAY_TYPE = 1
             try:
                 query_parts = commandslist[1:]
+                origin = paired_picture.browser()
+                if origin is not None and len(query_parts) == 3 and query_parts[0] == 'pick':
+                    selected = origin.choose_video('/ys', *query_parts[1:])
+                    choose_media_url([selected], **_presentation_options(presentation))
+                    return None
                 # Presentation flags have already been removed by the typed parser.
                 # --new skips canonical-history reconciliation for deliberate duplicates.
                 allow_fresh_results = '--new' in query_parts
@@ -14392,8 +14434,9 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                     if int(rescount) == 1:
                         ytv_choices = [YT_query.search_youtube(search=qr_val)]
                     elif int(rescount) in range(2, max_yt_search_results_threshold+1):
+                        options = {} if origin is None else {'display_results': False}
                         ytv_choices = YT_query.search_youtube(
-                            search=qr_val, rescount=int(rescount))
+                            search=qr_val, rescount=int(rescount), **options)
                     else:
                         if int(rescount) <= 0:
                             SAY(visible=visible,
@@ -14413,6 +14456,9 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                         display_message = "Invalid value for YT search result count",
                         log_priority = 2)
 
+                if origin is not None and ytv_choices and len(ytv_choices) > 1:
+                    origin.offer_videos('/ys', ytv_choices)
+                    return None
                 if ytv_choices:
                     choose_media_url(media_url_choices=ytv_choices,
                                      **_presentation_options(presentation))

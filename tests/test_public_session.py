@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mariana.public_session import PublicSession, allowed, permissions
+from mariana.public_session import PublicSession, _catalog_entry, _families, allowed, permissions
 from mariana.web_session import NativeSession, make_server, serve_session
 
 ASSETS = Path(__file__).resolve().parents[1] / "web/player"
@@ -167,6 +167,96 @@ class TestPublicSession(unittest.TestCase):
         self.assertEqual(self.send("pair", self.hub.invite, name="PC")[0], 403)
         self.now += 14400
         self.assertEqual(self.send("state", token)[0], 410)
+
+    def test_catalogue_matches_approved_operations(self):
+        rights = permissions(["library", "studio", "console"])
+        heads = _families(rights)
+        for name in ("lyrics pick", "eq band", "eq preset apply", "home details"):
+            self.assertTrue(_catalog_entry(name, heads, rights), name)
+        for name in ("home play", "library clean --missing", "eq preset delete", "eq preset save",
+                     "dj mixxx external", "playlist delete", "artist refresh", "streams share-xp"):
+            self.assertFalse(_catalog_entry(name, heads, rights), name)
+
+    def test_public_player_grants_match_ui_commands(self):
+        full = permissions(["all"])
+        for cmd, right in (
+            ("eq band 1000 -2", "studio"), ("eq deesser gentle", "studio"), ("eq preamp -6", "studio"),
+            ('eq preset apply "My mix"', "studio"), ('eq preset save "My mix"', "organize"),
+            ("artist search Daft Punk", "online"), ("home search language:de", "console"),
+            ("lyrics", "library"), ("lyrics offset +250", "library"), ("lyrics pick 3", "library"),
+            ('f "simar" --sort rating --desc 5', "console"), ("count", "console"),
+            ('/ys "@yeatmusical" 15', "online"), ("queue ys Daft Punk 5", "queue"),
+            ('playlist create "New music"', "organize"), ('playlist add "New music" media 4 7', "organize"),
+            ('playlist rename "New music" "This week"', "organize"), ("fx save current", "organize"),
+            ("dj mixxx deck A loop 4", "studio"), ("dj mixxx deck B eq mid 1.25", "studio"),
+            ("dj mixxx mixer headphone-mix 20", "studio"), ("dj mixxx deck D slip off", "studio"),
+            ("fx pulse steps time 4 v-0123456789abcdef 0 0.5 0 1", "studio"),
+            ("schedule run daily", "organize"), ("recommend weekly", "console"),
+            ("home online enable", "online"), ("clip last 10 wav", "clips"),
+        ):
+            self.assertTrue(allowed("command", {"command": cmd}, full), cmd)
+            self.assertFalse(allowed("command", {"command": cmd}, full - {right}), cmd)
+        for cmd in ("eq preset delete old", "eq band 33 2", "eq preset save ../demo", "playlist clear X", "playlist add X file 1", "playlist create ../X", "f --regex test",
+                    "/ys https://invalid.example", "/ys test 999", "clip snap ../folder", "lyrics edit yes",
+                    "fx save ../outside", "dj mixxx setup", "schedule run arbitrary", "lyrics current\nquit"):
+            self.assertFalse(allowed("command", {"command": cmd}, full), cmd)
+        restricted = self.connect("library")
+        status, response = self.send("command", restricted, command="fx save rain")
+        self.assertEqual(status, 403)
+        self.assertIn("organize", response["error"])
+        token = self.connect()
+        self.assertEqual(self.send("command", token, command="clip last 10 wav")[0], 202)
+        self.hub.take()[0].finish("Saved file /home/example")
+        self.assertNotIn("/home", str(self.send("state", token)))
+        self.now += .2
+        self.assertEqual(self.send("command", token, command="clip snap 2")[0], 429)
+
+    def test_lyrics_on_demand_and_track_binding(self):
+        token = self.connect("library")
+        self.assertEqual(self.send("command", token, command="lyrics current", occurrence="old")[0], 409)
+        self.now += .1
+        self.assertEqual(self.send("command", token, command="lyrics", occurrence="a")[0], 202)
+        owner, command = self.hub.take()
+        self.assertEqual(command, "lyrics current")
+        self.assertEqual(owner.lyrics_target, "a")
+        owner.finish("Loading")
+        owner.lyrics_projection = lambda: {
+            "visible": True, "media_id": "b", "state": "timed", "active": {"text": "One"},
+            "ticket": 9, "matches": [{"title": "Song", "hidden": "PRIVATE"}],
+        }
+        self.assertNotIn("lyrics", self.send("state", token)[1])
+        result = self.send("state", token, lyrics=True)[1]["lyrics"]
+        self.assertEqual(result["active"]["text"], "One")
+        self.assertNotIn("PRIVATE", str(result))
+        self.now += 1
+        self.assertEqual(self.send("command", token, command="lyrics pick 1", occurrence="a", lyricsTicket=9)[0], 202)
+        self.assertEqual(self.hub.take()[0].lyrics_ticket, 9)
+        self.hub.publish({"occurrence": "z", "media_id": "different"})
+        self.assertNotIn("lyrics", self.send("state", token, lyrics=True)[1])
+
+    def test_youtube_choice_is_single_use_and_bound_to_device_and_action(self):
+        first, second = self.connect(), self.connect()
+        self.assertEqual(self.send("command", first, command="/ys artist 2")[0], 202)
+        owner, _ = self.hub.take()
+        rows = [(1, "A", "private-url"), (2, "B", "private-url2")]
+        owner.offer_videos("/ys", rows)
+        owner.finish("OK")
+        job = self.send("state", first)[1]["job"]
+        self.assertNotIn("private-url", str(job))
+        command = job["videos"][1]["command"]
+        _, _, n, ticket = command.split()
+        self.assertTrue(allowed("command", {"command": command}, permissions(["all"])))
+        other = self.hub.sessions()[1]
+        self.assertRaises(ValueError, other.choose_video, "/ys", n, ticket)
+        self.assertRaises(ValueError, owner.choose_video, "queue ys", n, ticket)
+        self.assertEqual(owner.choose_video("/ys", n, ticket), ("B", "private-url2"))
+        self.assertRaises(ValueError, owner.choose_video, "/ys", n, ticket)
+        self.assertIsNone(self.send("state", second)[1]["job"])
+        owner.offer_videos("queue ys", rows)
+        ticket = owner.job["videos"][0]["command"].split()[-1]
+        self.now += 301
+        owner.last_contact = self.now
+        self.assertRaises(ValueError, owner.choose_video, "queue ys", "1", ticket)
 
     def test_grants_and_host_only_actions(self):
         full = permissions(["all"])

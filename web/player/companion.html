@@ -275,6 +275,15 @@
           <div id="native-catalog-pages" class="controls" hidden>
             <button type="button" id="native-catalog-prev">Previous page</button><button type="button" id="native-catalog-next">Next page</button>
           </div>
+          <div class="session-shortcuts">
+            <button type="button" data-requires="library" data-native-draft="lyrics current">Lyrics</button>
+            <button type="button" data-requires="online playback" data-native-draft='/ys "" 15'>Search YouTube</button>
+            <button type="button" data-requires="organize" data-native-draft='playlist create ""'>New playlist</button>
+            <button type="button" data-requires="library console" data-native-draft="schedule status">Schedules</button>
+            <button type="button" data-requires="library console" data-native-draft="recommend daily">Daily mix</button>
+            <button type="button" data-requires="library console" data-native-draft="recommend weekly">Weekly mix</button>
+            <button type="button" data-requires="library console" data-native-draft="recommend trending">Trending</button>
+          </div>
           <form id="native-command">
             <label for="native-text">Command</label>
             <input type="text" id="native-text" required maxlength="2048" placeholder="e.g. find nancy" aria-keyshortcuts="/" spellcheck="false" autocomplete="off"><kbd aria-hidden="true">/</kbd>
@@ -296,5 +305,10 @@
     </div>
     <p id="native-message" role="status" aria-live="polite"></p>
   </main>
+  <dialog id="native-videos" aria-labelledby="video-choice">
+    <form method="dialog"><button>Cancel</button></form>
+    <h2 id="video-choice">Choose a video</h2>
+    <ol></ol>
+  </dialog>
 </body>
 </html>

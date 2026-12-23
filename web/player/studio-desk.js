@@ -1232,6 +1232,7 @@
       query.oninput=render
       render()
     }
+    let testRecording = ''
     let phrase = 'play next song', phraseFilter = '', phraseGroup = 'all', temporaryVoice = false
     function voice(data) {
       const activeTake=data.recording?'Recording on host':'Microphone idle'
@@ -1277,14 +1278,15 @@
       const examples=row(panel), phrases=Object.entries(data.phrases||{})
       if(phrases.length) {
         const groups=[['all','All phrases'],['bank','Bank combinations'],['pulse','Other Pulse controls'],
-          ['effects','Effect recipes'],['replace','Replace effects rack'],['xp','Listening XP'],['picture','Video and captions'],['other','Other commands']]
+          ['effects','Effect recipes'],['replace','Replace effects rack'],['xp','Listening XP'],['picture','Video and captions'],
+          ['capture','Clips and mic ducking'],['other','Other commands']]
         select(examples,'Voice action group',groups,phraseGroup,value=>{
           if(groups.some(([key])=>key===value)){phraseGroup=value;options()}
         })
         const category=command=>command.startsWith('fx pulse combine ')?'bank':
           command.startsWith('fx pulse ')?'pulse':command.startsWith('fx add ')?'effects':
           command.startsWith('fx preset ')?'replace':command.startsWith('streams ')?'xp':
-          /^(video|captions|avsync) /.test(command)?'picture':'other'
+          /^(video|captions|avsync) /.test(command)?'picture':/^(clip|duck) /.test(command)?'capture':'other'
         const filter=node(examples,'input')
         filter.type='search';filter.placeholder='Search phrases or commands'
         filter.setAttribute('aria-label','Filter voice actions')
@@ -1329,11 +1331,16 @@
       action(a,'Use Vosk result','speech suggest').disabled=unavailable || !data.canSuggest
       action(a,'Run Whisper','speech whisper').disabled=unavailable || !data.canTranscribe
       action(a,'Run Canary','speech canary').disabled=unavailable || !data.canTranscribe
+      const versionAtRender=epoch
       node(panel,'h3','YouTube access')
       node(panel,'p',data.youtubeConfigured?'A browser profile is selected. Test access after closing the browser.':'Anonymous playback. You can test a recording before choosing a browser.')
       const c=row(panel)
       action(c,'Status','youtube auth status')
-      action(c,'Forget browser','youtube auth clear').disabled=!data.youtubeConfigured
+      button(c,'Forget browser',()=>{
+        if(!alive||versionAtRender!==epoch||pending||!data.youtubeConfigured)return
+        testRecording=''
+        return run('youtube auth clear')
+      }).disabled=!data.youtubeConfigured
       if(data.guidedSignin) {
         const consent=node(panel,'label')
         const allow=node(consent,'input')
@@ -1341,9 +1348,9 @@
         allow.setAttribute('aria-label','Allow use of selected browser')
         node(consent,'span','Open a visible browser and remember my chosen profile for YouTube requests. The extractor can read its cookies. Forget browser removes the preference.')
         const controls=row(panel)
-        const choices=['Firefox','Edge'].map(name=>{
+        const choices=(data.guidedEdge===false?['Firefox']:['Firefox','Edge']).map(name=>{
           const choice=button(controls,name,()=>{
-            if(!allow.checked)return
+            if(!alive||versionAtRender!==epoch||pending||!allow.checked)return
             allow.checked=false
             toggle()
             run('youtube auth signin '+name.toLowerCase())
@@ -1361,15 +1368,30 @@
       video.type='text';video.autocomplete='off';video.maxLength=96
       video.placeholder='Video ID or HTTPS watch link'
       video.setAttribute('aria-label','YouTube recording to test')
+      // Retain only a validated ID in this mounted desk for a user-initiated
+      // retry after sign-in. Never store a pasted URL or retry automatically.
+      video.value=testRecording
       const test=button(check,'Test access',()=>{
+        if(!alive||pending||versionAtRender!==epoch)return
         const match=/^(?:https:\/\/(?:(?:www\.|music\.)?youtube\.com\/watch\?v=|youtu\.be\/))?([A-Za-z0-9_-]{11})$/.exec(video.value.trim())
         if(!match){note.textContent='Use an 11-character video ID or a clean YouTube watch link without extra parameters.';return}
+        testRecording=match[1]
         note.textContent='Check the console for the access test result.'
         run('youtube auth test https://www.youtube.com/watch?v='+match[1])
       })
-      test.disabled=true
-      video.oninput=()=>{test.disabled=!video.value.trim();note.textContent=''}
-      const note=node(panel,'p','The test resolves one recording without starting playback.')
+      test.disabled=!testRecording
+      video.oninput=()=>{
+        if(!alive||versionAtRender!==epoch)return
+        testRecording=''
+        test.disabled=!video.value.trim();note.textContent=''
+      }
+      button(check,'Clear recording',()=>{
+        if(!alive||versionAtRender!==epoch)return
+        video.value=''
+        video.oninput()
+      })
+      const note=node(panel,'p',testRecording?'Select Test access again when ready. Clear recording to forget the ID.':
+        'The test resolves one recording without starting playback.')
       note.setAttribute('role','status')
     }
     function browseFactory(parent,key,payload) {
@@ -1502,6 +1524,26 @@
             const text=value==null?'Unavailable':Array.isArray(value)?value.length+' entries':
               typeof value==='object'?Object.keys(value).length+' fields':String(value)
             node(cell,'strong',text)
+          }
+          if(key==='clip-formats')node(response,'p','Clip formats · '+payload.formats.join(' · '))
+          if(key==='discovery-options')node(response,'p','Release types · '+payload.releaseTypes.join(' · '))
+          if(key==='listening-summary'){
+            const duration=payload.seconds==null?'Unknown duration':Math.floor(payload.seconds/60)+' min'
+            node(response,'p',duration+' · '+(payload.xp??'Unknown')+' XP'+(payload.partial===true?' · Partial history':''))
+          }
+          if(key==='listening-periods'){
+            for(const window of payload.windows)node(response,'p',[
+              window.days===1?'Last 24 hours':'Last '+window.days+' days',
+              (window.xp??'Unknown')+' XP',(window.plays??'Unknown')+' plays',
+              ...(window.partial===true?['Partial history']:[])
+            ].join(' · '))
+          }
+          if(key==='mixxx-routing'){
+            const flag=(name,value)=>name+' '+(value==null?'unknown':value?'on':'off')
+            if(payload.probing)node(response,'p','Waiting for Mixxx')
+            for(const deck of payload.decks)node(response,'p',[
+              'Deck '+deck.deck,flag('Playback',deck.playing),flag('Cue',deck.headphones),flag('Mute',deck.muted)
+            ].join(' · '))
           }
           if(key==='mixxx-controls'){
             node(response,'p','Deck actions · '+payload.taps.join(' · '))
@@ -1645,7 +1687,9 @@
         if(active==='decks'){
           if(deckErrors)status.textContent='Mixxx status reconnected.'
           deckErrors=0
-          if(deckDelay)watch(deckDelay)
+          // A slow reply is retained for only 2.5 s. Collect that pending read
+          // before it expires, then resume the selected cadence. Never replay an action.
+          if(deckDelay)watch(data.probing ? 1000 : deckDelay)
         }else if(active==='voice' && (data.model==='running'||data.action))watch(2000)
       }catch{
         if(!alive||version!==epoch)return

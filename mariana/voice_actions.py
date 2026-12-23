@@ -11,6 +11,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from . import transcription
+from .captions import MAX_CAPTION_TRACKS
 from .fx_presets import PRESET_GROUPS
 from .speech_capture import RATE
 from .studio_jobs import StudioJob
@@ -28,6 +29,8 @@ PHRASES = {
     "show decks": "dj mixxx jobs", "open video": "video open", "close video": "video close",
     "play next song": ".next", "play previous song": ".prev", "play random song": ".rand",
     "stop playback": "stop", "toggle mute": "m", "show queue": "queue list",
+    "show my play queue": "queue list", "list upcoming songs": "queue list",
+    "show the play queue": "queue list", "what songs are next": "queue list",
     "what is playing": "now", "show progress": "progress", "show playlists": "playlist list",
     "show recent songs": "recents", "show chapters": "chapters list",
     "next chapter": "chapters next", "previous chapter": "chapters prev",
@@ -41,7 +44,14 @@ PHRASES = {
     "check sleep timer": "sleep status", "show equalizer": "eq status",
     "show pulse banks": "fx pulse banks", "show effect presets": "fx presets",
     "show downloads": "download-ya status", "show stations": "station status",
-    "check youtube sign in": "youtube auth status",
+    "check youtube sign in": "youtube auth status", "check youtube profile": "youtube auth status",
+    "show video status": "video status", "show clip marks": "clip status",
+    "check microphone ducking": "duck status", "enable microphone ducking": "duck on",
+    "stop microphone ducking": "duck off", "find captions": "captions auto",
+    "show subtitles": "captions on", "hide subtitles": "captions off",
+    "what song is this": "now", "what is playing next": "queue list",
+    "show my listening time": "streams xp", "show my top artists": "streams artists",
+    "pause the music": "pause", "start over": "restart", "what chapter is this": "chapters current",
     "show current chapter": "chapters current", "first chapter": "chapters first", "last chapter": "chapters last",
     "show liked chapters": "chapters liked", "show caption tracks": "captions tracks",
     "show caption settings": "captions status", "show video timing": "avsync status",
@@ -94,6 +104,8 @@ for _n in range(1, 37):
     PHRASES[f"trigger pulse pair {_NUMBERS[str(_n)]}"] = f"fx pulse pair {_n} {_n}"
     for _lane in ("time", "volume"):
         PHRASES[f"trigger {_lane} pad {_NUMBERS[str(_n)]}"] = f"fx pulse {_lane} {_n}"
+    if _n <= MAX_CAPTION_TRACKS:
+        PHRASES[f"select caption track {_NUMBERS[str(_n)]}"] = f"captions select {_n}"
     if _n <= 15:
         PHRASES[f"load pulse bank {_NUMBERS[str(_n)]}"] = f"fx pulse bank {_n}"
         for _lane in ("time", "volume"):
@@ -133,7 +145,13 @@ _WORKER = """
 import json, sys
 from pathlib import Path
 from nemo.collections.speechlm2.models import SALM
+import os
 model = SALM.from_pretrained('nvidia/canary-qwen-2.5b')
+if os.environ.get('MARIANA_REVIEW_CANARY') == '1':
+    import torch
+    if not torch.cuda.is_available():
+        raise ValueError('No CUDA device')
+    model = model.to(device='cuda', dtype=torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16)
 model.eval()
 prompt = {'role':'user', 'content':'Transcribe the following: ' + model.audio_locator_tag, 'audio':[sys.argv[1]]}
 ids = model.generate(prompts=[[prompt]], max_new_tokens=64)
@@ -172,9 +190,12 @@ def models() -> dict[str, str]:
     except (OSError, ValueError, RuntimeError):
         status["Whisper"] = "Check MARIANA_WHISPER_CLI and MARIANA_WHISPER_MODEL."
     try:
-        _canary_python()
-        status["Canary"] = "Interpreter found. NeMo and cached weights are checked during recognition."
-    except (OSError, ValueError):
+        executable = _canary_python()
+        if Path(executable).absolute() == Path(sys.executable).absolute() and find_spec("nemo") is None:
+            status["Canary"] = "NeMo is missing. Select a separate local environment with MARIANA_CANARY_PYTHON."
+        else:
+            status["Canary"] = "Interpreter found. NeMo and cached weights are checked during recognition."
+    except (OSError, ImportError, RuntimeError, ValueError):
         status["Canary"] = "Check the absolute MARIANA_CANARY_PYTHON path."
     return status
 
@@ -215,6 +236,7 @@ class Assistant:
         self.revision = 0
         self.listening = None
         self.serial = 0
+        self._local_heard = None
         self._model_snapshot = None
 
     def _engines(self, *, refresh=False):
@@ -247,24 +269,31 @@ class Assistant:
             "recording": bool(take and not take.done.is_set()), "action": command, "model": self.job.status(),
             "canTranscribe": ready, "canSuggest": bool(ready and take.cues),
             "reviewSeconds": max(0, math.ceil(remaining)), "youtubeConfigured": bool(youtube_configured),
-            "guidedSignin": sys.platform == "win32",
+            "guidedSignin": sys.platform in ("win32", "linux", "darwin"),
+            "guidedEdge": sys.platform == "win32" and not os.getenv("MARIANA_REVIEW_FIREFOX"),
             "engines": self._engines(), "phrases": PHRASES.copy(), "previewId": serial if command else None,
             "timing": pending[3] if pending and command else "",
         }
 
     def preview(self, text, occurrence, revision=None, *, timing=""):
         words = " ".join(_spoken_word(word) for word in text.casefold().strip(" .?!,\n").split())
-        for prefix in ("mariana ", "mariana, ", "jarvis ", "jarvis, "):
-            if words.startswith(prefix):
-                words = words.removeprefix(prefix)
+        # Strip one optional address only. Interpreters never receive free text.
+        for prefix in ("mariana", "jarvis", "hey mariana", "hey jarvis", "hey, mariana", "hey, jarvis"):
+            if words.startswith((prefix + " ", prefix + ", ")):
+                words = words[len(prefix):].removeprefix(",").lstrip()
                 break
-        command = PHRASES.get(words)
+        command = PHRASES.get(words.removeprefix("please "))
         with self.lock:
             if revision is None and (self.listening is not None or self.job.active()):
                 raise ValueError("Still recognizing speech.")
             if revision is not None and revision != self.revision:
                 return "Voice action cancelled."
             self.pending = None
+            self._local_heard = None
+            if revision is not None and os.environ.get("MARIANA_REVIEW_SPEECH") == "1":
+                # Only the local review command can see this bounded, expiring diagnostic.
+                safe = " ".join("".join(x if x.isprintable() else " " for x in text).split())[:160]
+                self._local_heard = (occurrence, self.clock() + CONFIRM_SECONDS, safe or "(silence)", timing)
             if not command:
                 raise ValueError("No matching action. Try speech actions.")
             self.serial += 1
@@ -281,6 +310,7 @@ class Assistant:
             if self.job.active() or self.listening is not None:
                 raise ValueError("Still recognizing speech.")
             self.pending = None
+            self._local_heard = None
             self.revision += 1
             revision = self.revision
             cancelled = threading.Event()
@@ -304,7 +334,7 @@ class Assistant:
                         if cancelled.is_set():
                             return "Voice action cancelled."
                         previous = capture.take
-                        capture.start(engine == "vosk", max_frames=RATE * LISTEN_SECONDS, cancelled=cancelled,
+                        capture.start(engine == "vosk", max_frames=RATE * LISTEN_SECONDS, cancelled=cancelled, commands=True,
                                       temporary=temporary)
                         take = capture.take
                     if not take.done.wait(LISTEN_SECONDS):
@@ -374,6 +404,7 @@ class Assistant:
         if action == "cancel":
             with self.lock:
                 self.pending = None
+                self._local_heard = None
                 self.revision += 1
                 if self.listening is not None:
                     self.listening.set()
@@ -381,6 +412,9 @@ class Assistant:
         if action in {"confirm", "review"}:
             with self.lock:
                 pending = self.pending
+                heard = self._local_heard
+                if action == "confirm" or (heard and (occurrence != heard[0] or self.clock() >= heard[1])):
+                    heard = self._local_heard = None
                 if action == "confirm":
                     if preview_id is not None and preview_id != str(self.serial):
                         raise ValueError("Voice action changed. Review the latest preview.")
@@ -388,12 +422,16 @@ class Assistant:
             if pending is None:
                 if self.job.active():
                     return "Listening or recognizing speech."
+                if heard and action == "review":
+                    return f"No matching action. Heard {heard[2]!r}\n{heard[3]}"
                 return self.job.status(private=True) if self.job.status() == "failed" else "No pending voice command."
             command, selected, expiry, timing = pending
             if selected != occurrence or self.clock() >= expiry:
                 raise ValueError("Voice preview expired or playback changed.")
             if action == "review":
                 message = f"Preview · {command} · speech confirm or speech cancel"
+                if heard:
+                    message += f"\nHeard {heard[2]!r}"
                 return f"{message}\n{timing}" if timing else message
             execute(command)
             return f"Dispatched {command}."

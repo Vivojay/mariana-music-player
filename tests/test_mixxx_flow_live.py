@@ -171,8 +171,14 @@ class CompanionStartupTests(TestCase):
         self.assertEqual(self.job.status(), "finished")
         self.launch.assert_not_called()
         self.state.side_effect = None
-        with patch.object(self.job, "start", side_effect=lambda work: work()):
+        # A fresh request must use the actual cancellable worker after the
+        # blocked one has finished. No queued edit can run on either probe.
+        with patch.object(self.job, "start", wraps=self.job.start) as retry:
             mixxx_companion.ensure_ready()
+            retry.assert_called_once_with(mixxx_companion.connect, grace=0.50, cancellable=True)
+        self.assertEqual(self.state.call_count, 2)
+        self.assertFalse(self.job.active())
+        self.launch.assert_not_called()
         with self.assertRaisesRegex(ValueError, "already open"):
             mixxx_companion.connect(["old.wav"])
 

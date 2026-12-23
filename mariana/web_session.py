@@ -152,6 +152,9 @@ class NativeSession:
         self.terminal_error = None
         self.wake = threading.Event()
         self.lyrics_projection = None
+        self.lyrics_target: str | None = None
+        self.lyrics_ticket: int | None = None
+        self.search_choice: tuple[str, float, str, tuple] | None = None
         self.current_cover = None
         self.stream_page = None
         self.picture: Any = None
@@ -217,6 +220,7 @@ class NativeSession:
 
     def _change_policy(self, trusted, share_output=False):
         if not (trusted and share_output):
+            self.search_choice = None
             self.studio_epoch += 1
             picture, self.picture = self.picture, None
             if picture:
@@ -400,10 +404,15 @@ class NativeSession:
             return 409, {"error": "Another studio request is running."}
         try:
             if route in studio_api.ROUTES:
-                showing = route == "studio/v1/transport" and picture is not None and picture.current()
+                showing = route in ("studio/v1/transport", "studio/v1/caption-summary") and picture is not None and picture.current()
+                captions = None
+                if route == "studio/v1/caption-summary" and showing and picture is not None:
+                    captions = picture.player.status().get("captions")
+                    if not picture.current():
+                        return 409, {"error": "Picture changed. Refresh the player."}
                 reply = 200, studio_api.describe(route, similarity=self.similarity is not None, routes=routes,
                                                  playback=playback, controls=controls, picture=showing,
-                                                 reader=reader)
+                                                 reader=reader, captions=captions)
             elif route == "video-window" and picture and isinstance(data, dict) and (not data or (
                 set(data) == {"ticket"} and isinstance(data["ticket"], str) and re.fullmatch(r"[0-9a-f]{64}", data["ticket"])
             )):
@@ -423,7 +432,7 @@ class NativeSession:
                 return 403, {"error": "Service permissions changed."}
             if route in studio_api.PLAYBACK_ROUTES and playback.get("occurrence") != self.playback.get("occurrence"):
                 return 409, {"error": "Playback changed. Refresh the player."}
-            if route in ("video-window", "studio/v1/transport") and self.picture_revision != picture_revision:
+            if route in ("video-window", "studio/v1/transport", "studio/v1/caption-summary") and self.picture_revision != picture_revision:
                 # A failed replacement may retain the same player. Its old response
                 # must not hide a newly requested picture or reapply an old window.
                 return 409, {"error": "Picture changed. Refresh the player."}
@@ -497,10 +506,12 @@ class NativeSession:
             if route == "state":
                 self._expire_action()
                 picture = self.picture is not None and self._recall_allowed()
-                reply = {"picture": picture, "pictureRevision": self.picture_revision if picture else None,
+                reply: dict[str, Any] = {"picture": picture, "pictureRevision": self.picture_revision if picture else None,
                          "studio": self.studio_view is not None and self._recall_allowed(), "playback": self.playback, "job": self.job, "session": self._policy(),
                          "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
                          "terminalError": self.terminal_error}
+                if self.job and "videos" in self.job and not self._recall_allowed():
+                    reply["job"] = {key: value for key, value in self.job.items() if key != "videos"}
                 if reply["studio"]:
                     reply["serviceRevision"] = self.service_revision
                 if (self.trusted and self.share_output and self.share_library and isinstance(lyrics, dict)
@@ -509,7 +520,12 @@ class NativeSession:
                         and lyrics["media_id"] == self.playback.get("media_id")):
                     reply["lyrics"] = {k: lyrics.get(k) for k in (
                         "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes", "voice_slots",
-                        "word_timed", "state", "attribution", "plain")}
+                        "word_timed", "state", "attribution", "plain", "ticket")}
+                    if isinstance(lyrics.get("matches"), list):
+                        reply["lyrics"]["matches"] = [
+                            {key: row.get(key) for key in ("title", "artist", "timed", "current", "wordTimed")}
+                            for row in lyrics["matches"][:6] if isinstance(row, dict)
+                        ]
                 return 200, reply
             if route == "recall":
                 if not self._recall_allowed():
@@ -608,6 +624,18 @@ class NativeSession:
                 if not self.library_matches(number, key):
                     return 409, {"error": "The library changed. Refresh the results before trying again."}
                 request = number, key
+            self.lyrics_target = self.lyrics_ticket = None
+            if not intent and cmd.split()[0].casefold() in {"lyrics", "lyr"}:
+                if cmd.casefold() in {"lyrics", "lyr"}:
+                    cmd = "lyrics current"
+                if "occurrence" in data and (not self._recall_allowed() or not self.playback.get("media_id")
+                        or not isinstance(data["occurrence"], str) or data["occurrence"] != self.playback.get("occurrence")):
+                    return 409, {"error": "The recording or approval changed. Open Lyrics again."}
+                if "lyricsTicket" in data:
+                    if type(data["lyricsTicket"]) is not int:
+                        return 400, {"error": "Invalid lyrics selection."}
+                    self.lyrics_ticket = data["lyricsTicket"]
+                self.lyrics_target = self.playback.get("occurrence")
             self.library_request = request
             self.collection_request = binding
             self.control_request = intent
@@ -649,6 +677,30 @@ class NativeSession:
         with self.lock:
             if self.job is not None and self.job["state"] != "done":
                 self.job = dict(self.job, state="running", progress=message)
+
+    def offer_videos(self, action, rows):
+        """Keep provider URLs on the host and bind the numbered results to this controller."""
+        with self.lock:
+            if not self._recall_allowed() or self.job is None:
+                raise ValueError("Multiple results need an approved tab with library and output sharing.")
+            token = secrets.token_hex(8)
+            items = tuple((str(row[-2]), str(row[-1])) for row in rows[:50])
+            self.search_choice = (token, self.clock() + 300, action, items)
+            self.job["videos"] = [
+                {"title": "".join(ch for ch in title if ch.isprintable())[:200],
+                 "command": f"{action} pick {index} {token}"}
+                for index, (title, _) in enumerate(items, 1)
+            ]
+
+    def choose_video(self, action, number, ticket):
+        with self.lock:
+            pending = self.search_choice
+            if (not self._recall_allowed() or pending is None or pending[0] != ticket or pending[1] <= self.clock()
+                    or pending[2] != action or not number.isascii() or not number.isdigit() or len(number) > 2
+                    or not 1 <= int(number) <= len(pending[3])):
+                raise ValueError("That choice expired or changed. Search again in this tab.")
+            self.search_choice = None
+            return pending[3][int(number) - 1]
 
     def take(self):
         with self.lock:

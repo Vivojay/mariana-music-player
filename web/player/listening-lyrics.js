@@ -104,7 +104,7 @@
         voices:live.filter(v => v.colored || (v.named && singers.size > 1)).map(v => v.slot)};
     });
   }
-  function mount({audio, item, paired = false}) {
+  function mount({audio, item, paired = false, request}) {
     const button = document.getElementById('listening-lyrics');
     if (!button) return;
     function add(parent, tag, text = '') {
@@ -123,6 +123,35 @@
     const active = add(box,'p'), next = add(box,'p'), modes = add(box,'div');
     active.dir = next.dir = 'auto';
     const source = add(box,'small');
+    const matches = paired && request ? add(box,'div') : null;
+    let requested, versions, notice = '';
+    function fetchLyrics(command, playback, ticket) {
+      if (!request || !playback?.occurrence) return;
+      requested = playback.occurrence;
+      const target = requested;
+      notice = '';
+      void Promise.resolve(request(command,target,ticket)).catch(error => {
+        if (!opened() || requested !== target) return;
+        notice = error.message || 'Request failed. Try again.';
+        source.textContent = notice;
+      });
+    }
+    function showMatches(state, playback) {
+      if (!matches) return;
+      const key = JSON.stringify([playback?.occurrence,state?.ticket,state?.matches,notice]);
+      if (key === versions) return;
+      versions = key;
+      matches.replaceChildren();
+      if (!playback?.occurrence) return;
+      for (const [index,row] of (state?.matches || []).entries()) {
+        const label = [row.title,row.artist,row.wordTimed ? 'Words' : row.timed ? 'Timed' : 'Text'].filter(Boolean).join(' · ');
+        const pick = add(matches,'button',label);
+        pick.setAttribute('aria-pressed',String(Boolean(row.current)));
+        pick.onclick = () => fetchLyrics('lyrics pick '+(index+1),playback,state.ticket);
+      }
+      const retry = add(matches,'button','Refresh lyrics');
+      retry.onclick = () => fetchLyrics('lyrics current --refresh',playback);
+    }
     let mode = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'Word' : 'Sweep';
     try {
       const saved = localStorage.getItem('mariana.lyrics.highlight');
@@ -180,7 +209,10 @@
       rows = [];
       index = -2;
       latest = null;
-      if (opened()) latest = {text:paired ? 'Open Lyrics in Mariana to mirror this track.' :
+      requested = versions = undefined;
+      notice = '';
+      matches?.replaceChildren();
+      if (opened()) latest = {text:paired ? 'Checking the current track…' :
         item() ? 'Choose an LRC or Mariana alignment file for this recording.' : 'Select a recording to begin.'};
       if (file) file.disabled = !item();
       paint();
@@ -249,12 +281,26 @@
       },
       update(state, playback) {
         if (!opened()) return;
-        if (!state) { reset(); return; }
+        if (paired && request) {
+          const track = playback?.occurrence;
+          if (requested !== track) {
+            reset();
+            if (track && !state) fetchLyrics('lyrics current',playback);
+            else requested = track;
+          }
+          showMatches(state,playback);
+          if (!state) {
+            cancelAnimationFrame(frame);
+            latest = {text:!track ? 'Play a track to see lyrics.' : notice || 'Waiting for lyrics…',credit:notice};
+            paint();
+            return;
+          }
+        } else if (!state) { reset(); return; }
         cancelAnimationFrame(frame);
         const base = (state.position_ms || 0) - (state.offset_ms || 0) - (state.source_offset_ms || 0);
         latest = {text:state.active?.text || state.plain || (state.state === 'timed' ? '♪' :
-          state.state === 'loading' ? 'Loading lyrics…' : 'Check the recording in Mariana.'),
-          following:state.following?.text, credit:state.attribution, words:state.state === 'timed' ? state.word_timed : undefined,
+          state.state === 'loading' ? 'Loading lyrics…' : 'No lyrics found. Try another version or search by song title.'),
+          following:state.following?.text, credit:notice || state.attribution, words:state.state === 'timed' ? state.word_timed : undefined,
           lanes:state.word_lanes || [], voices:state.voice_slots || [], position:base};
         paint();
         const start = performance.now();

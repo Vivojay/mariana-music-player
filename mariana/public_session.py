@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from .web_session import NativeSession
 
 TRANSPORT = frozenset({"playback", "seek", "skip", "volume"})
-ALL = TRANSPORT | {"library", "queue", "favorites", "studio", "video", "console", "clips"}
+ALL = TRANSPORT | {"library", "queue", "favorites", "studio", "video", "console", "clips", "organize", "online"}
 HELP = """web devices                       List pending and approved tabs
 web approve CODE view             Now playing only
 web approve CODE transport        Play, pause, skip, seek and volume
@@ -26,8 +26,9 @@ web revoke ID | web revoke all    Disconnect selected devices
 web to ID view flow|console       Target a browser (also focus, notice, library, draft, clear, services)
 web invite                        Replace the 10-minute link and cancel pending requests
 web close                         End all connections and the tunnel
-Rights: playback seek skip volume library queue favorites video studio console clips.
+Rights: playback seek skip volume library queue favorites video studio console clips organize online.
 Library includes history and lyrics. Video, clips and Studio require library. Clips can write media on the host.
+Organize edits playlists, saved racks and schedules. Online allows YouTube searches.
 Console adds player queries and output. Host administration stays local."""
 _RELAY = re.compile(rb"https://[a-zA-Z0-9-]+\.tunnelmole\.(?:net|com)(?=[\s/\x1b]|$)")
 _CONTROLS = {
@@ -40,10 +41,27 @@ _LIBRARY = frozenset({"library", "history", "current-image", "homepage", "homepa
                       "similarity", "explore", "collections", "stream-times"})
 # Match whole, canonical player commands. Never hand an unknown string to the native dispatcher.
 _RULES = (
-    ("clips", r"clip (?:last|last 30|last 15 m4a|start|save|snap|clear)"),
+    ("clips", r"clip (?:help|status|link|clear|(?:start|end|snap)(?: [0-9]{1,5}(?:\.[0-9]{1,3})?)?|range [0-9]{1,5}(?:\.[0-9]{1,3})? [0-9]{1,5}(?:\.[0-9]{1,3})?|(?:last(?: [1-9][0-9]{0,2})?|save)(?: (?:mp3|mp4|m4a|wav|auto))?)"),
+    ("library", r"lyrics(?: (?:status|current(?: --refresh)?|hide|pick [1-6]|offset [+-]?[0-9]{1,6}|search [\w .,'\"&()@-]{1,128}))?"),
+    ("library favorites", r"artist unfollow (?:apple:[0-9]{1,16}|[0-9a-f-]{36})"),
+    ("library console", r"count|library status|recent|history|home sources|artist (?:list|news|discover)|schedule (?:help|status)|recommend(?:ations)? (?:daily|weekly|trending)|similar scan --limit (?:[1-9]|[1-4][0-9]|50)"),
+    ("organize", r"schedule (?:on|off|run(?: (?:home|daily|weekly|trending))?)"),
+    ("organize online", r"home online (?:enable|disable)"),
+    ("organize studio", r"fx save [a-z0-9][a-z0-9-]{0,39}"),
+    ("studio", r"fx load [a-z0-9][a-z0-9-]{0,39}"),
+    ("library console", r"home (?:current|choices|details [a-z0-9_-]{1,80}|(?:search|picks)(?: [\w .,\x27\"&()@:-]{1,128})?)|artist inbox"),
+    ("online console", r"artist (?:search [\w .,\x27\"&()@-]{1,128}|emerging(?: [\w .-]{1,80})?|(?:releases|tracks)(?: (?:apple:[0-9]{1,16}|[0-9a-f-]{36}))?)"),
+    ("organize online", r"artist refresh(?: (?:apple:[0-9]{1,16}|[0-9a-f-]{36}))?"),
+    ("studio", r"fx pulse (?:point|remove|steps|transform) (?:time|volume) (?:[1-9]|[12][0-9]|3[0-6]) v-[0-9a-f]{16}(?: [a-zA-Z0-9_.+-]{1,20}){1,32}"),
+    ("studio", r"dj mixxx deck [a-dA-D] (?:loop (?:off|1|2|4|8|16|32)|seek [0-9]{1,6}|(?:mute|pfl|keylock|quantize|slip) (?:on|off)|(?:gain|rate|pitch|eq (?:low|mid|high)) -?[0-4](?:\.[0-9]{1,3})?)"),
+    ("studio", r"dj mixxx mixer (?:(?:main|headphone)-gain [0-5](?:\.[0-9]{1,3})?|(?:crossfader|headphone-mix) (?:100|[0-9]{1,2}))"),
+    ("playback", r"sleep (?:status|cancel|[1-9][0-9]{0,2}[smh]?(?: pause| stop)?(?: fade [1-9][0-9]{0,2}[smh]?)?)|crossfade (?:off|on|status|[0-9]{1,2}(?:\.[0-9]{1,2})?)"),
     ("library favorites", r"artist follow (?:apple:[0-9]{1,16}|[0-9a-f-]{36})"),
-    ("playback", r"p"),
-    ("skip", r"\.(?:prev|next)"),
+    ("playback", r"p|pause|stop"),
+    ("seek", r"reset|restart"),
+    ("library console", r"(?:prev|next)(?: [1-9][0-9]{0,3})?|queue (?:tree|status)|(?:streams (?:xp|artists))"),
+    ("studio", r"dj mixxx (?:status|state(?: json)?)"),
+    ("skip", r"\.(?:prev|next)(?: [1-9][0-9]{0,3})?"),
     ("volume", r"m|volume (?:100|[0-9]{1,2})"),
     ("seek", r"\.\.|seek [+-]?[0-9]{1,6}(?:\.[0-9]{1,3})?s|speed (?:0\.[5-9]|1(?:\.[0-9])?|2)"),
     ("favorites", r"fav !|rating (?:[1-5]|clear)"),
@@ -58,13 +76,13 @@ _RULES = (
     ("video", r"video (?:open|close|status|filter (?:[a-z0-9-]+|threshold [0-9]{1,3}))"),
     ("video", r"captions (?:tracks|clear|auto|on|off|select [0-9]{1,2}(?: @[0-9]+\.[0-9]+)?|(?:offset|shift) [+-]?[0-9]{1,6})"),
     ("video", r"avsync (?:reset|shift [+-]?[0-9]{1,6})"),
-    ("studio", r"fx (?:off|status|meters|presets|(?:preset|add) [a-z0-9][a-z0-9_-]{0,60}|(?:remove|bypass) [0-9]+|move [0-9]+ [0-9]+|set [a-z0-9-]+ -?[0-9.]+ [0-9]+|tune [A-Za-z0-9#-]+ [a-z-]+ [0-9]+)"),
-    ("studio", r"fx pulse (?:on|off|align|undo-bank|meters|bank|time|volume|pair|assign|randomize|hybridize|combine|beats|sync|bpm|set|mix|link|hold|copy|swap|clear|reset|trigger|pad)(?: [a-zA-Z0-9_.+-]+){0,8}"),
+    ("studio", r"fx (?:help|controls|off|status|meters|presets(?: [a-zA-Z0-9_-]{1,40})?|(?:preset|add) [a-z0-9][a-z0-9_-]{0,60}|(?:remove|bypass) [0-9]+|move [0-9]+ [0-9]+|set [a-z0-9-]+ -?[0-9.]+ [0-9]+|tune [A-Za-z0-9#-]+ [a-z-]+ [0-9]+)"),
+    ("studio", r"fx pulse (?:help|status|presets|curve|on|off|align|undo-bank|meters|bank|time|volume|pair|assign|randomize|hybridize|combine|beats|sync|bpm|set|mix|link|hold|copy|swap|clear|reset|trigger|pad)(?: [a-zA-Z0-9_.+-]+){0,8}"),
     ("studio", r"dj (?:status|mixxx (?:jobs|midi status|crossfader [0-9]{1,3}|(?:play|pause|cue) [a-dA-D]|volume [a-dA-D] [0-9]{1,3}|deck [a-dA-D] (?:sync|hotcue goto [0-9]+)))"),
     ("studio", r"dj mixxx fx (?:mix [1-4] [0-9]{1,3}|route [1-4] [A-Da-d] (?:on|off))"),
     ("studio", r"soundbank (?:list|play [a-zA-Z0-9_-]+ [0-9]{1,4})"),
     ("console", r"now|progress|m\?|volume|theme list|(?:jam|wall|explore) help|help(?: [a-z-]+)?"),
-    ("library console", r"(?:f|find) [\w .,'&()-]{1,128}|(?:queue|playlist|album) list|home status"),
+    ("library console", r"(?:queue|playlist|album) list|home status"),
 )
 
 
@@ -79,20 +97,75 @@ def permissions(words):
         rights.update(TRANSPORT)
     if not rights or not rights <= ALL:
         raise ValueError("Specify permissions. See web help.")
-    if {"video", "studio", "clips"} & rights and "library" not in rights:
-        raise ValueError("Include library to enable video, clips or studio.")
+    if {"video", "studio", "clips", "online", "organize"} & rights and "library" not in rights:
+        raise ValueError("Include library to enable video, clips, studio, online or organize.")
     return frozenset(rights)
 
 
 def _command_rights(data):
+    from .command_parser import split_command
+    from .commands import normalize_command, parse_search
     from .web_session import clean_command
 
     try:
-        command = clean_command(data.get("command"))
+        command = normalize_command(clean_command(data.get("command")))
+        words = split_command(command)
     except ValueError:
         return None
     if len(command) > 320:
         return None
+    if words and words[0] == "eq":
+        from .equalizer import command_intent
+
+        try:
+            intent = command_intent(words[1:])
+        except (OverflowError, ValueError):
+            return None
+        if intent and intent["operation"].startswith("preset-"):
+            if intent["operation"] == "preset-delete" or not re.fullmatch(r"[\w][\w .'-]{0,63}", intent["name"]):
+                return None
+            if intent["operation"] == "preset-save":
+                return "studio organize"
+        return "studio"
+    if command.startswith("lyr ") or command == "lyr":
+        command = "lyrics" + command[3:]
+    if (
+        command.startswith(("f ", "find "))
+        and re.fullmatch(r"[\w .,\x27\"&()@-]{1,160}", command)
+        and not any(word.casefold() in {"--regex", "--re"} for word in words)
+    ):
+        try:
+            parse_search(words)
+        except ValueError:
+            return None
+        return "library console"
+    if command.startswith(("playlist create ", "playlist rename ", "playlist add ")):
+        if len(words) < 3 or not re.fullmatch(r"[\w][\w .,&'-]{0,63}", words[2]):
+            return None
+        if (
+            (words[1] == "create" and len(words) == 3)
+            or (words[1] == "rename" and len(words) == 4 and re.fullmatch(r"[\w][\w .,&'-]{0,63}", words[3]))
+            or (
+                words[1] == "add"
+                and len(words) >= 5
+                and words[3] == "media"
+                and all(re.fullmatch(r"[1-9][0-9]{0,8}", n) for n in words[4:])
+            )
+        ):
+            return "organize"
+        return None
+    if command.startswith(("/ys ", "/youtube-search ", "queue ys ", "queue youtube ")):
+        queue = words[0] == "queue"
+        args = words[2:] if queue else words[1:]
+        if not args or not re.fullmatch(r"[\w .,\x27&()@+-]{1,144}", " ".join(args)):
+            return None
+        if args[0] == "pick" and len(args) == 3:
+            if not re.fullmatch(r"[0-9a-f]{16}", args[2]) or not re.fullmatch(r"[1-9]|[1-4][0-9]|50", args[1]):
+                return None
+            return "online queue" if queue else "online playback"
+        if len(args) > 1 and args[-1].isdecimal() and not 1 <= int(args[-1]) <= 50:
+            return None
+        return "online queue" if queue else "online playback"
     if data.get("collectionAction") is not None:
         # NativeSession additionally authenticates the signed binding at queue and execution time.
         if command.startswith(("playlist play ", "album play ")):
@@ -107,6 +180,47 @@ def _command_rights(data):
         if re.fullmatch(pattern, command):
             return needed
     return None
+
+
+def _families(rights):
+    # These are discovery hints. Every complete submission still goes through allowed().
+    heads = {"recall"}
+    for right, families in (
+        ("playback", "p pause stop sleep crossfade"), ("seek", "reset restart seek .. speed"),
+        ("skip", ".next .prev"), ("volume", "m volume"), ("queue", "queue"),
+        ("library", "home f find explore lyrics lyr history playlist album radio"),
+        ("favorites", "fav rating artist"), ("clips", "clip"),
+        ("studio", "fx eq dj soundbank"), ("video", "video captions avsync"),
+        ("console", "help now progress m? volume theme jam wall"),
+        ("online", "/ys /youtube-search /ysq"),
+        ("organize", "schedule playlist"),
+    ):
+        if right in rights:
+            heads.update(families.split())
+    if {"library", "console"} <= rights:
+        heads.update([
+            "count", "library", "recent", "artist", "schedule", "recommend",
+            "recommendations", "similar", "next", "prev", "streams",
+        ])
+    return heads
+
+
+def _catalog_entry(name, families, rights):
+    if not name or name.split(" ", 1)[0] not in families:
+        return False
+    if " " not in name:
+        return True
+    # Check incomplete command names with a representative, inert operand.
+    example = {
+        "home pick": " local:sample", "home versions": " 1 1", "home details": " wfmu",
+        "home play": " 1 1", "home queue": " 1 1", "similar scan": " --limit 1",
+        "artist follow": " apple:1", "artist unfollow": " apple:1", "artist search": " music",
+        "lyrics pick": " 1", "lyrics search": " title", "queue ys": " music", "dj mixxx": " status",
+        "eq band": " 1000 -1", "eq deesser": " off", "eq preamp": " 0",
+        "eq preset apply": " example", "eq preset save": " example",
+    }
+    needed = _command_rights({"command": name + example.get(name, "")})
+    return bool(needed and set(needed.split()) <= rights)
 
 
 def allowed(route, data, rights):
@@ -320,6 +434,9 @@ class PublicSession:
                     return status, response
                 session.publish_playback(self.playback.copy())
                 device.ticket, device.previous, device.session = "", None, session
+                families = _families(device.rights)
+                response["catalog"] = [entry for entry in catalog if not isinstance(entry, dict)
+                                       or _catalog_entry(entry.get("canonical", ""), families, device.rights)]
                 response["rights"] = sorted(device.rights)
                 response["device"] = device.number
                 response["homepage"] = response["homepage"] and response["library"]
@@ -362,12 +479,16 @@ class PublicSession:
                 return 200, {"closed": True}
             rights = device.rights
             if rights is None or not session or not allowed(route, data, rights):
+                needed = _command_rights(data) if route == "command" else None
+                if needed and rights is not None:
+                    missing = ", ".join(sorted(set(needed.split()) - rights))
+                    return 403, {"error": f"Device {device.number} needs {missing}. Ask the host to update web permissions."}
                 return 403, {"error": "Outside this device’s permissions. Manage host-only actions on the computer."}
             if route in {"control", "command"}:
                 now = self.clock()
                 if now - device.last_submit < .08:
                     return 429, {"error": "Wait a moment before the next command."}
-                if route == "command" and data["command"].strip() in {"clip snap", "clip save", "clip last", "clip last 30", "clip last 15 m4a"}:
+                if route == "command" and data["command"].strip().startswith(("clip snap", "clip save", "clip last")):
                     if now - device.last_export < 5:
                         return 429, {"error": "Wait five seconds between clip exports."}
                     device.last_export = now
@@ -382,6 +503,13 @@ class PublicSession:
         with self.lock:
             if not self.active() or device.session is not session or session.expired():
                 return ended
+        if route == "assist" and reply[0] == 200:
+            families = _families(rights)
+            if " " not in data["line"].strip():
+                reply[1]["suggestions"] = [
+                    row for row in reply[1]["suggestions"]
+                    if row["value"].split(" ", 1)[0] in families
+                ]
         if route == "state" and reply[0] == 200:
             state = reply[1]
             if "studio" not in rights:
@@ -397,8 +525,8 @@ class PublicSession:
                 job.pop("details", None)
                 if "console" not in rights or job.get("ok") is False:
                     job.pop("ansiOutput", None)
-                    job["output"] = "Check the host terminal." if job.get("ok") is False else ""
-                if job["command"].startswith("clip "):
+                    job["output"] = "Command failed. Check the host terminal for details." if job.get("ok") is False else ""
+                if job["command"].startswith(("clip last", "clip save", "clip snap")):
                     job.pop("ansiOutput", None)
                     if job["state"] == "done" and job.get("ok") is not False:
                         job["output"] = "Clip request finished. Check the host for the result."

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -152,19 +153,44 @@ def require_companion() -> Path:
     return executable
 
 
+_local_launcher: Callable[[], None] | None = None
+
+
+def set_local_launcher(launch: Callable[[], None] | None) -> None:
+    """An isolated host can supply its own verified installation and settings."""
+    global _local_launcher
+    _local_launcher = launch
+
+
 def ensure_ready() -> None:
     """Only perform a live command if the bridge responds within the job grace period."""
     # Never put transport, recording, or file selections in a deferred command queue.
-    if studio_jobs.mixxx.start(connect) != _CONNECTED:
-        raise ValueError("Decks setup is running in the background. Check dj mixxx jobs, then repeat the command.")
+    from .mixxx_live_load import recently_connected
+
+    job = studio_jobs.mixxx
+    waiting = ("Decks setup is running in the background. Check dj mixxx jobs, "
+               "then repeat the command once connected.")
+    status = job.public_status()
+    if status["state"] in ("running", "waiting"):
+        # A control may already be in flight. Only connection attempts are safe
+        # to describe as awaiting a fresh command. Never resubmit a write.
+        if status["phase"] in ("connect", "stage", "launch") and not status["stopping"]:
+            raise ValueError(waiting)
+        raise ValueError("A Mixxx operation is running. Check dj mixxx jobs.")
+    if recently_connected():
+        return
+    result = job.start(connect, grace=0.50, cancellable=True)
+    if result == "Already running.":
+        raise ValueError("A Mixxx operation is running. Check dj mixxx jobs.")
+    if result != _CONNECTED:
+        if job.status() == "cancelled":
+            raise ValueError("Decks setup was cancelled. No command was sent.")
+        raise ValueError(waiting)
 
 
 def connect(sources=(), progress=None) -> str:
     """Attach to the native bridge or launch the bundled companion on the first DJ action."""
-    from .mixxx_audio import prepare_followed_launch
     from .mixxx_deck_controls import state
-    from .mixxx_live_load import enable
-    from .mixxx_setup import _mixxx_running
 
     global _pending
     studio_jobs.mixxx.checkpoint()
@@ -179,6 +205,19 @@ def connect(sources=(), progress=None) -> str:
             if sources:
                 raise ValueError("Mariana Decks is already open. Use dj mixxx load to choose the destination deck.")
             return _CONNECTED
+        if _local_launcher is not None:
+            if sources:
+                raise ValueError("Use dj mixxx load after connecting the local companion.")
+            studio_jobs.mixxx.checkpoint()
+            studio_jobs.mixxx.phase("launch")
+            _local_launcher()
+            studio_jobs.mixxx.checkpoint()
+            state()
+            return _CONNECTED
+        from .mixxx_audio import prepare_followed_launch
+        from .mixxx_live_load import enable
+        from .mixxx_setup import _mixxx_running
+
         executable = require_companion()
         if sources and _pending is not None and _pending.poll() is None:
             raise ValueError("Mariana Decks is starting. Use dj mixxx load after it connects.")

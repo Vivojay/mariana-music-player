@@ -252,6 +252,8 @@ def _next_revision(response):
         raise ValueError("Play sync needs a server-approved profile.")
     if response.status_code == 409:
         raise ValueError("Artist history conflict. Review credits and existing snapshots before sharing.")
+    if response.status_code == 422:
+        raise ValueError("Play count or duration exceeds the server limit. Check streams shared-xp before retrying.")
     if response.status_code == 412:
         raise ValueError("Shared plays changed during upload. Review this profile before retrying.")
     tag = response.headers.get("ETag", "")

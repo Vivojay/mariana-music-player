@@ -1243,3 +1243,101 @@ test('service inspector shows static engine limits and open-ended deck ranges',a
     assert.deepEqual(sent,[])
   }finally{end()}
 })
+
+test('slow Mixxx reads finish before the bridge cache expires at every automatic cadence',async()=>{
+  for(const paired of [true,false])for(const cadence of [2000,5000,10000]){
+    let timer,probing=true
+    const box=vm.createContext({document:{createElement:tag=>new Element(tag)},
+      setTimeout:(fn,ms)=>{timer={fn,ms};return 1},clearTimeout:()=>{timer=null}})
+    vm.runInContext(source,box)
+    const root=new Element('section')
+    const done=box.MarianaStudioDesk(root,async kind=>kind==='decks'
+      ?{decks:[],setup:'idle',probing}:{layers:[],groups:{},controls:{}},assert.fail,paired)
+    try{
+      await next();root.get('Mixxx').onclick();await next()
+      const delay=root.get('Mixxx status updates')
+      delay.value=String(cadence);delay.onchange();await next()
+      assert.equal(timer.ms,1000)
+      probing=false;timer.fn();await next()
+      assert.ok(root.get('Connect'))
+      assert.equal(timer.ms,cadence)
+      probing=true;timer.fn();await next()
+      const manual=root.get('Mixxx status updates')
+      manual.value='0';manual.onchange();await next()
+      assert.equal(timer,null)
+    }finally{done()}
+  }
+})
+
+test('host retains just a validated ID for an explicit retry and forgets it on clear',async()=>{
+  const {click,get,sent,end}=changedDesk(false,{voice:{guidedSignin:true,youtubeConfigured:true,model:'idle'}})
+  try{
+    await next();await click('Voice & sign-in')
+    const enter=()=>{
+      const field=get('YouTube recording to test')
+      field.value='https://youtu.be/abcdefghijk';field.oninput()
+    }
+    enter()
+    await click('Test access')
+    const old=get('Test access')
+    await click('Refresh')
+    assert.equal(get('YouTube recording to test').value,'abcdefghijk')
+    await old.onclick()
+    assert.equal(sent.length,1)
+    await click('Test access')
+    assert.deepEqual(sent,Array(2).fill('youtube auth test https://www.youtube.com/watch?v=abcdefghijk'))
+    await click('Clear recording')
+    await click('Refresh')
+    assert.equal(get('YouTube recording to test').value,'')
+    assert.equal(get('Test access').disabled,true)
+    enter()
+    await click('Test access')
+    await click('Forget browser')
+    await click('Refresh')
+    assert.equal(sent.at(-1),'youtube auth clear')
+    assert.equal(get('YouTube recording to test').value,'')
+  }finally{end()}
+})
+
+
+test('new read-only adapters show route states, formats, XP and catalogue choices',async()=>{
+  const services={'clip-formats':{formats:['wav','flac']},'discovery-options':{pageSize:20,releaseTypes:['album','ep']},
+    'listening-summary':{seconds:121,xp:2,partial:true},'mixxx-routing':{
+      probing:false,decks:[{deck:1,playing:true,headphones:null,muted:false}]}}
+  const {end,click,change,get,sent}=changedDesk(true,{},async key=>key==='services'?
+    {paths:Object.keys(services).map(n=>'/api/studio/v1/'+n),requestsPerSecond:12}:{version:1,...services[key]})
+  try{
+    await next();await click('Service inspector')
+    for(const [name,result] of [['clip-formats','Clip formats · wav · flac'],
+      ['discovery-options','Release types · album · ep'],['listening-summary','2 min · 2 XP · Partial history'],
+      ['mixxx-routing','Deck 1 · Playback on · Cue unknown · Mute off']]){
+      change('Service endpoint',name);await click('Read snapshot')
+      assert.ok(get(result))
+    }
+    assert.deepEqual(sent,[])
+  }finally{end()}
+})
+
+test('Firefox-only hosts require explicit consent and hide unsupported Edge',async()=>{
+  const box=vm.createContext({document:{createElement:tag=>new Element(tag)},setTimeout,clearTimeout})
+  vm.runInContext(source,box)
+  const root=new Element('section'), sent=[]
+  const close=box.MarianaStudioDesk(root,async key=>key==='voice'?
+    {recording:false,model:'idle',guidedSignin:true,guidedEdge:false}:
+    {layers:[{name:'dry',values:{}}],choices:{},controls:{},units:{},groups:{One:['dry']}},
+    cmd=>sent.push(cmd),false)
+  try {
+    await next()
+    root.get('Voice & sign-in').onclick()
+    await next()
+    assert.equal(root.get('Edge'),undefined)
+    root.get('Firefox').onclick()
+    assert.deepEqual(sent,[])
+    const consent=root.get('Allow use of selected browser')
+    consent.checked=true
+    consent.onchange()
+    root.get('Firefox').onclick()
+    assert.deepEqual(sent,['youtube auth signin firefox'])
+    assert.equal(consent.checked,false)
+  } finally {close()}
+})

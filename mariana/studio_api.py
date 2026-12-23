@@ -5,13 +5,14 @@ from collections.abc import Callable
 from copy import deepcopy
 
 from . import studio_jobs
+from .captions import MAX_CAPTION_TRACKS
 from .models import MediaSource, PlaybackState, QueueStrategy
 
 MAX_SEGMENTS = 500
 BURST = 12
 PERIOD = 1.0
 PREFIX = "studio/v1/"
-PLAYBACK_ROUTES = frozenset(PREFIX + name for name in ("transport", "chapters", "queue", "mixer", "advisories", "meters"))
+PLAYBACK_ROUTES = frozenset(PREFIX + name for name in ("transport", "chapters", "queue", "mixer", "advisories", "meters", "caption-summary"))
 _ADVISORIES = {"explicit": ("explicit", "clean", "unknown"), "nsfw": ("flagged", "unflagged", "unknown"),
                "provenance": ("embedded-tag", "publisher-feed", "provider-metadata", "unknown")}
 _REPEAT = ("off", "one", "all")
@@ -19,7 +20,8 @@ _BROADCAST = ("idle", "connecting", "live", "reconnecting", "failed", "stopping"
 _CODECS = ("opus", "mp3")
 _SLEEP = ("pause", "stop")
 # The wire route is never forwarded to a plugin, shell or arbitrary host function.
-_HOST_READS = {"broadcast": "broadcast", "sleep": "sleep", "crossfade": "crossfade", "meters": "fx"}
+_HOST_READS = {"broadcast": "broadcast", "sleep": "sleep", "crossfade": "crossfade", "meters": "fx",
+               "listening-summary": "xp", "listening-periods": "xp", "mixxx-routing": "decks", "mixxx-levels": "decks"}
 Reader = Callable[[str], dict]
 
 
@@ -37,6 +39,7 @@ def _integer(low: int = 0, high: int = 2**53 - 1) -> dict:
 
 _TEXT = {"type": "string"}
 _BOOL = {"type": "boolean"}
+_FLAG = {"type": ["boolean", "null"]}
 _POSITIVE = {"type": "integer", "minimum": 1}
 _SECONDS = {"type": "number", "minimum": 0, "maximum": 2**53}
 _TIME = {**_SECONDS, "type": ["number", "null"]}
@@ -57,6 +60,23 @@ def _factory_curves(lane: str) -> dict:
 _PROPERTIES: dict[str, dict[str, dict]] = {
     "services": {"paths": _array(_TEXT), "method": {"const": "POST"}, "writes": {"const": False},
                  "requestsPerSecond": {"const": BURST}},
+    "clip-formats": {"formats": _array(_TEXT)},
+    "discovery-options": {"pageSize": _POSITIVE, "releaseTypes": _array(_TEXT)},
+    "listening-summary": {"seconds": _integer(), "xp": _integer(), "plays": _integer(),
+                          "artistCount": _integer(), "partial": {"type": ["boolean", "null"]}},
+    "listening-periods": {"windows": _array(_object(days={"enum": [1, 7, 30]}, seconds=_integer(),
+                                         xp=_integer(), plays=_integer(), partial=_FLAG), minItems=3, maxItems=3)},
+    "caption-summary": {"picture": _BOOL, "available": _integer(0, MAX_CAPTION_TRACKS),
+                        "selected": _integer(1, MAX_CAPTION_TRACKS), "enabled": _FLAG},
+    "mixxx-levels": {"probing": _BOOL, "clipping": _FLAG,
+                     "mainMeter": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                     "mainGain": {"type": ["number", "null"], "minimum": 0, "maximum": 5},
+                     "headphoneGain": {"type": ["number", "null"], "minimum": 0, "maximum": 5}},
+    "mixxx-routing": {"probing": _BOOL, "crossfader": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+                      "headphoneMix": {"type": ["number", "null"], "minimum": -1, "maximum": 1},
+                      "decks": _array(_object(deck={"type": "integer", "minimum": 1, "maximum": 4},
+                                             playing=_FLAG, headphones=_FLAG, muted=_FLAG),
+                                      maxItems=4)},
     "mixxx-controls": {"taps": _array(_TEXT), "switches": _array(_TEXT),
                        "ranges": _array(_object(id=_TEXT, minimum={"type": "number"},
                                                maximum={"type": ["number", "null"]}))},
@@ -182,6 +202,51 @@ def _meters(data: dict) -> dict:
 def _monitor(name: str, reader: Reader | None) -> dict:
     raw = reader(_HOST_READS[name]) if reader else {}
     data = raw if isinstance(raw, dict) else {}
+    if name == "listening-summary":
+        return {"version": 1, "seconds": _bounded(data.get("seconds")), "xp": _bounded(data.get("xp")),
+                "plays": _bounded(data.get("plays")), "artistCount": _bounded(data.get("artistCount")),
+                "partial": data["partial"] if type(data.get("partial")) is bool else None}
+    if name == "listening-periods":
+        periods = data.get("periods")
+        windows = []
+        for days in (1, 7, 30):
+            item = periods.get(f"{days}d") if isinstance(periods, dict) else None
+            row = item if isinstance(item, dict) else {}
+            windows.append({"days": days, "seconds": _bounded(row.get("seconds")), "plays": _bounded(row.get("plays")),
+                            "xp": _bounded(row.get("xp")), "partial": row["partial"] if type(row.get("partial")) is bool else None})
+        return {"version": 1, "windows": windows}
+    if name == "mixxx-levels":
+        mix = data.get("mixer")
+        controls = mix if isinstance(mix, dict) else {}
+
+        def level(key, high):
+            value = controls.get(key)
+            return value if type(value) in (int, float) and 0 <= value <= high else None
+
+        clipped = controls.get("main_clipping")
+        return {"version": 1, "probing": data.get("probing") is True, "mainMeter": level("main_meter", 1),
+                "mainGain": level("main_gain", 5), "headphoneGain": level("headphone_gain", 5),
+                "clipping": clipped if type(clipped) is bool else None}
+    if name == "mixxx-routing":
+        mixer = data.get("mixer")
+        decks = data.get("decks")
+
+        def position(key):
+            value = mixer.get(key) if isinstance(mixer, dict) else None
+            if (type(value) is int or type(value) is float) and -1 <= value <= 1:
+                return value
+            return None
+
+        def flag(row, key):
+            value = row.get(key)
+            return value if type(value) is bool else None
+
+        return {"version": 1, "probing": data.get("probing") is True,
+                "crossfader": position("crossfader"), "headphoneMix": position("headphone_mix"),
+                "decks": [{"deck": row["deck"], "playing": flag(row, "playing"),
+                           "headphones": flag(row, "pfl"), "muted": flag(row, "mute")}
+                          for row in (decks[:4] if isinstance(decks, list) else [])
+                          if isinstance(row, dict) and _bounded(row.get("deck"), 1, 4) is not None]}
     if name == "meters":
         return _meters(data)
     if name == "broadcast":
@@ -203,7 +268,7 @@ def _monitor(name: str, reader: Reader | None) -> dict:
 
 
 def describe(route: str, *, similarity: bool, playback: dict | None = None, picture: bool = False,
-             controls: bool = False, routes: frozenset[str] = ROUTES, reader: Reader | None = None) -> dict[str, object]:
+             captions: dict | None = None, controls: bool = False, routes: frozenset[str] = ROUTES, reader: Reader | None = None) -> dict[str, object]:
     playback = playback or {}
     routes = ROUTES & routes
     if route not in routes:
@@ -211,6 +276,23 @@ def describe(route: str, *, similarity: bool, playback: dict | None = None, pict
     key = route.removeprefix(PREFIX)
     if key in _HOST_READS:
         return _monitor(key, reader)
+    if key == "caption-summary":
+        status = captions if picture and isinstance(captions, dict) else {}
+        tracks = status.get("tracks")
+        selected = status.get("selected_id")
+        items = tracks[:MAX_CAPTION_TRACKS] if isinstance(tracks, list) else []
+        number = next((i for i, row in enumerate(items, 1) if isinstance(row, dict)
+                       and selected is not None and row.get("id") == selected), None)
+        return {"version": 1, "picture": picture, "available": len(items) if isinstance(tracks, list) else None,
+                "selected": number, "enabled": status["enabled"] if type(status.get("enabled")) is bool else None}
+    if key == "clip-formats":
+        from .clips import FORMATS
+
+        return {"version": 1, "formats": list(FORMATS)}
+    if key == "discovery-options":
+        from .explore import PAGE, TYPES
+
+        return {"version": 1, "pageSize": PAGE, "releaseTypes": list(TYPES)}
     if key == "mixxx-controls":
         from .mixxx_deck_controls import control_reference
 

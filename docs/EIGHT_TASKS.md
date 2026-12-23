@@ -1,17 +1,19 @@
 # Mariana · Eight tasks for dev-7
 
-## Progress on 21 December 2026
+## Integration review · 24 December 2026
 
-| Workstream | New behavior | Remaining acceptance |
+| Workstream | Implemented and available for review | Remaining acceptance |
 | --- | --- | --- |
-| 1. Pulse and Flow | Step between banks at the same pad position and pin a curve for comparison. | Reference layouts, acoustic comparisons, stock plug-in parity and hardware MIDI. |
-| 2. Source and patches | Consolidated reviewed application changes on a public integration parent. | Compare both live checkouts and archive exact redundant copies after the remote matches. |
-| 3. WASM | Cache alternating WASM views after warmup with isolated outputs. | Real device timing and memory. |
-| 4. Mixxx | Prevent repeat setup on the same snapshot and display elapsed time while waiting for host approval. | Test a live installer and deck bridge on both surfaces. |
-| 5. Video | An online event can wake one pending state retry early without replaying commands. | Confirm native and browser destinations and captions during physical playback. |
-| 6. XP | Sort credited artist seconds per play within each listening window. | Deploy and validate opt-in global credits and withdrawal. |
-| 7. Voice | Preview 89 recipes as additions or explicit rack replacements with one-use confirmation. | Device models, microphone, Android and explicit sign-in. |
-| 8. Services | 32 v1 routes with revocable grants, including deck controls and speech engine references. | Live client permission checks and further integrations. |
+| 1. Pulse and plug-ins | Existing Pulse banks, envelope editor and MIDI controls remain available. | Gross Beat reference comparisons and wider VST parity are deferred. |
+| 2. Source and patches | PC1 uses the primary folder. The linked checkout was archived after verification. | Preserve independent local patches. Update another machine only when switching to it. |
+| 3. Waveforms | Reuse WASM peak data, limit canvas work to changed pixels, recover from blocked pixel copies and yield between scans. | Measure CPU, memory and frame timing on the target hardware. |
+| 4. Mixxx | Validate recent bridge readiness, retire stale probes, cancel pending setup and guard against duplicate writes. Public Studio supports deck, mixer and routing controls after host setup. | Verify a physical controller, device routing and a live installer. |
+| 5. Video | Route pictures and captions to the requesting controller. Handle a network interruption without replaying a control. | Verify actual provider media, captions and phone reconnection during playback. |
+| 6. XP | Keep local scores and add opt-in contributor limits, rate windows, duplicate handling and withdrawal tests to the private service. | Provision an operator and endpoint, then validate consent and real multi-device totals before public use. |
+| 7. Voice | Add confirmed spoken actions, isolated recognition state, model diagnostics, guided Firefox sign-in and external YouTube actions on Android. | Validate actual microphones, downloaded models and device browser handoff. |
+| 8. Services | 39 versioned reads plus 7 companion paths with schemas and revocation tests. | Qualify live clients with actual hardware and providers. |
+
+See [public sessions](PUBLIC_WEB_SESSION.md) for approved controller actions, [discovery tools](DISCOVERY_TOOLS.md) for scripting, search and schedules, and [Live Rooms](LIVE_AND_DISCOVERY.md) for listen-only audio. The shared artist endpoint is optional. No software update grants access to a third party.
 
 ### Integration follow-up
 
@@ -119,11 +121,11 @@ The new voice actions cover 15 banks, undo, 36 linked pairs and two weekly XP re
 
 **Test status** · The offline and threaded Canary cases passed on Windows with simulated recognition. Actual model and microphone acceptance remains open.
 
-**Open** · Measure recognition, cancellation and latency with actual models and microphones. Expand the reviewed action set and add a user-controlled Android sign-in flow.
+**Open** · Measure recognition, cancellation and latency with actual models and microphones. Check the external Android sign-in handoff on a device.
 
 ## 8. Service APIs
 
-The paired server exposes 39 read-only POST routes. Use the paired bearer, same origin, a trusted session and approved output and library access. Access is checked again after a read. Send an empty JSON object except for the video ticket exchange. Mutations still go through the command permission checks.
+The paired server exposes 46 read-only POST routes. Use the paired bearer, same origin, a trusted session and approved output and library access. Access is checked again after a read. Send an empty JSON object except for the video ticket exchange. Mutations still go through the command permission checks.
 
 | Route | Response |
 | --- | --- |
@@ -165,9 +167,16 @@ The paired server exposes 39 read-only POST routes. Use the paired bearer, same 
 | `/api/studio/v1/effect-recipes` | Built-in recipe IDs grouped by effect family |
 | `/api/studio/v1/wavetables` | Instrument names by family plus frame count, size and partials |
 | `/api/studio/v1/scales` | Pitch classes and semitone intervals from the tuning engine |
+| `/api/studio/v1/clip-formats` | Supported clip export formats |
+| `/api/studio/v1/discovery-options` | Release types and catalogue page size |
+| `/api/studio/v1/listening-summary` | Listening totals without artist identities |
+| `/api/studio/v1/listening-periods` | Listening totals across 1, 7 and 30 days |
+| `/api/studio/v1/caption-summary` | Controller picture and caption availability |
+| `/api/studio/v1/mixxx-levels` | Level and clipping readings |
+| `/api/studio/v1/mixxx-routing` | Crossfader, headphone mix and deck switches |
 | `/api/studio/v1/samples` | Accepted PCM formats, sample categories and pack limits |
 
-Open **Studio → Service inspector** on a paired controller to read an approved snapshot and inspect its JSON. The 32 v1 routes accept `{}` and return JSON with `version: 1`. Their shared fixed window allows 12 authenticated reads per second per session. Wait one second on 429. Send only an empty object on 400. Check pairing and grants on 403, refresh on 409 and reconnect on 410. Transport validation may reject other paths, origins, tokens, sizes or content types before a service runs. A policy change during a read invalidates its result. The limit does not throttle ongoing video reads.
+Open **Studio → Service inspector** on a paired controller to read an approved snapshot and inspect its JSON. The 39 v1 routes accept `{}` and return JSON with `version: 1`. Their shared fixed window allows 12 authenticated reads per second per session. Wait one second on 429. Send only an empty object on 400. Check pairing and grants on 403, refresh on 409 and reconnect on 410. Transport validation may reject other paths, origins, tokens, sizes or content types before a service runs. A policy change during a read invalidates its result. The limit does not throttle ongoing video reads.
 
 The separate [artist service](XP_NEXT.md) supports v1 totals, contribution and deletion plus v2 revision checks, replacement and aggregate rankings, and v3 play sync and profile reads. It requires its own credentials. Paired browser credentials do not grant artist publishing access.
 

@@ -386,3 +386,131 @@ test('alternating WASM views reuse two exact batches after warmup with independe
     assert.equal(calls,4)
   }finally{globalThis.WebAssembly=original}
 })
+
+test('dense chapter markers only submit draws intersecting the dirty strip', () => {
+  const chapters = Array.from({length:500}, (_,i) => ({start_time:i,end_time:i+1,liked:true}))
+  chapters.push({start_time:0,end_time:499,liked:true})
+  for (const ratio of [1, 1.25, 1.5, 2]) {
+    const ctx=recordingCanvas(), full=recordingCanvas()
+    const make=c=>wavePainter(c,500,'#0055aa',chapters,null)
+    const paint=make(ctx), peaks=Array(600).fill(131)
+    paint(peaks,1200,60,ratio,0,200,null)
+    const before=ctx.fills
+    paint(peaks,1200,60,ratio,0,200.1,null)
+    make(full)(peaks,1200,60,ratio,0,200.1,null)
+    assert.deepEqual(ctx.layers,full.layers)
+    assert.ok(ctx.fills-before<25)
+  }
+})
+
+test('large ordered chapter lists skip distant entries and preserve overlapping intervals', () => {
+  let inspected=0
+  const events=[]
+  const items=Array.from({length:10000},(_,i)=>({
+    get start_time(){inspected++;return i},
+    end_time:i+2,liked:true,
+  }))
+  const ctx={canvas:{},fillRect(...r){if(this.fillStyle==='#ff0000')events.push(r)},
+    setTransform(){},save(){},beginPath(){},rect(){},clip(){},clearRect(){},restore(){}}
+  const draw=wavePainter(ctx,10,'blue',items,null)
+  const samples=Array(100).fill(2)
+  draw(samples,200,20,1.25,5000,5005,null)
+  inspected=0
+  events.length=0
+  draw(samples,200,20,1.25,5000,5005.01,null)
+  assert.ok(inspected < 12)
+  assert.equal(events.length,3)
+  const reversed=[...items,{start_time:5009,end_time:5001,liked:true}]
+  events.length=0
+  wavePainter(ctx,10,'blue',reversed,null)(samples,200,20,1,5000,5005,null)
+  assert.ok(events.some(row=>row[2]<0))
+})
+
+test('signed SIMD preserves odd and even extrema, invalid samples and the padded tail',async()=>{
+  await import('../web/player/dj-engine.js')
+  const {waveformPeaks}=globalThis.MarianaDJEngine
+  const length=131072+43
+  for(const count of [1,2,4]){
+    const channels=Array.from({length:count},(_,k)=>Float32Array.from({length},(_,i)=>
+      [NaN,-0,0,-k-1,k+1,Infinity,-Infinity,0][(i*7+k)%8]))
+    for(const channel of channels){
+      channel.fill(-0,128,256)
+      channel.fill(NaN,256,384)
+      channel.fill(0,131072)
+      channel[length-1]=-88
+    }
+    const input={length,numberOfChannels:count,getChannelData:i=>channels[i],sampleRate:48000}
+    const scalar=await waveformPeaks(input,()=>true,false)
+    const fast=await waveformPeaks(input)
+    assert.deepEqual(fast,scalar)
+    assert.equal(fast.points.at(-2),-88)
+  }
+})
+
+test('native dirty updates reuse one scratch canvas and copy integral unscaled strips',()=>{
+  const prior=globalThis.document
+  try{
+    const copies=[]
+    let allocations=0
+    const stub=()=>({canvas:{},fillRect(){},setTransform(){},clearRect(){}})
+    const surface={...stub(),drawImage(...args){copies.push(args)}}
+    const temp=stub()
+    globalThis.document={createElement(name){
+      assert.equal(name,'canvas')
+      allocations++
+      return {getContext:()=>temp}
+    }}
+    const draw=wavePainter(surface,60,'blue',[],null), amplitudes=Array(400).fill(120)
+    for(const play of [1,1.02,1.05,56])draw(amplitudes,800,32,1.25,0,play,null)
+    assert.equal(allocations,1)
+    assert.equal(copies.length,2)
+    for(const [source,x,y,w,h,...dest] of copies){
+      assert.equal(source,temp.canvas)
+      assert.ok(Number.isInteger(x)&&Number.isInteger(w)&&w>0&&w<30)
+      assert.deepEqual([x,y,w,h],dest)
+    }
+  }finally{
+    if(prior===undefined)delete globalThis.document
+    else globalThis.document=prior
+  }
+})
+
+test('a readback surface copies exact device pixels and recovers from a rejected read',()=>{
+  const prior=globalThis.document
+  try {
+    const events=[]
+    const draw=()=>({canvas:{},setTransform(){},fillRect(){},clearRect(){}})
+    const temp={...draw(),getImageData(...rect){events.push(rect);return {rect}}}
+    const surface={...draw(),
+      getContextAttributes:()=>({alpha:true,colorSpace:'srgb',willReadFrequently:true}),
+      clearRect(...rect){events.push(['clear',...rect])},
+      drawImage(){events.push('unexpected composite')},
+      putImageData(strip,x,y){events.push(['copy',...strip.rect,x,y])}}
+    globalThis.document={createElement(){return {getContext:(name,settings)=>{
+      assert.equal(settings.willReadFrequently,true)
+      assert.equal(settings.colorSpace,'srgb')
+      return temp
+    }}}}
+    const paint=wavePainter(surface,60,'blue',[],null), peaks=Array(400).fill(130)
+    for(const play of [1,1.02])paint(peaks,800,32,1.25,0,play,null)
+    assert.deepEqual(events,[['clear',0,0,1000,40],[12,0,9,40],['copy',12,0,9,40,12,0]])
+    temp.getImageData=()=>{throw Error('readback unavailable')}
+    for(const play of [1.03,1.04])paint(peaks,800,32,1.25,0,play,null)
+    assert.deepEqual(events.slice(3),[['clear',0,0,1000,40],['clear',0,0,1000,40]])
+  }finally{
+    if(prior===undefined)delete globalThis.document
+    else globalThis.document=prior
+  }
+})
+
+test('offscreen indicators skip unchanged frames but crossing the viewport still recolours all bars',()=>{
+  const ctx=recordingCanvas(), expected=recordingCanvas(), peaks=Array(160).fill(87)
+  const draw=wavePainter(ctx,8,'blue',[],null)
+  draw(peaks,320,90,1.25,0,10.01,44)
+  const count=ctx.fills
+  for(const [play,hover] of [[10.05,44.1],[21.4,null],[70.9,71]])draw(peaks,320,90,1.25,0,play,hover)
+  assert.equal(ctx.fills,count)
+  draw(peaks,320,90,1.25,0,-2,null)
+  wavePainter(expected,8,'blue',[],null)(peaks,320,90,1.25,0,-2,null)
+  assert.deepEqual(ctx.layers,expected.layers)
+})

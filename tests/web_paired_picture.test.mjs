@@ -47,6 +47,7 @@ function controller(clock = performance) {
       return reply({id});
     }
     assert.equal(route, '/api/video-window');
+    if (state.gone) return {ok:false,status:410,json:()=>({error:'Expired'})};
     const {ticket} = JSON.parse(options.body);
     if (!ticket) return reply({state:'ready', playing:true, ticket:String(state.pictureRevision),
       caption:'caption ' + state.pictureRevision, offset:0, position:5, end:30, rate:1, ...metadata});
@@ -58,7 +59,7 @@ function controller(clock = performance) {
     AbortController, URLSearchParams, performance:clock, fetch,
     Option:class { constructor(label, value) { this.label = label; this.value = value; } },
     history:{replaceState() {}}, location:{hash:'#pair=local', pathname:'/', search:'?view=flow'},
-    document:{body:element('body'), getElementById:element, addEventListener() {},
+    document:{body:element('body'), getElementById:element, addEventListener(key,fn) {events[key]=fn;},
       querySelectorAll:query => query === '[data-picture-action]' ? [element('advance')] : [],
       createElementNS(_uri, tag) { return {tag, setAttribute(k,v) { this[k] = v; }, append() {}}; },
     },
@@ -74,7 +75,7 @@ function controller(clock = performance) {
   runInNewContext(sources[0], browser);
   browser.MarianaPairedFlow.mount = () => null;
   runInNewContext(sources[1], browser);
-  return {events, timer:()=>poll, state, element, video, freed, displayed, transfers, requests, metadata, poll:() => poll()};
+  return {browser, events, timer:()=>poll, state, element, video, freed, displayed, transfers, requests, metadata, poll:() => poll()};
 }
 
 test('a new controller open cancels a delayed MP4 and releases the previous picture', async () => {
@@ -373,3 +374,73 @@ test('online and the video timer compete for one authenticated state read and ne
   assert.equal(transfers.length,2);
   assert.deepEqual(requests,[]);
 });
+
+test('one fresh blob per decoder failure, no repeated commands or stale retry on the next ticket', async () => {
+  const {state,element,video,transfers,poll,freed,requests,metadata}=controller();
+  await element('pair').onclick(); await flush();
+  transfers[0].deliver(); await flush();
+  video.error={code:3};
+  await poll(); await flush();
+  assert.equal(transfers.length,2);
+  assert.equal(video.hidden,true);
+  transfers[1].deliver(); await flush();
+  assert.deepEqual(freed,['blob:1']);
+  for (let i=0;i<3;i++) { await poll(); await flush(); }
+  assert.equal(transfers.length,2);
+  assert.match(element('picture-status').textContent,/decoding failed/);
+  assert.equal(video.hidden,true);
+  metadata.ticket='fresh';
+  await poll(); await flush();
+  video.error=null;
+  transfers[2].deliver(); await flush();
+  assert.equal(video.src,'blob:fresh');
+  assert.equal(video.hidden,false);
+  assert.deepEqual(requests,[]);
+  assert.equal(state.pictureRevision,1);
+});
+
+test('a hidden tab retires the blob, waits for permission and aborts a late window',async()=>{
+  const {browser,element,events,video,transfers,poll,freed}=controller()
+  await element('pair').onclick()
+  await flush()
+  transfers[0].deliver()
+  await flush()
+  assert.equal(video.src,'blob:1')
+  browser.document.hidden=true
+  events.visibilitychange()
+  assert.deepEqual(freed,['blob:1'])
+  assert.equal(video.hidden,true)
+  await poll()
+  await flush()
+  assert.equal(transfers.length,1)
+  browser.document.hidden=false
+  events.visibilitychange()
+  await poll()
+  await flush()
+  assert.equal(transfers.length,2)
+  browser.document.hidden=true
+  events.visibilitychange()
+  transfers[1].deliver()
+  await flush()
+  assert.equal(transfers[1].signal.aborted,true)
+  assert.equal(video.src,undefined)
+})
+
+test('expiry releases stale video and invalid metadata cannot poison the clock',async()=>{
+  const {state,browser,element,video,transfers,poll,freed}=controller()
+  await element('pair').onclick()
+  await flush()
+  transfers[0].deliver()
+  await flush()
+  state.gone=true
+  await poll()
+  await flush()
+  assert.deepEqual(freed,['blob:1'])
+  assert.equal(video.src,undefined)
+  const clock=browser.MarianaPairedFlow.pictureClock
+  assert.throws(()=>clock({position:3,offset:4,end:2},0,0))
+  const sample=clock({position:5,offset:2,end:8,playing:true},NaN,NaN)
+  assert.equal(sample.seconds,3)
+  assert.equal(sample.seek,true)
+  assert.equal(sample.rate,1)
+})

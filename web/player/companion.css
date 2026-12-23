@@ -458,3 +458,16 @@ body[data-mode=flow] .flow-content > section:not(#native-player) {
 #picture-output:fullscreen { display: flex; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
 #picture-output:fullscreen #controller-picture { flex: 1; min-height: 0; max-height: none; object-fit: contain; }
 #picture-output:fullscreen #picture-caption { overflow: auto; max-height: 25vh; }
+
+.session-shortcuts { display:flex; flex-wrap:wrap; gap:.5rem; margin-block:.8rem; }
+#native-videos {
+  color:var(--text,#f7f1e9); background:var(--panel,#1d1b23); border:1px solid var(--border,#494454);
+  border-radius:1.25rem; width:min(34rem,92vw); max-height:78dvh; padding:1.25rem;
+}
+#native-videos::backdrop { background:#0d0b12b8; }
+#native-videos h2 { margin:.35rem 0 1rem; font-size:1.25rem; }
+#native-videos form { float:right; }
+#native-videos ol { padding-left:1.7rem; clear:both; font-variant-numeric:tabular-nums; }
+#native-videos li { padding:.25rem; }
+#native-videos li button { text-align:left; white-space:normal; overflow-wrap:anywhere; padding:.75rem; width:100%; }
+#native-videos li button:focus-visible { outline:2px solid var(--accent,#d5b7ff); }

@@ -251,12 +251,19 @@ def _whisper_config():
     return str(Path(executable).resolve()), model.resolve()
 
 
-def _whisper(audio, config, language, duration, cancelled, *, work=None, timeout=900):
+# Identical for every take, including unrelated speech. No target answer is supplied.
+_VOICE_HINTS = ("Mariana music player. Queue, playback, pause, resume, tracks, chapters, shuffle, "
+                "microphone ducking, lyrics, subtitles, captions, effects, volume, decks and playlists.")
+
+
+def _whisper(audio, config, language, duration, cancelled, *, work=None, timeout=900, voice=False):
     executable, model = config
     folder = work or audio.parent
     output = folder / "draft"
     command = [executable, "-m", str(model), "-f", str(audio), "-l", language.split("-")[0],
                "-oj", "-of", str(output), "-np"]
+    if voice:
+        command.extend(["--prompt", _VOICE_HINTS])
     _run(command, timeout=timeout, cancelled=cancelled, description="whisper.cpp recognition", cwd=folder)
     try:
         with output.with_suffix(".json").open("rb") as stream:
@@ -271,7 +278,7 @@ def _whisper(audio, config, language, duration, cancelled, *, work=None, timeout
 def whisper_voice(audio, frames, config, cancelled):
     """Recognize one native mono take. Keep draft output away from saved recordings."""
     with tempfile.TemporaryDirectory(prefix="voice-", dir=audio.parent) as folder:
-        draft = _whisper(audio.resolve(), config, "en", frames / RATE, cancelled, work=Path(folder), timeout=120)
+        draft = _whisper(audio.resolve(), config, "en", frames / RATE, cancelled, work=Path(folder), timeout=120, voice=True)
         return " ".join(segment["body"] for segment in draft["segments"])
 
 

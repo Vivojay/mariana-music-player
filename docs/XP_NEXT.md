@@ -108,3 +108,17 @@ An absent or malformed precondition returns 428. A used, withdrawn or superseded
 Run `python -m pytest -q tests/test_xp_sync.py tests/test_xp_plays.py tests/test_stream_engagement.py tests/test_studio_controls.py tests/test_main_studio_intents.py` and `node --test tests/web_studio_desk.test.mjs`. Exercise the 1,001-play interruption, independent histories, mirrored repeats, late artist identification, invalid owner, conflicting credits and full owner withdrawal. Check a minute boundary one frame early, a 24-artist collaboration, duplicate IDs, retries, a competing contributor, a withdrawal during replacement, a failed insert, and a stale revision. On a private staging host also check ETag and If-Match forwarding through the HTTPS proxy, rate limits, timeouts and token revocation.
 
 There is no public deployment. This service aggregates explicitly shared snapshots or plays and trusts reported playback. Before public rankings, validate owner provisioning and audience thresholds, verify live device migration, and implement fraud review, retention and account deletion, and an artist identity dispute process. Track gaps across restarts and validate metadata corrections before allowing unattended synchronization. Keep XP out of payouts.
+
+## Private service limits
+
+The service operator may set positive integer limits in its environment. The default leaves each optional limit unset. Configure them before accepting contributions from multiple devices.
+
+| Setting | Scope |
+| --- | --- |
+| `MARIANA_XP_WRITES_PER_MINUTE` | A contributor's write attempts across workers and devices within 60 seconds |
+| `MARIANA_XP_MAX_PLAYS` | Plays per contributor in the merged ledger |
+| `MARIANA_XP_MAX_PLAY_SECONDS` | Seconds credited to one play |
+| `MARIANA_XP_MAX_TOTAL_SECONDS` | Total decoded seconds for a contributor's play ledger |
+| `MARIANA_XP_MAX_CREDIT_SECONDS` | Artist credit ceiling for the earlier totals protocol |
+
+A 429 response includes a retry interval. A 422 response leaves the previous credit intact. Correct the data before resubmitting. Deletion remains available during a write cooldown. Limits cannot prove that playback occurred. Run the private service tests with a temporary database before rollout. Keep contributor credentials and private databases out of the repository.

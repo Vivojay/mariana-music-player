@@ -173,6 +173,8 @@ test('Android offers a visible YouTube Music destination without linking to a Ma
   const handoff=detail.children[1].children[0];
   assert.match(detail.children[0].textContent,/outside Mariana/);
   assert.equal(handoff.href,'https://music.youtube.com/');
+  assert.equal(detail.children[1].children[1].href,'https://www.youtube.com/');
+  assert.equal(detail.children[1].children[1].target,'_self');
   assert.equal(handoff.target,'_self');
   assert.equal(handoff.rel,'noopener noreferrer');
   assert.equal(appView.redirected(),'');
@@ -245,4 +247,29 @@ test('HTTPS browser handoffs open outside the player and Android only accepts a 
     assert.equal(accepted.test(other),false);
   }
   assert.match(activity,/request\.isForMainFrame\(\) && request\.hasGesture\(\).*isYouTubeRecording\(url\)/);
+});
+
+test('Android offers an explicit standard YouTube fallback and discards both destinations together',async()=>{
+  const player=app({href:'https://app.mariana.invalid/index.html'});
+  await Promise.resolve();
+  const id='aBcDeFg_-09';
+  await player.run(['handoff','youtube',id]);
+  const form=player.elements.get('account-detail').children.find(el=>el.children[0]?.textContent==='Listen in YouTube Music');
+  const result=form.children[3], target=result.children[2];
+  assert.equal(target.href,'https://www.youtube.com/watch?v='+id);
+  assert.equal(target.target,'_self');
+  assert.equal(target.rel,'noopener noreferrer');
+  assert.equal(player.redirected(),'');
+  assert.equal(player.session.map.size+player.local.map.size,0);
+  const activity=readFileSync(new URL('../mobile/android/app/src/main/java/org/marianaplayer/app/MainActivity.java',import.meta.url),'utf8');
+  const literal=activity.match(/isYouTubeWatch\(Uri url\)[^}]*?\.matches\(("[^"]+")\)/)[1];
+  const accepted=new RegExp('^(?:'+JSON.parse(literal)+')$');
+  assert.ok(accepted.test(target.href));
+  for(const other of [target.href+'#x',target.href+'&list=foo',target.href.replace('www.','user@www.'),
+    target.href.replace('https','http'),target.href.replace('youtube.com','youtube.com.example.org')]){
+    assert.equal(accepted.test(other),false);
+  }
+  assert.match(activity,/request\.isForMainFrame\(\) && request\.hasGesture\(\).*isYouTubeWatch\(url\)/);
+  await result.children[1].onclick();
+  assert.equal(result.children.length,0);
 });

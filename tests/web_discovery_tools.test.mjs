@@ -53,3 +53,32 @@ test('Live panel collapses independently and clears stale queue info',async()=>{
   assert.ok(dom.details.hidden);
   assert.equal(dom['#title'].textContent,'');
 });
+
+test('paired Lyrics requests each occurrence once, binds versions and stops after close',async()=>{
+  const make = () => ({...node(),focus(){},style:{},classList:{toggle(){}}});
+  const trigger=make(), body=make(), submitted=[];
+  const context={document:{body,getElementById:()=>trigger,createElement:make},performance,
+    cancelAnimationFrame(){},requestAnimationFrame(){return 1;}};
+  vm.runInNewContext(fs.readFileSync(new URL('../web/player/listening-lyrics.js',import.meta.url),'utf8'),context);
+  const panel=context.MarianaListeningLyrics.mount({paired:true,request:(...args)=>submitted.push(args)});
+  const track={occurrence:'first'};
+  panel.update(null,track);
+  assert.equal(submitted.length,0);
+  trigger.onclick();
+  panel.update(null,track);
+  panel.update(null,track);
+  assert.deepEqual(submitted,[['lyrics current','first',undefined]]);
+  const state={ticket:18,state:'timed',active:{text:'Sing'},matches:[{title:'Alternate'}]};
+  panel.update(state,track);
+  const box=body.children[0];
+  assert.equal(box.children[1].textContent,'Sing');
+  box.children.at(-1).children[0].onclick();
+  assert.deepEqual(submitted.at(-1),['lyrics pick 1','first',18]);
+  panel.update(null,{occurrence:'second'});
+  assert.deepEqual(submitted.at(-1),['lyrics current','second',undefined]);
+  panel.allow(false);
+  panel.update(null,{occurrence:'third'});
+  assert.equal(submitted.length,3);
+  assert.equal(panel.opened(),false);
+  assert.equal(trigger.hidden,true);
+});

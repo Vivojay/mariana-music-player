@@ -6,18 +6,22 @@
     if (!Number.isFinite(state.position_seconds)) return 0;
     const rate = Number.isFinite(state.playback_rate) && state.playback_rate > 0 ? state.playback_rate : 1;
     const active = ['playing', 'crossfading'].includes(state.state);
-    const elapsed = active ? Math.min(1.35, Math.max(0, elapsedSeconds)) * rate : 0;
+    const elapsed = active && Number.isFinite(elapsedSeconds) ? Math.min(1.35, Math.max(0, elapsedSeconds)) * rate : 0;
     const bound = state.region?.active ? state.region.end_seconds : state.duration_seconds;
     return Math.max(0, Math.min(Number.isFinite(bound) ? bound : Infinity, state.position_seconds + elapsed));
   }
 
   function pictureClock(data, currentTime, roundTripSeconds) {
     const rate = Number.isFinite(data.rate) ? Math.max(.25, Math.min(4, data.rate)) : 1;
-    const latency = data.playing ? Math.min(.15, Math.max(0, roundTripSeconds / 2)) : 0;
+    const latency = data.playing && Number.isFinite(roundTripSeconds) ? Math.min(.15, Math.max(0, roundTripSeconds / 2)) : 0;
+    if (![data.position, data.offset].every(Number.isFinite) || data.offset < 0 ||
+        (data.end != null && (!Number.isFinite(data.end) || data.end <= data.offset))) {
+      throw Error('Invalid video window')
+    }
     const end = Number.isFinite(data.end) ? data.end - data.offset : Infinity;
     const seconds = Math.max(0, Math.min(end, data.position - data.offset + latency * rate));
     const drift = seconds - currentTime;
-    const seek = Math.abs(drift) > (data.playing ? .2 : .02);
+    const seek = !Number.isFinite(currentTime) || Math.abs(drift) > (data.playing ? .2 : .02);
     const trim = !data.playing || seek || Math.abs(drift) < .04 ? 0 : Math.min(.03, Math.max(-.03, drift / 3));
     return {seconds, seek, rate: Math.min(4, Math.max(.25, rate + trim))};
   }

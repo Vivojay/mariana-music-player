@@ -1,6 +1,8 @@
 # Mariana Command Help
 
-[Search order, recurring mixes and the non-interactive CLI and Python API](docs/DISCOVERY_TOOLS.md)
+[Search order, recurring mixes, batch commands and the Python API](docs/DISCOVERY_TOOLS.md) · [Control Mariana from another device](docs/PUBLIC_WEB_SESSION.md) · [Listen without controls](docs/LIVE_AND_DISCOVERY.md)
+
+Use `web session --public` and approve your own phone with `web approve CODE all`. Tap **Lyrics** to request lyrics or enter `/ys "Daft Punk" 5` to choose a video on that device. For listeners use `live start --info Evening`. Layer effects with `fx add` after the first preset. Use `live fx on` to follow the rack.
 
 [Live Rooms, Discover, automatic microphone ducking and quick capture](docs/LIVE_AND_DISCOVERY.md)
 

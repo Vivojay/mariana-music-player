@@ -42,7 +42,26 @@
   const approval = byId('native-approval'), sessionTime = byId('native-session-time');
   const browserNotice = byId('native-browser-notice'), revoke = byId('native-revoke');
   const commands = [...document.querySelectorAll('#native-transport button, #paired-accounts button'), ...byId('native-command').querySelectorAll('input,button')];
-  const lyricView = globalThis.MarianaListeningLyrics?.mount({paired:true});
+  const lyricView = globalThis.MarianaListeningLyrics?.mount({paired:true,
+    request:(command,occurrence,lyricsTicket) => submitJob('command',{command,occurrence,lyricsTicket})});
+  const videos = byId('native-videos');
+  function offerVideos(rows) {
+    if (!videos?.showModal) return;
+    if (videos.open) videos.close();
+    const list = videos.querySelector('ol');
+    list.replaceChildren();
+    if (!rows?.length) return;
+    const queue = rows[0].command.startsWith('queue ');
+    videos.querySelector('h2').textContent = queue ? 'Add to queue' : 'Play a video';
+    for (const row of rows) {
+      const item = document.createElement('li'), button = document.createElement('button');
+      button.textContent = row.title;
+      button.onclick = () => { videos.close(); void send(row.command); };
+      item.append(button);
+      list.append(item);
+    }
+    videos.showModal();
+  }
   const consoleView = globalThis.MarianaPairedConsole?.mount(byId('native-console'));
   const flow = globalThis.MarianaPairedFlow?.mount({byId, send:sendControl, clock,
     coverRequest:key => api('current-image',token,{key}), streamRequest:data => api('stream-times',token,data)});
@@ -148,6 +167,7 @@
   function finish(message) {
     explore?.enable(false);
     lyricView?.allow(false);
+    offerVideos(null);
     historyAllowed=false; historyRequest++;
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
@@ -198,9 +218,18 @@
     for (const control of byId('native-library-results').querySelectorAll('button')) control.disabled = locked;
     byId('native-find-similar').disabled = locked || byId('native-find-similar').hidden;
   }
-  let historyAllowed=false, historyRequest=0;
+  let historyAllowed=false, historyRequest=0, tabRecall=true;
   async function pairedHistory(action, quiet=false) {
     const auth=token, id=++historyRequest;
+    if (publicLink) {
+      if (action==='clear' || action==='off') assist.forget();
+      if (action==='off') tabRecall=false;
+      if (action==='on' || action==='searches') tabRecall=true;
+      if (!quiet) showPending(action==='clear' ? 'Tab history cleared.' : tabRecall ?
+        'Suggestions use this tab only. Use recall clear to forget them or recall off to stop.' :
+        'Tab recall is off. Use recall on to resume.');
+      return;
+    }
     if (!historyAllowed) {
       if (action==='clear') assist.forget();
       showPending(action==='clear' ? 'Tab history cleared.' :
@@ -370,6 +399,8 @@
       if (lastJob !== job.id) {
         if (job.ok === false) showError(job.output,job.details);
         explore?.job(job);
+        if (job.videos && job.ok !== false) offerVideos(job.videos);
+        if (job.command === 'lyrics hide') lyricView?.toggle(false);
         if (consoleView) consoleView.appendJob(job);
         else {
           output.textContent = (output.textContent + '\n› ' + job.command + '\n' + job.output).trimStart().slice(-64000);
@@ -389,6 +420,7 @@
     }
   }
   let studioCleanup, pictureKey, pictureURL, pictureTask, pictureRevision, pictureGeneration = 0;
+  let retriedPicture = null;
   let pictureDeadline = 0;
   function showCue(text) {
     const caption = byId('picture-caption');
@@ -522,7 +554,7 @@
       video.pause(); video.removeAttribute('src'); video.load();
     }
     if (pictureURL) URL.revokeObjectURL(pictureURL);
-    pictureURL = pictureKey = null;
+    pictureURL = pictureKey = retriedPicture = null;
     if (byId('picture-output')) byId('picture-output').hidden = true;
   }
   function resetStudio() {
@@ -557,20 +589,31 @@
         return false;
       }
       if (!ready(data)) return;
-      const newWindow = pictureKey !== data.ticket;
+      // A browser decoder failure is sticky for the current blob. Reacquire
+      // the same ticket once, without resubmitting a playback command.
+      if (retriedPicture !== data.ticket) retriedPicture = null;
+      const failed = pictureKey === data.ticket && Boolean(video.error);
+      if (failed && retriedPicture === data.ticket) {
+        suspendPicture(video);
+        note.textContent = 'Video decoding failed. Reopen video or try another recording.';
+        return;
+      }
+      const newWindow = pictureKey !== data.ticket || failed;
       if (newWindow) {
         suspendPicture(video);
         note.textContent = 'Synchronizing with host…';
         const ticket = data.ticket;
         const blob = await api('video-window',auth,{ticket},signal);
         if (!valid()) return;
-        if (blob.type !== 'video/mp4') throw Error('Unexpected picture format');
+        if (blob.type !== 'video/mp4' || blob.size === 0) throw Error('Unexpected picture format');
         // A seek or pause can land during the download. Recheck before showing any frame.
         sent = performance.now();
         data = await api('video-window',auth,{},signal);
         if (!valid() || !ready(data) || data.ticket !== ticket) return;
+        const replacement = URL.createObjectURL(blob);
+        if (failed) retriedPicture = ticket;
         if (pictureURL) URL.revokeObjectURL(pictureURL);
-        pictureKey=data.ticket; pictureURL=URL.createObjectURL(blob);
+        pictureKey=data.ticket; pictureURL=replacement;
         video.muted=true; video.src=pictureURL;
       }
       updatePictureControls(data.controls, video);
@@ -591,7 +634,11 @@
         }).finally(() => { if (playAttempt === attempt) playAttempt = null; });
       }
     } catch {
-      if (valid()) { suspendPicture(video); note.textContent='Picture unavailable. Reopen for the current track.'; }
+      if (valid()) {
+        dropPicture();
+        byId('picture-output').hidden = false;
+        note.textContent='Picture unavailable. Reopen for the current track.';
+      }
     } finally { if (pictureTask === task) pictureTask=null; }
   }
   let lastServiceRevision;
@@ -611,7 +658,7 @@
           return api('studio/v1/'+name,auth);
         });
     }
-    if (result.picture) {
+    if (result.picture && !document.hidden) {
       // Two browser opens can land between state polls, even for the same recording.
       if (pictureRevision != null && result.pictureRevision !== pictureRevision) dropPicture();
       pictureRevision = result.pictureRevision;
@@ -620,6 +667,11 @@
   }
   if(byId('picture-open')) byId('picture-open').onclick=()=>send('video open',true);
   if(byId('picture-close')) byId('picture-close').onclick=()=>send('video close',true);
+  // A background tab may suspend polls and playback promises. Retire the
+  // old blob and captions now. Only a fresh authenticated poll may reopen it.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) dropPicture();
+  });
   window.addEventListener('pagehide',resetStudio);
   let pollVersion = 0, submitting = false, expectedId = null, pendingControl = null;
   let pictureRetries = 0, resumePicture = null;
@@ -646,7 +698,7 @@
       if (policy === policyVersion && !revoking) {
         drawSession(result.session);
         if (version === pollVersion) updateStudio(result, auth);
-        if (version === pollVersion) lyricView?.update(result.lyrics, result.playback);
+        if (version === pollVersion && (!busy || result.lyrics)) lyricView?.update(result.lyrics, result.playback);
       }
       receiveBrowserAction(result.browserAction, auth);
       timer = setTimeout(poll, busy ? 220 : 450);
@@ -691,8 +743,10 @@
     if (!token || busy || !command.trim()) return;
     try {
       await submitJob('command', {command, libraryKey, collectionAction, remember:typed && historyAllowed});
-      if (remember) assist.remember(command);
+      if (remember && tabRecall) assist.remember(command);
       if (editor.value.trim() === command) editor.value = '';
+      if (/^(?:lyrics|lyr)(?: (?:current|search|pick)\b|$)/i.test(command) && capabilities.library && allowed('library'))
+        lyricView?.toggle(true);
     } catch (error) { showPending(error.message); }
   }
   async function sendControl(payload) {
@@ -704,6 +758,8 @@
     tool.onclick = () => {
       showPanel('commands');
       editor.value = tool.dataset.nativeDraft;
+      const hole = editor.value.indexOf('""');
+      if (hole >= 0) editor.setSelectionRange(hole+1,hole+1);
       editor.dispatchEvent(new Event('input', {bubbles:true}));
       editor.focus();
     };
@@ -723,7 +779,7 @@
     }
     if (explore?.command(line.trim())) {
       assist.dismiss();
-      assist.remember(line);
+      if (tabRecall) assist.remember(line);
       editor.value = '';
       if (document.body.dataset.mode === 'flow') showPanel('discover');
       else byId('catalogue-console').open = true;
@@ -732,7 +788,7 @@
     const query = globalThis.MarianaLibraryView.findQuery(line);
     if (query !== null && capabilities.library) {
       assist.dismiss();
-      assist.remember(line);
+      if (tabRecall) assist.remember(line);
       editor.value = '';
       setView('flow');
       showPanel('library', true);
@@ -859,6 +915,9 @@
         }
         if (!result.token || !Array.isArray(result.rights)) throw Error('Request a new invitation.');
         byId('paired-accounts').hidden = true;
+        for (const button of document.querySelectorAll('[data-requires]')) {
+          button.hidden = !button.dataset.requires.split(' ').every(right => result.rights.includes(right));
+        }
         byId('picture-open').hidden = !result.rights.includes('video');
         byId('studio-capture').hidden = byId('compact-capture').hidden = !result.rights.includes('clips');
       } else {

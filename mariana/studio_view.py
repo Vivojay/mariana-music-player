@@ -159,47 +159,57 @@ def _public_mixer(snapshot, decks):
     return mixer
 
 
+class _DeckRead(threading.Event):
+    """One bounded request, shared by the host and any overlapping controller reads."""
+
+    def __init__(self, generation):
+        super().__init__()
+        self.generation = generation
+        self.snapshot: dict = {"decks": []}
+        self.completed = 0.0
+
+
 class _DeckProbe:
     """Bound waits on both surfaces and share one socket probe across overlapping polls."""
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.ready: threading.Event | None = None
-        self.generation: threading.Thread | None = None
-        self.completed = 0.0
-        self.snapshot: dict = {"decks": []}
+        self.ready: _DeckRead | None = None
 
-    def _poll(self, ready):
+    def _poll(self, ready: _DeckRead):
         try:
             source = state()
             decks = _public_decks(source)
             snapshot: dict = {"decks": decks}
             if decks and (mixer := _public_mixer(source, decks)):
                 snapshot["mixer"] = mixer
-        except (ValueError, OSError, OverflowError, TypeError, KeyError, RecursionError):
-            snapshot = {"decks": []}
-        with self.lock:
-            self.snapshot = snapshot
-            self.completed = monotonic()
-            ready.set()
+            ready.snapshot = snapshot
+        except (ValueError, OSError, OverflowError, TypeError, KeyError, RecursionError, AttributeError):
+            # No private bridge details in an unavailable view.
+            pass
+        finally:
+            with self.lock:
+                ready.completed = monotonic()
+                ready.set()
 
     def read(self, generation, wait=0.04):
         with self.lock:
             ready = self.ready
             if ready is None or ready.is_set():
                 # A previously slow reply can be collected on the next two-second UI tick.
-                if ready and self.generation is generation and monotonic() - self.completed <= 2.5:
+                if ready and ready.generation is generation and monotonic() - ready.completed <= 2.5:
                     self.ready = None
-                    return self.snapshot
-                ready = threading.Event()
+                    return ready.snapshot
+                ready = _DeckRead(generation)
+                worker = threading.Thread(target=self._poll, args=(ready,), daemon=True, name="mixxx-view")
+                worker.start()
                 self.ready = ready
-                self.generation = generation
-                threading.Thread(target=self._poll, args=(ready,), daemon=True, name="mixxx-view").start()
-        if ready.wait(wait):
+        if ready.generation is generation and ready.wait(wait):
             with self.lock:
-                if self.ready is ready and self.generation is generation:
+                if self.ready is ready:
                     self.ready = None
-                    return self.snapshot
+                # Other waiters already own a reference to this exact read.
+                return ready.snapshot
         return None
 
 

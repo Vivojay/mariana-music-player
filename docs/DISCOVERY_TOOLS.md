@@ -72,3 +72,19 @@ with api.Client() as player:
 `python -m mariana --stdio` reads one JSON object per line, for example `{"command":"queue list"}`. Keep stdin open for a sequence. Each client owns an independent player process, audio and rack. It shares the selected profile's saved data. Closing the pipe ends that process. Use one writer per client. No network API or authentication listener is created. Use a trusted caller. Never accept raw commands from a public webpage.
 
 Session commands include playback, queue changes, seeking, speaker volume, local room previews and rack changes. Use the interactive terminal for installs, account setup, public links, device approvals and any confirmation. A one-shot invocation can run an individual local mix job. Provider refreshes need the running host. To control an existing player from a phone see [public web sessions](PUBLIC_WEB_SESSION.md). For read-only listening see [Live Rooms](LIVE_AND_DISCOVERY.md).
+
+## Run a sequence from PowerShell
+
+Run the following from the project directory after closing any other process editing this profile.
+
+```powershell
+@(
+    'count'
+    'f simar'
+    'f simar --sort rating --desc 5'
+    'schedule status'
+    'recommend daily'
+) | .\.venv\Scripts\python.exe -m mariana --batch --json
+```
+
+Each nonblank input line is one command in a single private player. JSON mode includes the input line number. A reported failure ends the batch with exit 2. Earlier commands remain applied. The JSON lines worker also supports `Client.execute_many(["count", "schedule status"])`. Use `stop_on_error=False` to keep processing after a failed result. Interactive confirmations and account operations stay in the host. Run `python -m mariana --json commands` to see the available command families.

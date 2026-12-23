@@ -290,12 +290,15 @@
       }
       const target = link('Open '+match[1]+' in YouTube Music','https://music.youtube.com/watch?v='+match[1]);
       result.append(target,button('Discard',()=>{reset(); input.value=''; input.focus();}));
+      if (location.hostname === 'app.mariana.invalid') {
+        result.append(link('Open '+match[1]+' in YouTube','https://www.youtube.com/watch?v='+match[1]));
+      }
       target.focus();
     }
     field.append(label,button('Prepare recording link',prepare));
     const form = element('details');
     form.append(element('summary','Listen in YouTube Music'),
-      element('p','Only the video ID is sent when you tap Open. Sign in and play in the external app or browser. Mariana receives no session or playback result.'),
+      element('p','Choose a destination to open this recording. Sign in and play there. Mariana receives no session or playback result.'),
       field,result);
     detail.append(form);
     recordingForm = id => {
@@ -324,8 +327,9 @@
     const actions = element('div'); actions.className = 'account-actions'; detail.append(actions);
     const androidYouTube = id === 'youtube' && location.hostname === 'app.mariana.invalid';
     if (androidYouTube) {
-      status.textContent = 'Sign in outside Mariana. Your account stays in YouTube Music or the browser. This does not connect Mariana playback.';
-      actions.append(link('Open YouTube Music to sign in',definition.site));
+      status.textContent = 'Sign in outside Mariana. Your session stays in YouTube, YouTube Music or your browser. Return here to choose a recording.';
+      actions.append(link('Open YouTube Music to sign in',definition.site),
+        link('Open YouTube to sign in','https://www.youtube.com/'));
     }
     if (row?.pending) {
       pollSignIn(id);

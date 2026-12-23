@@ -99,6 +99,18 @@ class Client:
             raise RuntimeError("Mariana did not return a result.")
         return json.loads(result)
 
+    def execute_many(self, lines, *, stop_on_error=True):
+        """Run dependent commands against the same player, preserving individual results."""
+        if isinstance(lines, (str, bytes)):
+            raise TypeError("Pass a sequence of command lines.")
+        results = []
+        for line in lines:
+            result = self.execute(line)
+            results.append(result)
+            if stop_on_error and not result["ok"]:
+                break
+        return results
+
     def close(self):
         if self.worker.stdin:
             self.worker.stdin.close()

@@ -13,6 +13,7 @@ import wave
 from bisect import bisect_right
 from contextlib import suppress
 from datetime import datetime
+from functools import lru_cache
 from html import escape
 from pathlib import Path
 from uuid import uuid4
@@ -45,7 +46,13 @@ def microphone():
         raise ValueError("Microphone recording needs sounddevice and PortAudio. See docs/LIVE_SPEECH.md.") from error
 
 
-def local_recognizer(path):
+@lru_cache(maxsize=1)
+def _command_model(factory, path):
+    # Only the acoustic model survives a take. A decoder must never be reused.
+    return factory(path)
+
+
+def local_recognizer(path, *, commands=False):
     setting = path or os.environ.get("MARIANA_VOSK_MODEL")
     if not setting or not Path(setting).expanduser().is_dir():
         raise ValueError("Choose an extracted Vosk model directory with speech start MODEL_DIRECTORY.")
@@ -54,7 +61,24 @@ def local_recognizer(path):
     except (ImportError, OSError) as error:
         raise ValueError("Offline transcription requires the optional vosk package. See docs/LIVE_SPEECH.md.") from error
     try:
-        engine = KaldiRecognizer(Model(str(Path(setting).expanduser())), RATE)
+        location = str(Path(setting).expanduser().resolve())
+        if commands:
+            from .voice_actions import PHRASES
+
+            model = _command_model(Model, location)
+            vocabulary = [*PHRASES, "please", "mariana", "jarvis", "hey", "[unk]"]
+            # Vosk silently drops unknown words, which can turn a phrase into another action.
+            # Exclude an entire phrase if its dictionary entry is incomplete.
+            lookup = getattr(model, "vosk_model_find_word", None)
+            if callable(lookup):
+                tokens = {word for phrase in vocabulary for word in phrase.split()}
+                known = {word for word in tokens if word == "[unk]" or lookup(word) >= 0}
+                vocabulary = [p for p in vocabulary if all(w in known for w in p.split())]
+            if len(vocabulary) < 2:
+                raise ValueError("No matching Vosk command vocabulary.")
+            engine = KaldiRecognizer(model, RATE, json.dumps(vocabulary))
+        else:
+            engine = KaldiRecognizer(Model(location), RATE)
         engine.SetWords(True)
         return engine
     except Exception as error:
@@ -205,11 +229,14 @@ class SpeechCapture:
         self.lock = threading.RLock()
         self.take = None
 
-    def start(self, transcribe=False, model=None, *, max_frames=None, cancelled=None, temporary=False):
+    def start(self, transcribe=False, model=None, *, max_frames=None, cancelled=None, temporary=False, commands=False):
         with self.lock:
             if self.take and not self.take.done.is_set():
                 raise ValueError("The microphone is already in use. Use speech stop first.")
-            engine = self.model_factory(model) if transcribe else None
+            if commands and transcribe and self.model_factory is local_recognizer:
+                engine = local_recognizer(model, commands=True)
+            else:
+                engine = self.model_factory(model) if transcribe else None
             if cancelled is not None and cancelled.is_set():
                 raise ValueError("Voice action cancelled.")
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)

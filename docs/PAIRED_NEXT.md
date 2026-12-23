@@ -11,7 +11,7 @@ Neither route probes a device, checks private configuration, opens the microphon
 
 ## Audio reference services
 
-The approved session exposes up to 32 read-only v1 routes and 39 Studio paths in total. POST an empty JSON object to either route with the existing session grant. The two routes are independent of playback controls and can be denied separately at the native prompt.
+The approved session exposes up to 39 read-only v1 routes and 46 Studio paths in total. POST an empty JSON object to either route with the existing session grant. The two routes are independent of playback controls and can be denied separately at the native prompt.
 
 | Endpoint | Fixed projection | Example revocation |
 | --- | --- | --- |
@@ -135,7 +135,7 @@ For offline station and programme metadata, select **catalogue**. For built-in s
 
 All successful v1 responses include `version: 1`. The schema's `responseFields` map keeps the original field-name lists. Use `responses["/api/studio/v1/chapters"]`, for example, to validate the complete reply, including nested segment objects. Playback projections omit media IDs, titles, paths, URLs and tokens. Unavailable numbers and mute state are null. Undeclared advisory labels are `unknown`. Live streams omit finite duration and cannot be sought. The transport picture flag includes preparation. Only the separate video-window route delivers media bytes.
 
-The 32 v1 adapters share a limit of 12 requests per one-second window. Back off one second on HTTP 429. On 409 refresh playback state before retrying. A 403 means access is missing or has changed. On 410 discard pending responses. All adapters expose allowlisted data and accept no user-selected code, URLs or file paths.
+The 39 v1 adapters share a limit of 12 requests per one-second window. Back off one second on HTTP 429. On 409 refresh playback state before retrying. A 403 means access is missing or has changed. On 410 discard pending responses. All adapters expose allowlisted data and accept no user-selected code, URLs or file paths.
 
 ## Offline regression checks
 
@@ -145,3 +145,7 @@ From the repository root with project dependencies installed, run the focused te
 python -m pytest -q tests/test_studio_monitor.py tests/test_studio_services.py tests/test_studio_paired_approval.py tests/test_studio_paired_boundaries.py tests/test_studio_paired_video.py tests/test_paired_picture_controls.py
 node --test tests/web_studio_desk.test.mjs tests/web_paired_picture.test.mjs tests/web_paired_flow.test.mjs tests/web_paired_console.test.mjs
 ```
+
+### Controller services added in December
+
+See [current Studio paths](EIGHT_TASKS.md) for clip formats, discovery options, listening totals and windows, caption availability, Mixxx levels and routing. Query the schema from the same session after an access change. A public device needs `library studio` for Studio projections. Video requests separately require `library video`. Use `web to 1 services deny listening-summary` and `web to 1 services deny listening-periods` on the host for the indicated device.

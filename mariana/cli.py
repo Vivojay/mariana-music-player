@@ -19,11 +19,14 @@ from .commands import SearchAction, SearchScope, is_search_command, normalize_co
 # should run in a worker that exits as soon as it has written a single result.
 _FINITE = {
     "album": "list show search tracks versions",
-    "artist": "list search following status",
+    "artist": "help list search emerging discover news releases tracks inbox",
     "blocked": "",
     "catalog": "list status search",
     "chapters": "list",
+    "count": "",
+    "recent": "",
     "duck": "help",
+    "clip": "help",
     "explore": "*",
     "favorites": "",
     "fav": "list",
@@ -31,7 +34,7 @@ _FINITE = {
     "help": "*",
     "hist": "",
     "history": "list",
-    "home": "full status search details",
+    "home": "full status search details sources",
     "library": "status list info roots",
     "live": "help",
     "ls": "*",
@@ -55,14 +58,18 @@ _ACTIVE = {
     "play": "*", "pause": "", "resume": "", "p": "", "stop": "", "now": "", "progress": "",
     "next": "*", "prev": "*", ".next": "*", ".prev": "*", "..": "", "restart": "",
     "seek": "*", "volume": "*", "m": "", "m?": "", "mute": "", "unmute": "",
-    "speed": "*", "crossfade": "*", "eq": "status preset presets set off",
+    "speed": "*", "crossfade": "*", "eq": "status preset band preamp deesser reset on off",
     "queue": "add insert move remove jump next previous order repeat",
-    "playlist": "play queue", "album": "play queue", "rating": "*",
-    "lyrics": "status", "clip": "last start save snap clear range",
-    "fx": "status preset add bypass move remove set tune meters off",
+    "playlist": "play queue create rename add history", "album": "play queue", "rating": "*",
+    "artist": "follow unfollow read refresh", "fav": "!",
+    "captions": "tracks auto on off select offset shift clear",
+    "avsync": "reset shift status", "video": "status filter",
+    "soundbank": "play",
+    "lyrics": "current status hide search pick offset", "clip": "status last start end save snap clear range link",
+    "fx": "status preset add bypass move remove set tune meters off save load pulse",
     "duck": "status on off", "live": "status local stop info fx",
     "recommend": "related autofill", "recommendations": "related autofill",
-    "home": "refresh pick versions play queue", "sleep": "status cancel",
+    "home": "refresh pick picks choices versions play queue cancel", "sleep": "*",
 }
 _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -81,7 +88,7 @@ def _check(words, persistent):
         for group in ([_FINITE, _ACTIVE] if persistent else [_FINITE]):
             if head in group and (len(words) == 1 or group[head] == "*" or words[1].casefold() in group[head].split()):
                 return
-    raise ValueError("Use --stdio for session commands or the interactive host for other operations. See --help.")
+    raise ValueError("Use --batch or --stdio for session commands or the interactive host for other operations. See --help.")
 
 
 def _result(output="", data=None, error=""):
@@ -139,6 +146,8 @@ class Worker:
         if not host.FOCUS_MODE.allows_command(words):
             raise ValueError("Focus mode is active.")
         head = words[0].casefold()
+        if head == "lyrics" and len(words) == 1:
+            line = "lyrics current"
         if head == "schedule":
             if not self.persistent and len(words) == 2 and words[1].casefold() in ("on", "off"):
                 return _result(host.SCHEDULE.command(words[1:], start_worker=False))
@@ -202,22 +211,39 @@ def main(argv=None):
     parser.add_argument("--workspace")
     parser.add_argument("--json", action="store_true", help="print a single JSON response")
     parser.add_argument("--stdio", action="store_true", help='one {"command":"now"} request per line until EOF')
+    parser.add_argument("--batch", action="store_true", help="run plain command lines from stdin in order, stopping on error")
     parser.add_argument("--line", help="one complete REPL command, including its quoting")
     parser.add_argument("words", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
-    if sum((options.stdio, options.line is not None, bool(options.words))) != 1:
-        parser.error("Choose a command, --line or --stdio")
+    if sum((options.stdio, options.batch, options.line is not None, bool(options.words))) != 1:
+        parser.error("Choose a command, --line, --batch or --stdio")
     for name in ("profile", "workspace"):
         if value := getattr(options, name):
             os.environ["MARIANA_" + name.upper()] = value
     source, sink = sys.stdin, sys.stdout
-    worker = Worker(options.stdio)
+    worker = Worker(options.stdio or options.batch)
     # Keep command prompts and background messages out of the wire protocol.
     with (open(os.devnull, "w", encoding="utf-8") as quiet, contextlib.redirect_stdout(quiet),
           contextlib.ExitStack() as stack):
         sys.stdin = io.StringIO("")
         stack.callback(setattr, sys, "stdin", source)
         stack.callback(worker.close)
+        if options.batch:
+            for number, raw in enumerate(source, 1):
+                command = raw.strip()
+                if not command:
+                    continue
+                result = _respond(worker, command)
+                if options.json:
+                    print(json.dumps({"line": number, **result}), file=sink, flush=True)
+                else:
+                    if result["output"]:
+                        print(result["output"], file=sink, flush=True)
+                    if result["error"]:
+                        print(f"Line {number} failed. {result['error']}", file=sys.stderr)
+                if not result["ok"]:
+                    return 2
+            return 0
         if options.stdio:
             for request in source:
                 try:

@@ -6,11 +6,13 @@ import json
 import os
 import re
 import sqlite3
+import time
 from contextlib import closing
 from uuid import UUID
 
 from .artist_totals import (
     HistoryConflict,
+    PlayLimitExceeded,
     StaleSnapshot,
     ingest,
     merge_plays,
@@ -43,6 +45,32 @@ def _play_opt_in(profile):
     if any(not re.fullmatch("[0-9a-f]{32}", owner) for owner in entries):
         raise ValueError("Invalid play sync configuration")
     return profile in entries
+
+
+def _limit(name):
+    configured = os.environ.get(name)
+    if configured is None:
+        return None
+    if not re.fullmatch("[1-9][0-9]{0,8}", configured):
+        raise ValueError("Invalid play limit")
+    return int(configured)
+
+
+def _write_window(db, profile, budget):
+    """Share the write budget between workers and devices for one contributor."""
+    if budget is None:
+        return 0
+    now = int(time.time())
+    with db:
+        prepare(db)
+        db.execute("INSERT OR IGNORE INTO xp_window VALUES(?,?,0)", (profile, now))
+        start, count = db.execute("SELECT start,count FROM xp_window WHERE owner=?", (profile,)).fetchone()
+        if now < start or now >= start + 60:
+            start, count = now, 0
+        if count >= budget:
+            return start + 60 - now
+        db.execute("UPDATE xp_window SET start=?, count=? WHERE owner=?", (start, count + 1, profile))
+    return 0
 
 
 def _unique_object(pairs):
@@ -105,16 +133,31 @@ def application(environ, start_response):
                     return reply("400 Bad Request")
                 if environ.get("QUERY_STRING") or environ.get("HTTP_TRANSFER_ENCODING"):
                     return reply("400 Bad Request")
+                try:
+                    retry = _write_window(connection, profile, _limit("MARIANA_XP_WRITES_PER_MINUTE"))
+                    max_total = _limit("MARIANA_XP_MAX_TOTAL_SECONDS")
+                    max_credit = _limit("MARIANA_XP_MAX_CREDIT_SECONDS")
+                except ValueError:
+                    return reply("503 Service Unavailable")
+                if retry:
+                    return reply("429 Too Many Requests", extra=[("Retry-After", str(retry))])
                 payload = environ["wsgi.input"].read(size)
                 if len(payload) != size:
                     return reply("400 Bad Request")
                 data = json.loads(payload, object_pairs_hook=_unique_object)
                 if path == "/v3/plays":
-                    token = merge_plays(connection, profile, data, expected)
+                    try:
+                        max_plays = _limit("MARIANA_XP_MAX_PLAYS")
+                        max_seconds = _limit("MARIANA_XP_MAX_PLAY_SECONDS")
+                    except ValueError:
+                        return reply("503 Service Unavailable")
+                    token = merge_plays(connection, profile, data, expected,
+                                        max_plays=max_plays, max_play_seconds=max_seconds, max_total_seconds=max_total)
                     return reply("204 No Content", extra=[("ETag", f'"{token}"')])
                 if not isinstance(data, dict) or "profile" in data:
                     return reply("400 Bad Request")
-                ingest(connection, {**data, "profile": profile}, report=False, expected_revision=expected)
+                ingest(connection, {**data, "profile": profile}, report=False, expected_revision=expected,
+                       max_credit_seconds=max_credit)
                 return reply("204 No Content")
             if method == "GET" and path == "/v2/artists":
                 if (environ.get("QUERY_STRING") or environ.get("HTTP_TRANSFER_ENCODING")
@@ -137,6 +180,8 @@ def application(environ, start_response):
                 ).fetchone()
                 return reply("200 OK", {"artist": key, "seconds": row[0], "xp": row[0] // 60})
         return reply("404 Not Found")
+    except PlayLimitExceeded:
+        return reply("422 Unprocessable Entity", {"error": "Play limit exceeded"})
     except HistoryConflict:
         return reply("409 Conflict")
     except StaleSnapshot:
