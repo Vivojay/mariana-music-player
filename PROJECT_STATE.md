@@ -20,6 +20,8 @@ Detailed test evidence remains in
 
 ## Local development patch
 
+[Discovery tools](docs/DISCOVERY_TOOLS.md) covers indexed search, the local scripting interface and recurring discovery. [Command completion](docs/COMMAND_COMPLETION.md) describes search recall. [Live Rooms](docs/LIVE_AND_DISCOVERY.md) explains optional listener details and the FX bus. [Web sessions](docs/PUBLIC_WEB_SESSION.md) covers the separately approved controller. Verify with `python -m unittest discover -s tests -p test_discovery_tools.py` and `node --test tests/web_discovery_tools.test.mjs`. Phone playback, Windows audio hardware and public relay validation remain manual.
+
 The [studio follow-up](docs/STUDIO_NEXT.md) tracks browser library access, video, DJ, plug-ins, speech drafts and release work. The [Studio Workbench ledger](docs/STUDIO_WORKBENCH.md) describes the expansion and its verification against the dev-6 patch stack. The [release matrix](docs/PORTABLE_RELEASES.md) identifies portable artifacts and the remaining signed-release gates.
 
 ## Project overview

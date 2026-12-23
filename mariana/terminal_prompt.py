@@ -58,7 +58,8 @@ class _MenuCompletion(Completion):
 class CommandCompleter(Completer):
     """One editor behavior for CLI, Electron PTY and the TUI command line."""
 
-    def __init__(self, value_provider: ValueProvider | None = None):
+    def __init__(self, value_provider: ValueProvider | None = None, *, history=None):
+        self.history = history
         self.value_provider = value_provider
         self.offered_for: str | None = None
         self.declined_for: str | None = None
@@ -68,6 +69,10 @@ class CommandCompleter(Completer):
         if document.text == self.offered_for:
             return self.corrections
         choices = command_suggestions(document.text, document.cursor_position, value_provider=self.value_provider)
+        if self.history is not None:
+            recent = self.history.suggestions(document.text, document.cursor_position)
+            seen = {choice.apply(document.text)[0].casefold() for choice in choices}
+            choices = (*choices, *(c for c in recent if c.apply(document.text)[0].casefold() not in seen))
         return choices or command_corrections(document.text)
 
     def get_completions(self, document: Document, complete_event: CompleteEvent) -> Iterable[Completion]:
@@ -226,10 +231,11 @@ def command_key_bindings(completer: CommandCompleter) -> KeyBindings:
 
 class TerminalCommandReader:
     def __init__(self, *, input: Input | None = None, output: Output | None = None, value_provider=None) -> None:
-        completer = CommandCompleter(value_provider)
+        history = SessionHistory()
+        completer = CommandCompleter(value_provider, history=history)
         bindings = command_key_bindings(completer)
         self.session: PromptSession[str] = PromptSession(
-            completer=completer, key_bindings=bindings, history=SessionHistory(),
+            completer=completer, key_bindings=bindings, history=history,
             complete_while_typing=True, reserve_space_for_menu=4,
             style=COMMAND_COMPLETION_STYLE,
             bottom_toolbar=lambda: completer.notice(get_app().current_buffer.text),

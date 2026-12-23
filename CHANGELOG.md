@@ -2,6 +2,9 @@
 
 ## Unreleased platform work
 
+- Find now defaults to ascending index. Added sort flags, repeated query suggestions, a non-interactive CLI and Python client, and opt-in daily, weekly, trending and Home refreshes.
+- Live Rooms now follow the FX rack and offer read-only track details with host-controlled visibility. The existing Flow and Console session supports public invitations with per-device approval.
+
 - Strengthened the Electron command test to detect duplicate submissions and unexpected input while allowing xterm cursor-position replies.
 
 - Restored desktop command suggestions for the expanded 257-entry catalog. Flow uses installed fonts and system fallbacks so it can open offline without requesting two missing files. Added regression checks for the 512-entry limit, Tab completion, Enter submission, console layout and paired video fixtures on macOS.

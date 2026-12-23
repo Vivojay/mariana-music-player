@@ -13,6 +13,14 @@ The **ON AIR** badge is a reminder that speaker volume, mute and microphone duck
 
 The stream uses 128 kbps MP3. The host keeps the last ten 1.2-second blocks in memory. Each listener adds roughly 58 MB per hour of host upload, plus protocol overhead. The browser uses a little audio from adjacent blocks to decode each join and buffers 3.6 seconds before playback. Expect a few seconds of delay. If the network stalls for longer than the buffer, the player buffers again. Listeners may hear different moments of the same song. To collaborate on track choices, use the separate `jam` commands. Keep your `web session` invitation private. The commands `room`, `jam` and `broadcast` continue to work independently.
 
+### Show track details and hear effects
+
+Try `live local Demo` and expand **Media info**. The host clock can lead the buffered audio by several seconds. Live or unknown durations show elapsed time. Queue neighbours describe adjacent positions around the current occurrence. Shuffle, repeat or queue edits can change what plays next.
+
+Public rooms start with audio only. `live start --info Demo` shares the current title, artist, album, source, progress and up to one neighbouring title on each side. This can reveal local filenames for untagged songs. The relay and anyone with the link can read these fields. `live info on` and `live info off` change the current room. Previously viewed information cannot be recalled. `live local --private Demo` hides details in a preview. The listener can only tune in or stop their own audio.
+
+At the host enter `fx preset wide-stereo`, then `fx add level-trim`, then `fx status`. Each `fx preset` replaces the rack. Use `fx add` for each additional layer, up to four total. Compare `live fx off` and `live fx on` after a few buffered seconds. The room applies the active layers and Pulse on an independent encoder-side processor. Its delay buffers and Pulse timing start fresh. Monitor EQ, speaker mute, mic monitoring, isolated stems and speaker ducking stay local. If processing fails, `live status` reports the dry fallback. Heavy effects can cost extra CPU. The original broadcast and capture feeds are unchanged.
+
 ### Self-host the HTTPS endpoint
 
 If you already operate a public host with HTTPS, point a **dedicated** reverse proxy at the listener service on that same computer. For example, using Caddy with your own DNS name and reachable HTTPS port, a site block can be as short as

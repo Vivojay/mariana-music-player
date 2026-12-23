@@ -218,8 +218,8 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     bindings = KeyBindings()
     log = _Transcript()
     transcript = TextArea(read_only=True, scrollbar=True, focus_on_click=True, wrap_lines=True)
-    completer = CommandCompleter(value_provider)
     history = SessionHistory()
+    completer = CommandCompleter(value_provider, history=history)
     navigation = CommandRecall()
     editor = TextArea(multiline=False, height=1, wrap_lines=False, prompt=[("class:key", "  › ")],
                       history=history, completer=completer, style="class:panel")
@@ -595,6 +595,7 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
                 navigation.reset()
                 history = SessionHistory()
                 editor.buffer.history = history
+                completer.history = history
                 completer.offered_for = completer.declined_for = None
                 completer.corrections = ()
                 editor.buffer.reset()

@@ -11,6 +11,12 @@ Place the cursor on the word you want to finish. For example, enter `dj cro`, pr
 | Paired native browser | Start `web session` in Mariana and connect. The paired field requests native command syntax from the running player. Use **History** for this tab’s submitted commands. The running host reviews non-transport commands. |
 | Watch previews | The watch interfaces provide playback and practice controls. Their UI has no general Mariana command field. |
 
+## Repeated music searches
+
+After entering `f Simar Drive` and `find Simar Live`, type `f ima` or `f simra`. Tab can insert **Simar**. Review the edited line and press Enter to run it. A phrase needs two uses. Search terms and short phrases from ordinary music queries contribute. The native menu checks the end of a line and excludes sensitive commands, links and flag-bearing queries. Native terminals and the TUI use the current reader's recall. The browser command field learns from its own entries.
+
+By default, search counts live in the session. Use `recall searches` to retain plain searches with their counts in the chosen profile or portable browser. `recall on` returns to ordinary saved commands. `recall clear` clears recall. Paired browser tabs never import host terminal queries for suggestions. See [sorting and scripting](DISCOVERY_TOOLS.md).
+
 ## What the suggestions cover
 
 Commands are scoped to the player handling them. For example, the native command `dj mixxx` can launch a local application. The portable mixer offers its own output and export commands. The native engine combines the command catalog, alias table, additional literal paths, option metadata and parameterized command heads. The web build exports the portable routes. Both grammar files are packaged with the native executable.

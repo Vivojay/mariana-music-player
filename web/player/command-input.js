@@ -21,6 +21,52 @@
     input.setAttribute('role','combobox'); input.setAttribute('aria-autocomplete','list');
     input.setAttribute('aria-controls',list.id); input.setAttribute('aria-expanded','false');
     let rows=[], selected=-1, generation=0, wanted=false, cycling=null, composing=false, focused=false;
+    // Only this tab's own entries contribute. A paired host's recalled
+    // lines never enter the suggestion counts.
+    const repeats=new Map();
+    const musicQuery=/^(?:f|find|rfind|lfind|\/ys|artist search|lyrics search) +(.+)$/iu;
+    function parts(line) {
+      if(!safe(line,true)||line.includes('--')||line.includes('"'))return [];
+      const match=musicQuery.exec(line);
+      if(!match)return [];
+      const words=match[1].trim().split(/ +/);
+      if(words.length>16)return [];
+      if(words.length>1 && /^(f|find|lfind) /i.test(line) && /^\d+$/.test(words.at(-1)))words.pop();
+      const set=new Map();
+      for(const width of [1,2,3,words.length]){
+        for(let i=0;i+width<=words.length;i++){
+          const phrase=words.slice(i,i+width).join(' ');
+          if(phrase.length>=3 && !/^\d+$/.test(phrase))set.set(phrase.toLowerCase(),phrase);
+        }
+      }
+      return set;
+    }
+    function similar(left,right) {
+      if(left.length<4||Math.abs(left.length-right.length)>1)return false;
+      let i=0;
+      while(i<left.length && left[i]===right[i])i++;
+      if(left.length!==right.length)return left.length>right.length ?
+        left.slice(i+1)===right.slice(i) : left.slice(i)===right.slice(i+1);
+      return left.slice(i+1)===right.slice(i+1) ||
+        (left[i]===right[i+1] && left[i+1]===right[i] && left.slice(i+2)===right.slice(i+2));
+    }
+    function repeated(line,cursor) {
+      if(cursor!==line.length||!safe(line,true)||line.includes('--')||line.endsWith(' '))return [];
+      const part=musicQuery.exec(line)?.[1];
+      if(!part || part.length<2)return [];
+      const needle=part.toLowerCase(), tally=new Map();
+      for(const [entry,count] of repeats){
+        for(const [key,value] of parts(entry)){
+          if(key===needle)continue;
+          const rank=key.startsWith(needle)?0:key.includes(needle)?1:
+            key.split(' ').some(w=>similar(needle,w))?2:3;
+          if(rank<3)tally.set(key,{value,rank,uses:(tally.get(key)?.uses||0)+count});
+        }
+      }
+      return [...tally.values()].filter(row=>row.uses>=2)
+        .sort((a,b)=>a.rank-b.rank||b.uses-a.uses||a.value.length-b.value.length)
+        .slice(0,4).map(({value})=>({value,start:cursor-part.length,end:cursor,description:'Repeated search'}));
+    }
     let entries=[], offset=0, draft=null, historySearch=false, snapshot=[];
     let saved=[], mode='on', persistent=Boolean(historyKey), revision=0;
     function resetCursor() { offset=0; draft=null; snapshot=[]; }
@@ -36,17 +82,23 @@
         mode=data.mode || 'on';
         if (data.revision!==undefined && !Number.isSafeInteger(data.revision)) throw Error();
         if ((data.revision || 0)!==revision) {
-          revision=data.revision || 0; entries=[]; resetCursor(); dismiss();
+          revision=data.revision || 0; repeats.clear(); entries=[]; resetCursor(); dismiss();
         }
         saved=mode!=='off' && Array.isArray(data.lines) ?
           data.lines.slice(-limit).filter(line=>safe(line,mode==='searches')) : [];
+        if(mode==='searches' && Array.isArray(data.counts)){
+          saved.forEach((entry,i)=>{
+            if(musicQuery.test(entry) && Number.isSafeInteger(data.counts[i]) && data.counts[i]>0)
+              repeats.set(entry,Math.max(repeats.get(entry)||0,Math.min(data.counts[i],10000)));
+          });
+        }
         persistent=true;
       } catch { persistent=false; saved=[]; }
     }
     function write() {
       if (!historyKey) return;
       try {
-        localStorage.setItem(historyKey,JSON.stringify({mode,lines:saved,revision}));
+        localStorage.setItem(historyKey,JSON.stringify({mode,lines:saved,revision,counts:mode==='searches'?saved.map(s=>repeats.get(s)||0):[]}));
         persistent=true;
       } catch { persistent=false; }
     }
@@ -68,6 +120,11 @@
       resetCursor(); dismiss();
       if (!usable(line) || /^recall(?: |$)/i.test(line)) return;
       load();
+      if(musicQuery.test(line) && safe(line,true)){
+        const count=repeats.get(line)||0;
+        repeats.delete(line); repeats.set(line,count+1);
+        if(repeats.size>limit)repeats.delete(repeats.keys().next().value);
+      }
       entries=entries.filter(item=>item!==line);
       entries.push(line);
       if (entries.length>limit) entries.shift();
@@ -80,7 +137,7 @@
       // A paired tab receives only its dedicated approved history from Mariana.
       if (!historyKey && Array.isArray(lines)) saved=lines.slice(-limit).filter(usable);
     }
-    function forget() { saved=[]; entries=[]; resetCursor(); dismiss(); }
+    function forget() { repeats.clear(); saved=[]; entries=[]; resetCursor(); dismiss(); }
     function recall(delta) {
       if (offset && input.value!==snapshot[snapshot.length-offset]) resetCursor();
       if (!offset) {
@@ -151,6 +208,10 @@
       if (version!==generation || input.value!==line) return {stale:true,matches:[]};
       const valid=Array.isArray(matches) ? matches.filter(p=>p && typeof p.value==='string' && p.value.length &&
         Number.isInteger(p.start) && Number.isInteger(p.end) && p.start>=0 && p.end>=p.start && p.end<=line.length) : [];
+      if(!correctionsOnly){
+        const known=new Set(valid.map(p=>line.slice(0,p.start)+p.value+line.slice(p.end)));
+        valid.push(...repeated(line,cursor).filter(p=>!known.has(line.slice(0,p.start)+p.value)));
+      }
       return {stale:false,matches:valid.slice(0,40)};
     }
     async function refresh(force=false) {

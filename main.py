@@ -155,6 +155,7 @@ from mariana.focus_mode import (
     FocusStateStore,
     focus_environment,
 )
+from mariana.discovery_schedule import MIXES, DiscoverySchedule
 from mariana.commands import (
     DOWNLOAD_TYPOS,
     is_search_command,
@@ -1051,7 +1052,20 @@ BROADCASTER = IcecastBroadcaster.from_settings(
     credentials=CredentialStore(),
     on_update=lambda status: DESKTOP_CONTROL.emit('broadcast', status.to_dict()),
 )
-LIVE_ROOMS = LiveRooms(MEDIA_TOOLS.get('ffmpeg bin'))
+def _listener_details():
+    from mariana.room_mix import room_info
+    return room_info(vas.controller.snapshot(), DATABASE)
+
+
+def _listener_rack():
+    engine = vas.controller
+    return FX.layers, engine.equalizer.reset_serial, engine.pulse.target
+
+
+LIVE_ROOMS = LiveRooms(
+    MEDIA_TOOLS.get('ffmpeg bin'), projection=_listener_details,
+    source=_listener_rack,
+)
 vas.controller.add_program_sink(LIVE_ROOMS.offer)
 vas.controller.add_program_sink(BROADCASTER.offer)
 vas.controller.add_metadata_sink(BROADCASTER.metadata)
@@ -1440,53 +1454,73 @@ def audio_file_gen(Dir, ext):
                 yield os.path.join(root, filename)
 
 
-def reload_sounds(quick_load = True, full = False):
-    global _sound_files, _sound_files_names_only, _sound_files_names_enumerated, paths
-    global _FIND_LIBRARY_REVISION
+_LIBRARY_VIEW_LOCK = threading.RLock()
+_LIBRARY_SCAN_ID = None
+_LIBRARY_MEMBERS = ()
 
-    # NOTE: 'data/snd_files.json' is the relpath to the quick-loads file
 
-    lib_found = True
+def _publish_library(media, scan_id, *, fallback=(), background=False):
+    """Publish one ordered snapshot for search, playback and the default queue."""
+    global _sound_files, _sound_files_names_only, _sound_files_names_enumerated
+    global _FIND_LIBRARY_REVISION, _LIBRARY_SCAN_ID, _LIBRARY_MEMBERS
+    from mariana.queueing import DEFAULT_LIBRARY_ORIGIN
 
-    # Definition for quick-load
-    if quick_load:
-        indexed_paths = LIBRARY.paths()
-        if indexed_paths:
-            _sound_files = indexed_paths
-        elif SOUND_CACHE_PATH.is_file() and not RUNTIME_PATHS.library_file.is_file():
-            with SOUND_CACHE_PATH.open(encoding="utf-8") as fp:
-                _sound_files = json.load(fp)
+    members = tuple((item.stable_id, item.original_uri) for item in media)
+    files = [path for _, path in members] if members else list(fallback)
+    names = [os.path.splitext(os.path.basename(path))[0] for path in files]
+    numbered = list(enumerate(names, 1))
+    # A user-created queue or restored playlist has its own order.
+    changed = False
+    if not background or QUEUE.origin() == DEFAULT_LIBRARY_ORIGIN:
+        changed = QUEUE.sync_library_defaults(media)
+    _sound_files, _sound_files_names_only, _sound_files_names_enumerated = files, names, numbered
+    _LIBRARY_MEMBERS, _LIBRARY_SCAN_ID = members, scan_id
+    _FIND_LIBRARY_REVISION += 1
+    return changed
 
-        else: # Revert to full load (i.e. NOT resorting to quick_load becuase data/snd_files.json is unavailable)
-            quick_load = False
 
-    # Definition for full-load (non quick-load)
-    if not quick_load: # (This may be used either as the first-time load or as a fallback for a failed quick-load)
-        if RUNTIME_PATHS.library_file.is_file():
+def _refresh_scanned_library():
+    """Adopt a completed scan on a new listing, never in the middle of numbered playback."""
+    global _LIBRARY_SCAN_ID
+    completed = getattr(LIBRARY, 'completed_scan_id', None)
+    if not completed or completed == _LIBRARY_SCAN_ID or _SESSION_REPLAY_ACTIVE.is_set():
+        return
+    with _LIBRARY_VIEW_LOCK:
+        scan_id, media = LIBRARY.scanned_media(_LIBRARY_SCAN_ID, _LIBRARY_MEMBERS)
+        if media is None:
+            _LIBRARY_SCAN_ID = scan_id
+            return
+        changed = _publish_library(media, scan_id, background=True)
+    if changed:
+        _emit_queue_desktop_state()
+
+
+def reload_sounds(quick_load=True, full=False):
+    global paths
+    with _LIBRARY_VIEW_LOCK:
+        fallback = []
+        scan_id = LIBRARY.completed_scan_id
+        media = LIBRARY.media_refs() if quick_load else []
+        if quick_load and not media:
+            if SOUND_CACHE_PATH.is_file() and not RUNTIME_PATHS.library_file.is_file():
+                with SOUND_CACHE_PATH.open(encoding='utf-8') as fp:
+                    fallback = json.load(fp)
+            else:
+                quick_load = False
+        if not quick_load:
+            if not RUNTIME_PATHS.library_file.is_file():
+                SAY(visible=visible, log_message="Library file suddenly made unavailable",
+                    display_message="Library file suddenly vanished -_-", log_priority=2)
+                return
             LIBRARY.scan('full' if full else 'changed')
             paths = [root['path'] for root in LIBRARY.roots() if root['available']]
-            _sound_files = LIBRARY.paths()
-
+            scan_id = LIBRARY.completed_scan_id
+            media = LIBRARY.media_refs()
+        _publish_library(media, scan_id, fallback=fallback)
+        if not quick_load or FIRST_BOOT:
             with SOUND_CACHE_PATH.open('w', encoding='utf-8') as fp:
                 json.dump(_sound_files, fp)
 
-        else:
-            lib_found = False
-            SAY(visible=visible,
-                log_message="Library file suddenly made unavailable",
-                display_message="Library file suddenly vanished -_-",
-                log_priority=2)
-
-
-    if lib_found:
-        _sound_files_names_only = [os.path.splitext(os.path.split(i)[1])[0] for i in _sound_files]
-        _sound_files_names_enumerated = [(i+1, j) for i, j in enumerate(_sound_files_names_only)]
-        _FIND_LIBRARY_REVISION += 1
-        QUEUE.sync_library_defaults(LIBRARY.media_refs())
-
-        if FIRST_BOOT:
-            with SOUND_CACHE_PATH.open('w', encoding='utf-8') as fp:
-                json.dump(_sound_files, fp)
 
 reload_sounds(quick_load = not FIRST_BOOT) # First boot requires quick_load to be disabled,
                                            # other boots can do away with quick_loads :)
@@ -1554,6 +1588,9 @@ HOMEPAGE = HomepageService(
     image_cache=create_homepage_image_cache(RUNTIME_PATHS.state('cache', 'homepage')),
     on_update=lambda payload: _emit_discovery_event('homepage', payload),
 )
+
+SCHEDULE = DiscoverySchedule(DATABASE, RECOMMENDER, HOMEPAGE, lambda: FOCUS_MODE.allows_command(['home']))
+
 
 @lru_cache(maxsize=1)
 def _home_media_service():
@@ -2759,10 +2796,13 @@ def _step_queue_playback(operation, count=1):
 
 def queue_command(arguments):
     operation = arguments[0].lower() if arguments else 'list'
+    if operation in {'list', 'tree'}:
+        _refresh_scanned_library()
     if operation == 'list':
         values, search = _list_filter(arguments[1:])
         if values:
             raise QueueError('Usage: queue list [--filter text]')
+        current = QUEUE.current()
         rows = []
         for index, item in enumerate(QUEUE.items()):
             label = _media_display_label(item.media)
@@ -2771,7 +2811,7 @@ def queue_command(arguments):
             size, media_type = _media_listing_fields(item.media)
             rows.append((
                 index + 1,
-                '*' if QUEUE.current() and QUEUE.current().queue_id == item.queue_id else '',
+                '*' if current and current.queue_id == item.queue_id else '',
                 _active_media_marker(item.media),
                 item.priority,
                 _blocked_label(label, item.media),
@@ -4361,6 +4401,7 @@ def library_command(arguments):
             visible=visible,
         )
     elif operation == 'status':
+        _refresh_scanned_library()
         status = LIBRARY_SERVICE.status()
         files = status['files']
         service = status['service']
@@ -4369,6 +4410,7 @@ def library_command(arguments):
             f"profiler={'paused' if service['paused'] else 'running' if service['running'] else 'stopped'}",
             visible=visible,
         )
+        IPrint(f"Numbered library: {len(_sound_files)}", visible=visible)
         if readers := status.get('metadata_readers'):
             IPrint(
                 f"Library profiles this session · Mutagen only {readers['mutagen']} · FFprobe {readers['ffprobe']}",
@@ -5073,6 +5115,13 @@ def radio_command(arguments):
 
 def recommendation_command(arguments):
     operation = arguments[0].lower() if arguments else 'list'
+    if operation in MIXES:
+        if len(arguments) != 1:
+            raise ValueError('Use recommend daily, weekly or trending.')
+        rows = SCHEDULE.picks(operation, _sound_files)
+        IPrint(tbl(rows, headers=('#', 'Song'), tablefmt='plain') if rows else
+               f'No saved picks yet. Use schedule run {operation}. Trending needs recent plays.', visible=visible)
+        return rows
     snapshot_media = _preference_media(vas.controller.snapshot().media)
     recent = [Candidate(snapshot_media)] if snapshot_media else []
     if operation in {'list', 'show', 'related'}:
@@ -6007,36 +6056,36 @@ def _play_scoped_search_entry(entry, request):
 
 
 def _scoped_search_matches(request, entries):
-    if request.mode == SearchMode.FUZZY:
-        from mariana.search_rank import SearchDocument, rank_documents
+    from mariana.search_rank import SearchDocument
 
-        documents = (
-            SearchDocument(entry['position'], entry['search'], getattr(entry['media'], 'title', None) or '',
-                           getattr(entry['media'], 'artist', None) or '', getattr(entry['media'], 'album', None) or '')
-            for entry in entries
-        )
-        return rank_documents(documents, request.query, request.limit)
-    return search_rows(((entry['position'], entry['search']) for entry in entries), request)
+    documents = {
+        entry['position']: SearchDocument(
+            entry['position'], entry['search'], getattr(entry['media'], 'title', None) or entry['label'],
+            getattr(entry['media'], 'artist', None) or '', getattr(entry['media'], 'album', None) or '',
+        ) for entry in entries
+    }
+    return search_rows(((e['position'], e['search']) for e in entries), request, documents=documents)
 
 
 @lru_cache(maxsize=1)
-def _find_library_signals(_interval):
-    from mariana.search_rank import library_signals
+def _find_library_signals(database, revision, interval):
+    row = database.fetchone("SELECT COUNT(*), MAX(updated_at) FROM library_files WHERE state='available'")
+    return tuple(row) if row else ()
 
-    return library_signals(DATABASE)
+
+@lru_cache(maxsize=1)
+def _find_index(database, paths, revision, stamp):
+    from mariana.search_rank import LibrarySearch
+
+    return LibrarySearch(paths, database)
 
 
 def _find_library_matches(request):
-    if request.mode not in {SearchMode.ALL, SearchMode.FUZZY}:
+    if request.mode not in {SearchMode.ALL, SearchMode.FUZZY} and request.sort == 'index':
         return search_rows(_sound_files_names_enumerated, request)
-    from mariana.search_rank import SearchDocument, rank_documents
-
-    signals = _find_library_signals(int(time.monotonic()) // 15)
-    documents = (
-        SearchDocument(index, os.path.splitext(os.path.basename(path))[0], *signals.get(path, ()))
-        for index, path in enumerate(_sound_files, 1)
-    )
-    return rank_documents(documents, request.query, request.limit)
+    stamp = _find_library_signals(DATABASE, _FIND_LIBRARY_REVISION, int(time.monotonic()) // 15)
+    index = _find_index(DATABASE, tuple(_sound_files), _FIND_LIBRARY_REVISION, stamp)
+    return index.find(request)
 
 
 @lru_cache(maxsize=32)
@@ -6158,40 +6207,47 @@ def advanced_search_command(tokens):
         return _search_entertainment_catalogue(list(request.query), request.limit)
     if request.scope != SearchScope.LIBRARY:
         return _advanced_scoped_search(request)
-    results = _find_library_matches(request)
+    _refresh_scanned_library()
+    with _LIBRARY_VIEW_LOCK:
+        results = _find_library_matches(request)
+        files = _sound_files
     if not results:
         IPrint(colored.fg('hot_pink_1a') + '-- No results found --' + colored.attr('reset'), visible=visible)
         return []
-    navigation_entries = tuple(
-        NavigationEntry(
-            media=(media := _library_media(index)),
-            stable_id=media.stable_id,
-            position=index,
-            label=title,
-            source_scope=NavigationScope.LIBRARY,
-            occurrence_id=index,
-        )
-        for index, title in results
-    )
-    search_context = NavigationContext(
-        NavigationScope.RESULTS,
-        navigation_entries,
-        -1,
-        'library results',
-    )
-    _remember_navigation_context(search_context, search=True)
+    from mariana.search_rank import listing_records
+    indexed = listing_records(DATABASE, files, results)
+    entries = []
     marked_results = []
     for index, title in results:
-        media = _library_media(index)
-        size, media_type = _media_listing_fields(media)
-        marked_results.append((
-            index,
-            _active_media_marker(media),
-            _blocked_label(title, media),
-            *_preference_markers(media),
-            size,
-            media_type,
+        info = indexed.get(index)
+        if info:
+            tags = info['metadata']
+            media = MediaRef(
+                MediaSource.LOCAL, info['canonical_path'], stable_id=info['library_id'],
+                title=tags.get('title'), artist=tags.get('artist'), album=tags.get('album'),
+                duration=tags.get('duration'), provenance='library',
+            )
+        else:
+            media = _library_media(index)
+        entries.append(NavigationEntry(
+            media=media, stable_id=media.stable_id, position=index, label=title,
+            source_scope=NavigationScope.LIBRARY, occurrence_id=index,
         ))
+        if request.action != SearchAction.LIST:
+            continue
+        if info:
+            name = f'{title} [Blocked]' if info['blocked'] else title
+            markers = ('♥' if info['favorite'] else '', '★' * min(5, max(0, int(info['rating'] or 0))))
+            size = format_file_size(info['size'])
+            media_type = format_probed_media_type(info['metadata'].get('format'), info['metadata'].get('codec'))
+        else:
+            name = _blocked_label(title, media)
+            markers = _preference_markers(media)
+            size, media_type = _media_listing_fields(media)
+        marked_results.append((index, _active_media_marker(media), name, *markers, size, media_type))
+    navigation_entries = tuple(entries)
+    search_context = NavigationContext(NavigationScope.RESULTS, navigation_entries, -1, 'library results')
+    _remember_navigation_context(search_context, search=True)
     if request.action in {SearchAction.FIRST, SearchAction.INDEXED}:
         result_index = request.result_index or 1
         if len(results) < result_index:
@@ -8059,6 +8115,8 @@ def _print_home_summary(projection, *, startup=False):
         remaining = len(section['items']) - 1
         count = f' (+{remaining})' if remaining else ''
         IPrint(shorten(f'  {section["title"]}: {item["title"]}', width=76 - len(count)) + count, visible=visible)
+    if SCHEDULE.enabled():
+        IPrint('Your mixes · recommend daily · recommend weekly · recommend trending', visible=visible)
     IPrint('home full · all entries    home status · settings', visible=visible)
 
 
@@ -8307,6 +8365,7 @@ def _cached_local_library_rows(paths, _refresh_interval):
 
 
 def _local_library_rows():
+    _refresh_scanned_library()
     return _cached_local_library_rows(tuple(_sound_files), int(time.monotonic()) // 5)
 
 
@@ -8327,12 +8386,14 @@ def web_session_command(arguments):
     words = [value.casefold() for value in arguments]
     flags = [word for word in words if word.startswith('--')]
     route = [word for word in words if not word.startswith('--')]
+    public = '--public' in flags
     trusted = '--trust' in flags
     share_output = '--share-output' in flags
     if (route not in (['session'], ['session', 'flow'], ['session', 'console'])
-            or set(flags) - {'--trust', '--share-output'} or len(flags) != len(set(flags))
+            or (public and (trusted or share_output))
+            or set(flags) - {'--trust', '--share-output', '--public'} or len(flags) != len(set(flags))
             or (share_output and not trusted) or not words or words[0] != 'session'):
-        raise ValueError('Use web session [flow|console] [--trust [--share-output]]. '
+        raise ValueError('Use web session [flow|console] [--public | --trust [--share-output]]. '
                          'In the paired terminal, type web help for browser controls.')
     if not visible or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ValueError('Start web session at a visible, interactive Mariana prompt.')
@@ -8439,7 +8500,7 @@ def web_session_command(arguments):
             dispatch_local=lambda command: dispatch(command, native_terminal=True),
             value_provider=make_value_provider(sys.modules[__name__]),
             palette=lambda: resolved_theme(SETTINGS.get('appearance', {})),
-            view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output,
+            view=route[-1], library_path=library_path, trusted=trusted, share_output=share_output, public=public,
             homepage=lambda share: browser_homepage(HOMEPAGE, share, DISCOVERY),
             home_selection_id=lambda: DISCOVERY.snapshot().get('item_id'),
             homepage_image=HOMEPAGE.cached_image, homepage_media=_home_media, similarity=similarity,
@@ -8493,6 +8554,7 @@ def tui_command(arguments, *, direct=False):
     outer_busy = COMMAND_BUSY.is_set()
 
     def library_rows():
+        _refresh_scanned_library()
         return indexed_rows(DATABASE, _sound_files_names_only, _sound_files)
 
     def queue_rows():
@@ -9374,6 +9436,7 @@ def _desktop_find(payload, mutate=False):
     if type(offset) is not int or not 0 <= offset < 2**31:
         raise ValueError('Invalid result page.')
     if library:
+        _refresh_scanned_library()
         revision = globals().get('_FIND_LIBRARY_REVISION')
         matches = _desktop_ranked_library(request, revision if revision is not None else tuple(_sound_files),
                                           int(time.monotonic()) // 15)
@@ -9459,7 +9522,8 @@ def _apply_desktop_control_request(action: str, payload: dict[str, object]) -> d
         return {'ok': True}
     if action in {'find.page', 'find.action'}:
         try:
-            return _desktop_find(payload, action == 'find.action')
+            with _LIBRARY_VIEW_LOCK:
+                return _desktop_find(payload, action == 'find.action')
         except (OSError, ValueError, PlaybackError, QueueError, PlaylistError, SQLiteError) as error:
             return {'ok':False, 'error':str(error)}
     if action in {'history.page', 'history.play'}:
@@ -10644,6 +10708,7 @@ def exitplayer(sys_exit=False):
 
     IPrint(colored.fg('red')+'Exiting...'+colored.attr('reset'), visible=visible)
     DESKTOP_CONTROL.emit('shutdown-ack')
+    SCHEDULE.close()
     snapshot = vas.controller.snapshot()
     _disconnect_video_controller()
     _disconnect_online_audio()
@@ -12786,6 +12851,10 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             IPrint(_command_rejection(raw_command, str(error)), visible=visible)
         return None
 
+    if fx_words[:1] == ('web',) and '--public' in fx_words and not native_terminal:
+        IPrint('Start public web sessions at the native host prompt.', visible=visible)
+        return None
+
     if fx_words == ('live', 'stop') and native_terminal:
         IPrint(LIVE_ROOMS.command(['stop']), visible=visible)
         return None
@@ -12799,6 +12868,9 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
     if len(commandslist) == 2 and commandslist[0].casefold() == 'play' and commandslist[1].startswith('@'):
         commandslist = ['forward', 'play', commandslist[1]]
 
+    if commandslist and commandslist[0].casefold() == 'schedule' and not native_terminal:
+        IPrint('Manage the schedule at the host terminal.', visible=visible)
+        return None
     if commandslist and commandslist[0].casefold() == 'live':
         if not native_terminal:
             IPrint('Manage Live Rooms at the host terminal.', visible=visible)
@@ -12898,6 +12970,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             '.rating': lambda values: rating_command(values, play=True),
             'ratings': ratings_command,
             'session': session_command,
+            'schedule': lambda args: IPrint(SCHEDULE.command(args), visible=visible),
             'live': lambda args: IPrint(LIVE_ROOMS.command(args), visible=visible),
             'duck': lambda args: IPrint(vas.controller.mic_duck.command(args), visible=visible),
             'explore': lambda args: IPrint(
@@ -12977,6 +13050,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                 return False
 
         elif commandslist in (['all'], ['all*']):
+            _refresh_scanned_library()
             rescount = MAX_RESULT_COUNT
             results_enum = enumerate(
                 _sound_files_names_only if commandslist == ['all*'] else _sound_files_names_only[:rescount]
@@ -13004,6 +13078,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
 
         # TODO: Need to display files in n columns (Mostly 3 cols) depending upon terminal size (dynamically...)
         elif commandslist[0] in ['list', 'ls']:
+            _refresh_scanned_library()
 
             if len(_sound_files) != 0:
                 # TODO: Get values for `order_results` and `order_type` from SETTINGS
@@ -13148,6 +13223,10 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                     log_priority = 2)
 
         elif commandslist == ['last']:
+            _refresh_scanned_library()
+            if not _sound_files_names_enumerated:
+                IPrint('The library is empty.', visible=visible)
+                return True
             last_index, last_name = _sound_files_names_enumerated[-1]
             IPrint(
                 f">| {last_index} | {_blocked_label(last_name, _library_media(last_index))}",
@@ -13813,6 +13892,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
                         log_priority = 2)
 
         elif commandslist in [['count'], ['howmany'], ['total']]:
+            _refresh_scanned_library()
             IPrint(len(_sound_files_names_only), visible=visible)
 
         elif commandslist[0] == 'weblinks':
@@ -14799,7 +14879,8 @@ def run():
     homepage_projection = HOMEPAGE.snapshot()
     DESKTOP_CONTROL.emit('homepage', dict(homepage_projection))
     DESKTOP_CONTROL.emit('artwork', ARTWORK.projection().to_dict())
-    if homepage_projection['online_enabled'] and not FOCUS_MODE.recovery_required:
+    SCHEDULE.start()
+    if homepage_projection['online_enabled'] and not FOCUS_MODE.recovery_required and not SCHEDULE.enabled():
         HOMEPAGE.refresh_async()
     _emit_queue_desktop_state()
     DESKTOP_CONTROL.emit('download', {'jobs': DOWNLOADS.status()})

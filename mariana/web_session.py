@@ -680,7 +680,7 @@ class NativeSession:
                 self.job["details"] = details
 
 
-def make_server(session, assets: Path, catalog, available=lambda: True):
+def make_server(session, assets: Path, catalog, available=lambda: True, *, gateway=None):
     # Read only these trusted app assets, never files named by an HTTP request.
     content = {route: ((assets / name).read_bytes(), mime) for route, (name, mime) in FILES.items()}
     # Test and minimal host bundles may intentionally provide only FILES.
@@ -711,6 +711,12 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             self.wfile.write(body)
 
         def host_ok(self):
+            if gateway is not None:
+                hosts = self.headers.get_all("Host", [])
+                port = self.server.server_port
+                return bool(gateway.origin and gateway.active() and len(hosts) == 1 and hosts[0].lower() in {
+                    gateway.origin.removeprefix("https://"), f"127.0.0.1:{port}", f"localhost:{port}",
+                })
             return self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
 
         def do_GET(self):
@@ -725,7 +731,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             self.reply(200, *content[parts.path])
 
         def do_POST(self):
-            expected = f"http://127.0.0.1:{self.server.server_port}"
+            expected = gateway.origin if gateway is not None else f"http://127.0.0.1:{self.server.server_port}"
             if (not self.host_ok() or self.headers.get_all("Origin") != [expected]
                     or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
                 self.reply(403, {})
@@ -739,7 +745,7 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
                 self.reply(413, {})
                 return
             authorization = self.headers.get("Authorization", "")
-            if not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
+            if len(self.headers.get_all("Authorization", [])) != 1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
                 self.reply(403, {})
                 return
             if self.path not in STUDIO_PATHS and self.path not in {
@@ -758,7 +764,8 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
             if not available():
                 self.reply(410, {"error": "Native session closed."})
                 return
-            reply = session.request(self.path[5:], authorization[7:], data, catalog)
+            receiver = gateway if gateway is not None else session
+            reply = receiver.request(self.path[5:], authorization[7:], data, catalog)
             if (self.path in STUDIO_PATHS or self.path in {
                 "/api/explore", "/api/similarity", "/api/homepage-image", "/api/current-image",
             }) and not available():
@@ -766,6 +773,9 @@ def make_server(session, assets: Path, catalog, available=lambda: True):
                 return
             self.reply(*reply)
 
+    if gateway is not None:
+        from .live_rooms import _Server
+        return _Server(("127.0.0.1", 0), Handler)
     return ThreadingHTTPServer(("127.0.0.1", 0), Handler)
 
 
@@ -929,7 +939,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
                   value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None,
-                  home_selection_id=lambda: None, studio_view=None, host_prompt=None, explore=None):
+                  home_selection_id=lambda: None, studio_view=None, host_prompt=None, explore=None, public=False):
     from .terminal_io import current_session
 
     host = current_session()
@@ -938,20 +948,36 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
     def running():
         return (host is None or not host.cancelled.is_set()) and available()
 
-    session = NativeSession(trusted=trusted, share_output=share_output)
-    session.lyrics_projection = lyrics_projection
-    session.current_cover = current_cover
-    session.studio_view = studio_view
-    session.stream_page = stream_page
-    session.history_page = history_page
-    session.library, session.library_path = library, library_path
-    session.explore = explore
-    session.homepage, session.homepage_image, session.collections = homepage, homepage_image, collections
-    session.homepage_media = homepage_media
-    session.similarity = similarity
-    session.controls = control is not None
+    if public and (trusted or share_output):
+        raise ValueError("Public sessions require individual host approval.")
+    shared_search = threading.Lock()
+
+    def configure():
+        session = NativeSession(trusted=public or trusted, share_output=public or share_output)
+        if public:
+            session.explore_lock = shared_search
+        session.lyrics_projection = lyrics_projection
+        session.current_cover = current_cover
+        session.studio_view = studio_view
+        session.stream_page = stream_page
+        session.history_page = history_page
+        session.library, session.library_path = library, library_path
+        session.explore = explore
+        session.homepage, session.homepage_image, session.collections = homepage, homepage_image, collections
+        session.homepage_media = homepage_media
+        session.similarity = similarity
+        session.controls = control is not None
+        return session
+
+    gateway = None
+    if public:
+        from .public_session import PublicSession
+        gateway = PublicSession(configure, view)
+    session = configure()
 
     def connected():
+        if gateway is not None:
+            return gateway.active() and running()
         with session.lock:
             return not session.expired() and running()
 
@@ -997,7 +1023,9 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
 
     def details():
         with session.lock:
-            pending_invitation = url if not session.token else ""
+            pending_invitation = url if not public and not session.token else ""
+        if gateway is not None and gateway.invite and gateway.clock() < gateway.expires:
+            pending_invitation = gateway.link()
         tail = _TERMINAL_CODES.sub("", latest_terminal_output).splitlines()[-8:]
         return "\n".join(filter(None, (pending_invitation, "\n".join(tail)[-2200:])))
 
@@ -1016,27 +1044,35 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         playback["palette"] = colors.get("chrome", colors)
         if "terminal" in colors:
             playback["terminalPalette"] = colors["terminal"]
-        session.publish_playback(playback)
+        if gateway is None:
+            session.publish_playback(playback)
+        else:
+            gateway.publish(playback)
         next_update = now + .45
 
     def idle():
         if not connected():
             return False
         publish_playback()
-        return not session.queued()
+        return not (gateway.queued() if gateway is not None else session.queued())
 
     draft = ""
     if terminal_read is None and read is None:
         from .terminal_history import SessionHistory
         from .terminal_prompt import CommandCompleter, TerminalCommandReader
 
-        editor = (CommandCompleter(value_provider), SessionHistory()) if host is not None else None
+        editor = None
+        if host is not None:
+            history = SessionHistory()
+            editor = (CommandCompleter(value_provider, history=history), history)
         prompt = None if host is not None else TerminalCommandReader(value_provider=value_provider).session
         def paired_label():
             from prompt_toolkit.formatted_text import ANSI
 
             with session.lock:
                 badge = "WS connected" if session.token else "WS waiting"
+            if gateway is not None:
+                badge = gateway.badge()
             return ANSI(host_prompt(badge) if host_prompt else f"Mariana · {badge} ❱ ")
 
         def read_paired_terminal(active, text):
@@ -1047,25 +1083,41 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
 
         terminal_read = read_paired_terminal
 
-    with make_server(session, assets, catalog, running) as server:
+    server_context = (make_server(session, assets, catalog, running, gateway=gateway)
+                      if gateway is not None else make_server(session, assets, catalog, running))
+    with server_context as server:
         query = "?view=flow" if view == "flow" else ""
         url = f"http://127.0.0.1:{server.server_port}/{query}#pair={session.invite}"
         thread = threading.Thread(target=server.serve_forever, daemon=True, name="Mariana web session")
         thread.start()
         try:
-            write("Open this private invitation in a browser on this computer, then choose Connect.")
-            write(url)
-            write("Approved tabs with library and output sharing can recall previous safe browser commands. "
-                  "Your terminal history stays private.")
-            write("Type native commands normally here. Use web help for browser controls, web close to disconnect.")
-            if trusted:
-                write("The invited tab may dispatch commands until you revoke approval or this session ends."
-                      + (" Its printed command output will be shown in that tab." if share_output else " Output stays in this terminal."))
-            with suppress(OSError):
-                open_browser(url)
+            if gateway is not None:
+                report("Starting a public web session. Tunnelmole handles HTTPS and can see session traffic.")
+                url = gateway.start(server.server_port)
+                write(url)
+                report("All includes library, Studio, video, clip exports and player output. Audio stays here.")
+                report("Share privately. Link valid for 10 minutes. Verify the code on each device.")
+                report("web approve CODE all  |  web approve CODE transport  |  web devices  |  web help  |  web close")
+            else:
+                write("Open this private invitation in a browser on this computer, then choose Connect.")
+                write(url)
+                write("Approved tabs with library and output sharing can recall previous safe browser commands. "
+                      "Your terminal history stays private.")
+                write("Type native commands normally here. Use web help for browser controls, web close to disconnect.")
+                if trusted:
+                    write("The invited tab may dispatch commands until you revoke approval or this session ends."
+                          + (" Its printed command output will be shown in that tab." if share_output else " Output stays in this terminal."))
+                with suppress(OSError):
+                    open_browser(url)
             while connected():
                 publish_playback()
-                command = session.take()
+                if gateway is None:
+                    command = session.take()
+                else:
+                    selected = gateway.take()
+                    command = None
+                    if selected:
+                        session, command = selected
                 if command is None:
                     if terminal_read is None:
                         session.wake.wait(0.5)
@@ -1074,6 +1126,9 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                     submitted, draft = terminal_read(idle, draft)
                     if submitted:
                         line, draft = draft.strip(), ""
+                        if line and connected() and gateway is not None and gateway.terminal(line, report):
+                            next_update = 0.
+                            continue
                         if line and connected() and not terminal_control(session, line, report):
                             with capture_command_failure() as failure:
                                 if host is None:
@@ -1087,7 +1142,8 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                                     latest_terminal_output = local_output.text() or "Command finished."
                             if failure.summary and not failure.reported:
                                 report(failure.summary)
-                            session.terminal_result(failure if failure.summary else None)
+                            if not public:
+                                session.terminal_result(failure if failure.summary else None)
                         next_update = 0.
                     continue
                 review, publish = session.browser_policy(command)
@@ -1110,6 +1166,8 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                         report(session.status())
                 with session.lock:
                     if session.expired():
+                        if public:
+                            continue
                         break
                     selection = session.library_request
                     binding = session.collection_request
@@ -1130,11 +1188,14 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                     if not matches:
                         session.finish("The collection changed during review. Refresh and select the item again.")
                         continue
-                if not running():
+                if not connected():
                     break
+                if public and session.expired():
+                    continue
                 output = _OutputTail(32000)
 
-                install_prompt = host_install_prompt()
+                install_prompt = (InstallPrompt(lambda _message: None, lambda _message: None)
+                                  if public else host_install_prompt())
 
                 # Only approved output is shared with the browser.
                 stdout_context = redirect_stdout(_PublishedOutput(sys.stdout, output)) if publish else nullcontext()
@@ -1182,9 +1243,11 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         except (KeyboardInterrupt, EOFError):
             pass
         finally:
+            if gateway is not None:
+                gateway.close()
             with session.lock:
                 session.closed = True
-            if session.picture:
+            if not public and session.picture:
                 session.picture.player.close()
             server.shutdown()
             thread.join(timeout=2)

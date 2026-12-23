@@ -270,6 +270,7 @@ class LibraryCatalog:
         self.analyze_loudness = analyze_loudness
         self.managed_roots = managed_roots or (lambda: ())
         self._scan_lock = threading.Lock()
+        self.completed_scan_id: str | None = None
         self._reader_lock = threading.Lock()
         self._reader_counts = {"mutagen": 0, "ffprobe": 0}
 
@@ -455,7 +456,28 @@ class LibraryCatalog:
             raise LibraryError("Library scan mode must be 'changed' or 'full'")
         # The watcher and a manual reload must not replace each other's scan markers.
         with self._scan_lock:
-            return self._scan(mode)
+            self.completed_scan_id = None
+            result = self._scan(mode)
+            if not result.errors:
+                self.completed_scan_id = result.scan_id
+            return result
+
+    def scanned_media(
+        self, previous: str | None, members: tuple[tuple[str, str], ...],
+    ) -> tuple[str | None, list[MediaRef] | None]:
+        """Return a changed, completed library view. Never wait for an active directory walk."""
+        if previous == self.completed_scan_id or not self._scan_lock.acquire(blocking=False):
+            return previous, None
+        try:
+            if self.completed_scan_id is None:
+                return previous, None
+            rows = self.database.fetchall(
+                "SELECT library_id, canonical_path FROM library_files WHERE state='available' ORDER BY path_key"
+            )
+            current = tuple((r["library_id"], r["canonical_path"]) for r in rows)
+            return self.completed_scan_id, None if current == members else self.media_refs()
+        finally:
+            self._scan_lock.release()
 
     def _scan(self, mode: str) -> ScanResult:
         scan_id = uuid.uuid4().hex
@@ -479,9 +501,19 @@ class LibraryCatalog:
                         (availability_error or "root unavailable", now + 60, root["root_id"]),
                     )
                 continue
+            # Scan markers are shared with other processes. Only retire a row we saw
+            # at the start of this walk, never a path we visited or another scan updated.
+            unseen = {
+                row["path_key"]: (row["library_id"], row["scan_generation"])
+                for row in self.database.fetchall(
+                    "SELECT library_id, path_key, scan_generation FROM library_files "
+                    "WHERE root_id=? AND state='available'", (root["root_id"],),
+                )
+            }
             entries = []
             try:
                 for entry in self._walk(root_path):
+                    unseen.pop(path_key(entry[0]), None)
                     discovered += 1
                     entries.append(entry)
                     if len(entries) == _SCAN_BATCH_SIZE:
@@ -505,11 +537,14 @@ class LibraryCatalog:
                     "WHERE root_id=?",
                     (time.time(), time.time(), root["root_id"]),
                 )
-                connection.execute(
-                    "UPDATE library_files SET state='missing', missing_since=COALESCE(missing_since, ?), updated_at=? "
-                    "WHERE root_id=? AND state='available' AND scan_generation<>?",
-                    (time.time(), time.time(), root["root_id"], scan_id),
-                )
+                if unseen:
+                    finished = time.time()
+                    connection.executemany(
+                        "UPDATE library_files SET state='missing', missing_since=COALESCE(missing_since, ?), updated_at=? "
+                        "WHERE library_id=? AND path_key=? AND root_id=? AND state='available' AND scan_generation IS ?",
+                        [(finished, finished, identity, key, root["root_id"], generation)
+                         for key, (identity, generation) in unseen.items()],
+                    )
         with self.database.transaction() as connection:
             # A removed root can still exist on disk. Retain its catalog IDs for re-inclusion.
             connection.execute(
@@ -604,7 +639,8 @@ class LibraryCatalog:
     def media_refs(self) -> list[MediaRef]:
         result = []
         for row in self.database.fetchall(
-            "SELECT * FROM library_files WHERE state='available' ORDER BY path_key"
+            "SELECT library_id, canonical_path, metadata_json, content_signature, fingerprint "
+            "FROM library_files WHERE state='available' ORDER BY path_key"
         ):
             metadata = json.loads(row["metadata_json"] or "{}")
             chapters = normalize_chapters(metadata.get("chapters"), metadata.get("duration"))

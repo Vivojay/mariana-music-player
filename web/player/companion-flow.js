@@ -42,6 +42,8 @@
       return enabled && latest.occurrence && latest.seekable && !latest.live &&
         ['paused','playing'].includes(latest.state) && Number.isFinite(latest.duration_seconds) && latest.duration_seconds > 0;
     }
+    let grants;
+    const allowed = scope => !grants || grants.includes(scope);
     function controls() {
       seek.disabled = !canSeek() || locked || working;
       if (restart) restart.disabled = !enabled || !latest.seekable || latest.live || locked || working || !latest.occurrence;
@@ -58,6 +60,18 @@
       repeat.disabled = shuffle.disabled;
       volume.disabled = mute.disabled = shuffle.disabled;
       speed.disabled = !canSeek() || locked || working;
+      if (grants) {
+        if (!allowed('volume')) volume.disabled = mute.disabled = true;
+        if (!allowed('seek')) { seek.disabled = speed.disabled = true; if (restart) restart.disabled = true; }
+        if (!allowed('favorites')) like.disabled = rate.disabled = true;
+        if (!allowed('queue')) shuffle.disabled = repeat.disabled = true;
+        if (!allowed('playback') || (startQueue && !allowed('queue'))) name.disabled = true;
+        for (const button of byId('native-transport')?.querySelectorAll('button[data-command]') || []) {
+          const action = button.dataset.command;
+          if (action === '.prev' || action === '.next') button.disabled = locked || working || !allowed('skip');
+          if (action.startsWith('seek ')) button.disabled = seek.disabled;
+        }
+      }
       mute.setAttribute('aria-pressed', String(Boolean(latest.muted)));
       mute.textContent = latest.muted ? 'Unmute' : 'Mute';
       if (document.activeElement !== volume || !Number.isFinite(Number(volume.value)))
@@ -141,7 +155,8 @@
     speed.onchange = () => void action('speed', Number(speed.value));
     return {
       update,
-      setEnabled(value, shared = false) {
+      setEnabled(value, shared = false, rights) {
+        grants = rights;
         enabled = value;
         tools?.share(value && shared);
         byId('native-player').dataset.fullControls = String(value);

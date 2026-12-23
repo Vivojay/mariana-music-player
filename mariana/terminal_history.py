@@ -7,7 +7,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
-from collections import deque
+from collections import Counter, deque
 from contextlib import closing
 from functools import lru_cache
 
@@ -58,8 +58,11 @@ def _literal_commands():
     return {name for name in items if name.split()[0] not in {"q", "quit", "exit", "bye", "recall"}}
 
 
+_QUERY = re.compile(r"^(f|find|rfind|lfind|/ys|artist search|lyrics search) +(.+)$", re.I | re.ASCII)
+
+
 def _search(line):
-    if not re.match(r"^(?:f|find|rfind|lfind|/ys|artist search|lyrics search) ", line, re.I | re.ASCII):
+    if not _QUERY.fullmatch(line):
         return False
     return len(line) <= 256 and all(c.isalnum() or c in " '’\",-()" or
                                     unicodedata.category(c).startswith("M") for c in line)
@@ -83,6 +86,9 @@ class SessionHistory(History):
         self.path = path if path is not None else runtime_paths().state("terminal", "history.sqlite3")
         self._entries = deque(maxlen=_LIMIT)
         self._entries_lock = threading.Lock()
+        self._uses: Counter[str] = Counter()
+        self._cache_key = None
+        self._phrases = []
         self.error = ""
 
     def _connect(self, *, create=False):
@@ -97,6 +103,7 @@ class SessionHistory(History):
         db.execute("CREATE TABLE IF NOT EXISTS preference (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS recent (line TEXT PRIMARY KEY, entered INTEGER NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS recall_options (id INTEGER PRIMARY KEY, searches INTEGER, cleared INTEGER)")
+        db.execute("CREATE TABLE IF NOT EXISTS query_counts (line TEXT PRIMARY KEY, uses INTEGER NOT NULL)")
         db.execute("INSERT OR IGNORE INTO preference VALUES (1, 1)")
         db.execute("INSERT OR IGNORE INTO recall_options VALUES (1, 0, 0)")
 
@@ -112,7 +119,7 @@ class SessionHistory(History):
                                      if options else (0, 0))
                 with self._entries_lock:
                     while self._entries and self._entries[0][0] <= cleared:
-                        self._entries.popleft()
+                        self._uses.pop(self._entries.popleft()[1], None)
                 if not enabled or not enabled[0]:
                     return False, False, []
                 rows = db.execute("SELECT entered, line FROM recent ORDER BY entered DESC, rowid DESC LIMIT ?", (_LIMIT,))
@@ -142,8 +149,12 @@ class SessionHistory(History):
                 if not enabled:
                     db.execute("DELETE FROM recent")
                     db.execute("UPDATE recall_options SET cleared=? WHERE id=1", (time.time_ns(),))
+                if not searches:
+                    db.execute("DELETE FROM query_counts")
+            self._cache_key = None
             if not enabled:
                 with self._entries_lock:
+                    self._uses.clear()
                     self._entries.clear()
             return True
         except (sqlite3.Error, OSError):
@@ -188,7 +199,12 @@ class SessionHistory(History):
             previous = next((entry for entry in self._entries if entry[1] == line), None)
             if previous is not None:
                 self._entries.remove(previous)
+            if len(self._entries) == _LIMIT:
+                self._uses.pop(self._entries[0][1], None)
             self._entries.append((stamp, line))
+            if _search(line):
+                self._uses[line] += 1
+            self._cache_key = None
         ordinary = _ordinary(line)
         if not ordinary and not _search(line):
             return
@@ -200,10 +216,90 @@ class SessionHistory(History):
                            "FROM preference p JOIN recall_options o ON o.id=p.id "
                            "WHERE p.id=1 AND p.enabled=1 AND (o.searches=1 OR ?=1) AND o.cleared < ?",
                            (line, stamp, int(ordinary), stamp))
+                if _search(line):
+                    db.execute("INSERT INTO query_counts SELECT line, 1 FROM recent "
+                               "WHERE line=? AND entered=? AND (SELECT searches FROM recall_options WHERE id=1)=1 "
+                               "ON CONFLICT(line) DO UPDATE SET uses=min(uses+1, 10000)", (line, stamp))
                 db.execute("DELETE FROM recent WHERE line IN "
                            "(SELECT line FROM recent ORDER BY entered DESC, rowid DESC LIMIT -1 OFFSET ?)", (_LIMIT,))
+                db.execute("DELETE FROM query_counts WHERE line NOT IN (SELECT line FROM recent)")
         except (sqlite3.Error, OSError):
             self.error = "Could not save this command."
+
+    def _frequent(self):
+        # Rebuild on writes, including recall clear from another reader.
+        try:
+            info = self.path.stat()
+            key = (info.st_mtime_ns, info.st_size)
+        except OSError:
+            key = ()
+        if key == self._cache_key:
+            return self._phrases
+        _, consent, rows = self._saved()
+        with self._entries_lock:
+            counts = self._uses.copy()
+            recent = {line: stamp for stamp, line in (*rows, *self._entries)}
+        if consent:
+            try:
+                with closing(self._connect()) as db:
+                    for line, uses in db.execute("SELECT line, uses FROM query_counts LIMIT ?", (_LIMIT,)):
+                        if line in recent and isinstance(uses, int):
+                            counts[line] = max(counts[line], uses)
+            except (OSError, sqlite3.Error):
+                pass
+        stats = {}
+        for text, entered in sorted(recent.items(), key=lambda item: item[1])[-_LIMIT:]:
+            match = _QUERY.fullmatch(text)
+            if not match or not _search(text) or _private(text) or "--" in text:
+                continue
+            words = match[2].split()
+            if not words or len(words) > 16 or any('"' in word for word in words):
+                continue
+            if len(words) > 1 and words[-1].isdecimal() and match[1].casefold() in {"f", "find", "lfind"}:
+                words.pop()
+            phrases = {" ".join(words)}
+            for width in (1, 2, 3):
+                phrases.update(" ".join(words[i:i + width]) for i in range(len(words) - width + 1))
+            for token, phrase in {v.casefold(): v for v in phrases}.items():
+                if len(token) >= 3 and not token.isdecimal():
+                    uses = stats.get(token, (0,))[0] + max(counts[text], 1)
+                    stats[token] = uses, entered, phrase
+        self._phrases = [(k, v) for k, v in stats.items() if v[0] >= 2]
+        self._cache_key = key
+        return self._phrases
+
+    def suggestions(self, line, cursor):
+        from .command_assist import Suggestion
+        from .search_rank import _one_edit
+
+        match = _QUERY.fullmatch(line)
+        if (cursor != len(line) or not match or _private(line) or not _search(line)
+                or "--" in line or '"' in line or line.endswith(" ")):
+            return ()
+        query = match[2].casefold()
+        if len(query) < 2 or not query.strip():
+            return ()
+        candidates = {}
+        for text, (count, stamp, phrase) in self._frequent():
+            for part in (query, query.split()[-1]):
+                if len(part) < 2 or text == part:
+                    continue
+                if part in text:
+                    distance = int(not text.startswith(part))
+                elif len(part) >= 4 and any(_one_edit(part, word) for word in text.split()):
+                    distance = 2
+                else:
+                    continue
+                start = match.start(2) if part == query else line.rfind(" ") + 1
+                completion = line[:start] + phrase
+                if completion.casefold() == line.casefold():
+                    continue
+                rank = (part != query, distance, -count, -stamp, len(text), text)
+                item = Suggestion(phrase, start, cursor, phrase, "Repeated search", "history")
+                if completion not in candidates or candidates[completion][0] > rank:
+                    candidates[completion] = (rank, item)
+                break
+        return tuple(item for _, item in sorted(candidates.values(), key=lambda pair: pair[0])[:4])
 
     def get_strings(self):
         _, _, saved = self._saved()

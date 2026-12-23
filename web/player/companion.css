@@ -119,6 +119,17 @@ button:not(:disabled):active { transform: translateY(1px); }
 #pair:enabled:hover { background: #423246; }
 #pair-status { margin: .85rem 0 0; font-size: .9rem; }
 #pair-status:empty { display: none; }
+#public-name { max-width: 100%; margin-block: 1rem; font-weight: 650; }
+#public-device {
+  display: block; width: 100%; margin-top: .4rem; padding: .65rem 1rem;
+  color: var(--ink); border: 1px solid #837780; border-radius: .65rem; background: #fff9;
+  font-size: 1rem;
+}
+#public-code {
+  font: 800 clamp(2rem, 10vw, 3.8rem)/1.15 var(--display);
+  letter-spacing: .09em; color: var(--ink); margin-top: 1rem; font-variant-numeric: tabular-nums;
+}
+#native-approval { overflow-wrap: anywhere; }
 #pair::after { content: ""; display: inline-block; width: .48em; height: .48em; border: solid currentColor; border-width: 2px 2px 0 0; transform: rotate(45deg); margin-left: .8em; }
 #pairing :focus-visible, .player-cover :focus-visible { outline-color: #6d3493; }
 

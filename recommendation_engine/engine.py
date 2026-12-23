@@ -233,11 +233,13 @@ class RecommendationEngine:
         limit: int = 10,
         recent: Iterable[Candidate] = (),
         exclude_ids: set[str] | None = None,
+        preview: bool = False,
     ) -> list[Recommendation]:
         pool = list(candidates if candidates is not None else self.candidates_from_history())
         recent_items = list(recent)
         excluded = exclude_ids or set()
-        vectors = {candidate.media.stable_id: self.store_candidate(candidate) for candidate in pool}
+        vector_for = features if preview else self.store_candidate
+        vectors = {candidate.media.stable_id: vector_for(candidate) for candidate in pool}
         base_scores = {}
         for candidate in pool:
             explore = self.rng.random() < self.exploration
@@ -281,6 +283,8 @@ class RecommendationEngine:
             recommendations.append(
                 Recommendation(chosen.media, score, self._reasons(chosen, vectors[chosen.media.stable_id], recent_items))
             )
+        if preview:
+            return recommendations
         for result in recommendations:
             self.record_event(result.media, "impression", context={"score": result.score, "reasons": result.reasons})
         return recommendations

@@ -26,6 +26,10 @@
   if (!byId('native-workspace')) return;
   const invitation = new URLSearchParams(location.hash.slice(1)).get('pair');
   const pairStatus = byId('pair-status');
+  const queryOptions = new URLSearchParams(location.search);
+  const publicLink = queryOptions.get('public') === '1';
+  const resuming = publicLink && queryOptions.has('resume');
+  const allowed = right => !capabilities.rights || capabilities.rights.includes(right);
   history.replaceState(null, '', location.pathname + location.search);
   if (!window.MarianaCommandInput?.mount || !globalThis.MarianaLibraryView?.mount) {
     pairStatus.textContent = 'The command or library controls failed to load. Open the terminal invitation in a regular browser tab.';
@@ -65,6 +69,8 @@
   const switches = [...document.querySelectorAll('.top nav button[data-mode]')];
   let panel = 'commands', capabilities = {}, collectionTimer = null, libraryPreview = false;
   function panelAvailable(key) {
+    if (key === 'discover' && !allowed('library')) return false;
+    if (key === 'studio' && !allowed('studio') && !allowed('video') && !allowed('clips')) return false;
     if (key === 'home') return capabilities.homepage && Boolean(home);
     if (key === 'library') return capabilities.library;
     if (key === 'similar') return capabilities.similarity && Boolean(similar);
@@ -221,12 +227,16 @@
     const status = state?.mode === 'session' ?
       (state.shareOutput ? 'Approved for this session · Command output shared' : 'Approved for this session · Command output stays in Mariana') :
       'Terminal review for commands beyond transport';
-    if (approval.textContent !== status) approval.textContent = status;
+    const message = capabilities.rights
+      ? 'Device ' + capabilities.device + ' · ' + (capabilities.rights.join(' · ') || 'View only')
+      : status;
+    if (approval.textContent !== message) approval.textContent = message;
     sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : '';
-    revoke.hidden = state?.mode !== 'session';
-    explore?.enable(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
-    allowHistory(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
-    lyricView?.allow(!revoke.hidden && state.shareOutput === true && capabilities.library === true);
+    revoke.hidden = publicLink || state?.mode !== 'session';
+    const shared = state?.mode === 'session' && state.shareOutput === true && capabilities.library === true;
+    explore?.enable(shared);
+    allowHistory(shared && !publicLink);
+    lyricView?.allow(shared);
   }
   function applyBrowserAction(action, value) {
     if (action === 'view') {
@@ -620,6 +630,13 @@
     try {
       const result = await api('state', auth, lyricView?.opened() ? {lyrics:true} : {});
       if (!token || token !== auth) return;
+      if (publicLink && result.renew) {
+        // A new document drops all private panels, object URLs, buffers and command history.
+        const mode = document.body.dataset.mode === 'console' ? 'console' : 'flow';
+        finish('Access changed. Refreshing your session…');
+        location.replace('/?view=' + mode + '&public=1&resume=' + Date.now() + '#pair=' + result.renew);
+        return;
+      }
       if (pictureRetries) {
         pictureRetries = 0;
         byId('picture-output').hidden = true;
@@ -819,7 +836,34 @@
     connect.disabled = true;
     pairStatus.textContent = 'Connecting to the Mariana terminal…';
     try {
-      const result = await api('pair', invitation, {library:byId('share-native-library').checked});
+      let result;
+      if (publicLink) {
+        if (resuming) {
+          result = await api('pair', invitation, {waiting:true});
+        } else {
+          const name = byId('public-device').value.trim() || 'Browser';
+          if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/.test(name)) {
+            pairStatus.textContent = 'Use letters, digits, spaces, dots, dashes or underscores.';
+            connect.disabled = false;
+            return;
+          }
+          const pending = await api('pair', invitation, {name});
+          byId('public-code').textContent = pending.code;
+          connect.hidden = byId('public-name').hidden = true;
+          byId('public-code').hidden = false;
+          pairStatus.textContent = 'Device ' + pending.device + ' · Show the host this code. Waiting for approval…';
+          do {
+            await new Promise(resolve => setTimeout(resolve, 1250));
+            result = await api('pair', pending.ticket, {waiting:true});
+          } while (result.pending);
+        }
+        if (!result.token || !Array.isArray(result.rights)) throw Error('Request a new invitation.');
+        byId('paired-accounts').hidden = true;
+        byId('picture-open').hidden = !result.rights.includes('video');
+        byId('studio-capture').hidden = byId('compact-capture').hidden = !result.rights.includes('clips');
+      } else {
+        result = await api('pair', invitation, {library:byId('share-native-library').checked});
+      }
       token = result.token;
       for (const entry of result.catalog) {
         const names = new Set([entry.canonical, ...(entry.forms || []).filter(f=>f.tokens.length).map(f=>[entry.canonical,...f.tokens].join(' '))]);
@@ -831,7 +875,7 @@
       suggest();
       byId('pairing').hidden = true; byId('native-controls').hidden = false; note.textContent = '';
       capabilities = result;
-      flow?.setEnabled(result.controls === true, result.library === true);
+      flow?.setEnabled(result.controls === true, result.library === true, result.rights);
       showPanel(panelAvailable('home') ? 'home' : 'commands',true);
       drawSession(result.session);
       window.scrollTo?.(0,0);
@@ -841,6 +885,14 @@
   };
   pairStatus.textContent = invitation ? '' : 'Open the private invitation printed by web session in Mariana.';
   connect.disabled = !invitation;
+  if (publicLink) {
+    byId('share-native-library').closest('label').hidden = true;
+    byId('public-name').hidden = resuming;
+    byId('pairing').querySelector('.pair-copy > p').textContent =
+      'The host chooses what this device can access. Audio stays on the host. Tunnelmole relays this connection.';
+    connect.textContent = 'Request access';
+    if (invitation && resuming) void connect.onclick();
+  }
   revoke.onclick = async () => {
     if (!token || revoking) return;
     const auth = token;

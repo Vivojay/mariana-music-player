@@ -7,6 +7,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from functools import lru_cache
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +99,42 @@ class SearchRequest:
     result_index: int | None = None
     scope: SearchScope = SearchScope.LIBRARY
     scope_name: str | None = None
+    sort: str = "index"
+    descending: bool = False
+
+
+SORT_KEYS = ("index", "title", "artist", "album", "plays", "rating", "favorite", "size", "relevance")
+
+
+def _sort_flags(query, scope, mode):
+    key = direction = None
+    clean = []
+    words = iter(query)
+    for token in words:
+        flag = token.casefold()
+        if flag == "--sort":
+            if key is not None:
+                raise ValueError("Choose one --sort field")
+            key = next(words, "").casefold()
+            if key not in SORT_KEYS:
+                raise ValueError("Use --sort " + "|".join(SORT_KEYS))
+        elif flag in {"--order", "--asc", "--desc"}:
+            if direction is not None:
+                raise ValueError("Use only one sort direction")
+            direction = next(words, "").casefold() if flag == "--order" else flag[2:]
+            if direction not in {"asc", "desc"}:
+                raise ValueError("Use --order asc or --order desc")
+        else:
+            clean.append(token)
+    if scope == SearchScope.CATALOGUE and (key or direction):
+        raise ValueError("Catalogue sources use their provider order")
+    if key in {"plays", "size", "rating", "favorite"} and scope != SearchScope.LIBRARY:
+        raise ValueError(f"--sort {key} requires the library")
+    if key == "relevance" and mode != SearchMode.FUZZY and (
+        mode != SearchMode.ALL or scope != SearchScope.LIBRARY
+    ):
+        raise ValueError("Use --fuzzy for relevance in this search")
+    return clean, key or "index", (direction == "desc" if direction else key == "relevance")
 
 
 SEARCH_NAMES = {"find", "f", "rfind", "rf", "lfind", "lf"}
@@ -193,6 +230,7 @@ def parse_search(tokens: list[str]) -> SearchRequest:
                 raise ValueError("Playlist search requires a non-empty playlist name")
             consumed += 1
         del query[scope_index : scope_index + consumed]
+    query, sort, descending = _sort_flags(query, scope, mode)
     limit = result_index
     if action == SearchAction.LIST and mode != SearchMode.RAW and len(query) > 1 and query[-1].isdecimal():
         limit = int(query[-1])
@@ -203,9 +241,10 @@ def parse_search(tokens: list[str]) -> SearchRequest:
         pattern = " ".join(query)
         _compile_search_regex(pattern)
         query = [pattern]
-    return SearchRequest(mode, action, tuple(query), limit, result_index, scope, scope_name)
+    return SearchRequest(mode, action, tuple(query), limit, result_index, scope, scope_name, sort, descending)
 
 
+@lru_cache(maxsize=16384)
 def _normalized(value: str) -> str:
     decomposed = unicodedata.normalize("NFKD", value).casefold()
     return "".join(character for character in decomposed if character.isalnum() or character.isspace())
@@ -222,26 +261,55 @@ def _compile_search_regex(pattern: str) -> re.Pattern[str]:
         raise ValueError(f"Invalid find regular expression: {error.msg}") from error
 
 
-def search_rows(rows: Iterable[tuple[int, str]], request: SearchRequest) -> list[tuple[int, str]]:
-    if request.mode == SearchMode.REGEX:
-        from .search_rank import regex_rows
+def search_rows(rows: Iterable[tuple[int, str]], request: SearchRequest, *, documents=None, ranked=False):
+    """Filter the full candidate set before sorting or taking a result number."""
+    from .search_rank import SearchDocument, rank_documents
 
-        return regex_rows(rows, request.query[0], request.limit)
-    if request.mode == SearchMode.FUZZY:
-        from .search_rank import SearchDocument, rank_documents
-
-        return rank_documents((SearchDocument(index, label) for index, label in rows), request.query, request.limit)
     if request.limit == 0:
         return []
+    if ranked or request.mode == SearchMode.FUZZY:
+        if documents is None:
+            documents = {i: SearchDocument(i, name) for i, name in rows}
+        matches = rank_documents(documents.values(), request.query)
+    else:
+        matches = filter_rows(rows, request)
+    return order_matches(matches, request, documents)
+
+
+def filter_rows(rows, request):
+    from .search_rank import regex_rows
+
+    if request.mode == SearchMode.REGEX:
+        return regex_rows(rows, request.query[0], None)
     terms = [_normalized(term) for term in request.query]
     matches = []
+    combine = any if request.mode == SearchMode.LOOSE else all
     for index, label in rows:
         candidate = _normalized(label)
-        accepted = any(term in candidate for term in terms) if request.mode == SearchMode.LOOSE else all(
-            term in candidate for term in terms
-        )
-        if accepted:
+        if combine(term in candidate for term in terms):
             matches.append((index, label))
-            if request.limit is not None and len(matches) >= request.limit:
-                break
     return matches
+
+
+def order_matches(matches, request, documents):
+    if request.sort == "relevance":
+        if not request.descending:
+            matches.reverse()
+    else:
+        matches.sort(key=lambda row: row[0], reverse=request.sort == "index" and request.descending)
+        if request.sort != "index":
+            def field(row):
+                index, label = row
+                doc = documents.get(index) if documents is not None else None
+                value = getattr(doc, request.sort, None)
+                if request.sort == "title":
+                    value = value or label
+                return value.casefold().strip() if isinstance(value, str) else value
+
+            present, missing = [], []
+            for row in matches:
+                bucket = missing if field(row) in (None, "") else present
+                bucket.append(row)
+            present.sort(key=field, reverse=request.descending)
+            matches = [*present, *missing]
+    return matches[:request.limit]

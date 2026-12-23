@@ -1,9 +1,16 @@
 # Mariana Command Help
 
+[Search order, recurring mixes and the non-interactive CLI and Python API](docs/DISCOVERY_TOOLS.md)
+
 [Live Rooms, Discover, automatic microphone ducking and quick capture](docs/LIVE_AND_DISCOVERY.md)
 
 | Try | Action |
 | --- | --- |
+| `f simar --sort rating --desc 5` | Show the five highest ratings. Default find order is ascending index. |
+| `schedule on` · `schedule status` · `schedule off` | Manage recurring discovery on this host. |
+| `recommend daily` · `recommend weekly` · `recommend trending` | Show saved picks using library numbers. |
+| `live start --info NAME` · `live info off` | Share or hide track progress and neighbouring titles. |
+| `live fx on` · `live fx off` | Include the rack or send clean programme audio. |
 | `live local` · `live start [NAME]` · `live status` · `live stop` | Preview locally, share public programme audio, inspect or close the listener link. Muting speakers leaves the broadcast audible. |
 | `explore NAME` · `explore open 1` · `explore next` · `explore back` | Browse artists, release groups, editions and tracks. Use `explore local NAME` offline. |
 | `duck on` · `duck off` · `duck status` | Control automatic speaker attenuation during microphone use. |
@@ -208,12 +215,12 @@ Group paths are one-based, such as `2.3.1`; durable node IDs are also accepted.
 
 | Command | Purpose |
 | --- | --- |
-| `find <terms> [count]`, `f <terms> [count]` | Rank local tracks by text relevance, then plays and recommendation history |
+| `find <terms> [count]`, `f <terms> [count]` | List local tracks in ascending index order. Use `--sort relevance` for ranked results |
 | `rfind <terms> [count]`, `rf <terms> [count]` | Match terms while treating numbers literally |
 | `lfind <terms> [count]`, `lf <terms> [count]` | Match any normalized term |
 | `find --regex <pattern> [count]`, `find --re <pattern> [count]` | Search the selected collection with a case-insensitive regular expression |
 | `find --exact <terms>` | Match all normalized substrings in collection order |
-| `rf --fuzzy <terms>` | Enable ranked typo tolerance from the raw command family |
+| `rf --fuzzy <terms>` | Enable typo tolerance from the raw command family |
 | `.fN <terms>`, `.findN <terms>` | Play the Nth matching result (one-based), collecting at most N matches |
 | `find --in favs <terms> [count]` | Search saved favourites |
 | `find --in blocked <terms> [count]` | Search playback-blocked media without making it playable |
@@ -787,6 +794,7 @@ never affects playback or startup.
 | `accounts verify\|activity\|disconnect <service>` | Recheck identity, show supported listening history or playlists, or remove a local authorization. |
 | `accounts link <service> <username>`, `accounts open\|unlink <service>` | Save, visit or remove a public profile bookmark. |
 | `tui` | Open the [terminal workspace](docs/TUI_CAPABILITIES.md). Press F6 to browse commands, : or F1 to type one, Ctrl+O for output, and Q from a workspace view to return to the prompt. With `python main.py --tui`, Q asks to exit Mariana. |
+| `web session --public` | Open the same Flow and Console over HTTPS. On the host, verify the code and type `web approve CODE transport` or `web approve CODE all`. Tunnelmole can see session traffic. Use `web devices`, `web revoke ID` and `web close`. [Permissions](docs/PUBLIC_WEB_SESSION.md) |
 | `web session [flow|console] [--trust [--share-output]]` | Pair native Console or Flow. At the paired terminal, type `web help` for browser controls and `web revoke` to restore per-command review. [Connection and host capabilities](docs/SURFACE_PARITY.md) |
 | `theme PRESET` | Select aurora, windows, kitty, gruvbox, winamp (Classic Amp), napster, dracula, vampire, vamp or redblood |
 | `theme colors` | List editable chrome and terminal color tokens for the selected preset |

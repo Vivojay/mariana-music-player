@@ -1,4 +1,4 @@
-"""Anonymous listen-only rooms. No controller, filesystem, metadata or pairing routes."""
+"""Anonymous listen-only rooms. No controller, filesystem or pairing routes."""
 from __future__ import annotations
 
 import json
@@ -15,10 +15,14 @@ from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from .room_mix import RoomRack
 from .toolchain import find_tool_executable
 
-HELP = """live start [room name]    Publish programme audio over HTTPS
-live local [room name]    Preview on this computer only
+HELP = """live start [--info] [room name]    Publish programme audio over HTTPS
+live local [--private] [room name]    Preview on this computer only
+live info on|off          Share titles, artist, album, progress and queue neighbours
+Public info defaults off. Local preview shares details, including untagged filenames.
+live fx on|off            Follow the player rack (default) or send dry audio
 live status | live stop   Show the link or end the room
 Anyone with the public link can listen and record. Muting speakers does not mute the room.
 Share only audio you may broadcast. Requires FFmpeg and, for hosted links, tmole."""
@@ -50,9 +54,25 @@ body.on figure::before{animation-play-state:running}@keyframes spin{to{transform
 h1{font-size:clamp(1.8rem,7vw,3.5rem);line-height:1;letter-spacing:-.04em;overflow-wrap:anywhere}
 button{color:#151118;background:#c9acff;border:none;border-radius:3rem;width:100%;
 padding:1em;font:inherit;font-weight:700}p{color:#d1c9d9}small{display:block;margin-top:1rem}
-</style><main><strong>MARIANA &nbsp; / &nbsp; LIVE</strong><figure aria-hidden="true"></figure>
+main{width:min(100%,55rem);display:grid;gap:1.25rem;align-items:center}
+section,details{min-width:0}section{width:min(100%,26rem);margin:auto}
+details{padding:1.2rem;background:#302b38;border-radius:1.3rem;overflow-wrap:anywhere}
+summary{cursor:pointer;font-weight:700;color:#d7beff;padding:.3rem}
+summary:focus-visible,button:focus-visible{outline:3px solid #ff996f;outline-offset:3px}
+h2{font-size:1.6rem;letter-spacing:-.035em;margin:.5rem 0}
+details small{text-transform:uppercase;letter-spacing:.12em;color:#ffae8b;font-size:.72rem}
+progress{width:100%;accent-color:#c9acff;height:.55rem;display:block;margin:.7rem 0}
+#clock{font-variant-numeric:tabular-nums}details p{margin:.4rem 0}
+@media(min-width:46rem){main:has(details:not([hidden])){grid-template-columns:1.1fr 1fr}
+main:has(details[hidden]){max-width:32rem}}
+</style><main><section><strong>MARIANA &nbsp; / &nbsp; LIVE</strong><figure aria-hidden="true"></figure>
 <h1>Listening room</h1><p role="status">Checking the room...</p><button disabled>Tune in</button>
-<small>Audio only &middot; No account required</small></main><script src="./listen.js"></script></html>"""
+<small>Listen only &middot; No account required</small></section>
+<details hidden open><summary>Media info</summary><small id="phase"></small>
+<h2 id="title"></h2><p id="artist"></p><p id="album"></p>
+<progress aria-label="Track progress" hidden></progress><p id="clock"></p>
+<div hidden><small>Previous in queue</small><p id="previous"></p></div>
+<div hidden><small>Next in queue</small><p id="next"></p></div></details></main><script src="./listen.js"></script></html>"""
 SCRIPT = b"""
 const btn=document.querySelector('button'), msg=document.querySelector('p');
 let owner=null;
@@ -62,9 +82,29 @@ async function get(path, audio=false){
   if(!r.ok) throw Object.assign(Error('Offline'),{status:r.status});
   return audio ? r.arrayBuffer() : r.json();
 }
+const panel=document.querySelector('details');
+function clock(s){return Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');}
+function display(data){
+  if(!panel)return;
+  panel.hidden=!data?.title;
+  const item=data||{};
+  for(const field of ['title','artist','album','previous','next']){
+    const el=document.querySelector('#'+field);
+    el.textContent=item[field]||'';
+    if(field==='previous'||field==='next')el.parentElement.hidden=!item[field];
+  }
+  document.querySelector('#phase').textContent=[item.state,item.source].filter(Boolean).join(' / ');
+  const meter=document.querySelector('progress');
+  meter.hidden=!item.duration;
+  meter.max=item.duration||1;
+  meter.value=Math.min(meter.max,item.position||0);
+  document.querySelector('#clock').textContent=item.title?
+    clock(item.position||0)+(item.duration?' / '+clock(item.duration):' elapsed'):'';
+}
 async function info(){
   const state=await get('state');
   document.querySelector('h1').textContent=state.name;
+  display(state.media);
   return state;
 }
 function stop(text){
@@ -162,7 +202,14 @@ btn.onclick=()=>{
 };
 info().then(()=>msg.textContent='Ready to listen').catch(()=>msg.textContent='Room unavailable.')
   .finally(()=>btn.disabled=false);
-addEventListener('pagehide',()=>stop('Stopped.'));
+let reading=false,ended=false;
+if(panel)setInterval(async()=>{
+  if(ended||reading||document.hidden)return;
+  reading=true;
+  try{await info();}catch(e){display(null);if(e.status===404)ended=true;}
+  finally{reading=false;}
+},2400);
+addEventListener('pagehide',()=>{stop('Stopped.');display(null);});
 """
 
 
@@ -209,8 +256,10 @@ def _handler(room):
                 mime, data = "text/javascript", SCRIPT
             elif key == "state":
                 with room.available:
-                    data = json.dumps({"name": room.name, "first": room.seq - len(room.audio) + 1,
-                                       "last": room.seq}).encode()
+                    state = {"name": room.name, "first": room.seq - len(room.audio) + 1, "last": room.seq}
+                if room.info_enabled and room.metadata:
+                    state["media"] = room.metadata
+                data = json.dumps(state).encode()
                 mime = "application/json"
             elif re.fullmatch(r"[1-9][0-9]{0,10}\.mp3", key):
                 wanted = int(key[:-4])
@@ -278,7 +327,12 @@ def _spawn(args, *, reader=False):
 
 
 class _Room:
-    def __init__(self, name, ring):
+    def __init__(self, name, ring, *, projection=None, source=None, info=False):
+        self.projection = projection
+        self.info_enabled = info
+        self.metadata = {}
+        self.rack = RoomRack(source)
+        self.fx_enabled = True
         self.name, self.ring = name, ring
         self.done = threading.Event()
         self.available = threading.Condition()
@@ -300,6 +354,15 @@ class _Room:
         thread.start()
         self.threads.append(thread)
 
+    def refresh_info(self):
+        while not self.done.is_set():
+            try:
+                data = self.projection() if self.info_enabled and self.projection else {}
+                self.metadata = data if self.info_enabled else {}
+            except Exception:
+                self.metadata = {}
+            self.done.wait(1)
+
     def feed(self):
         assert self.encoder is not None and self.encoder.stdin is not None
         # The audio device supplies the clock during playback. A callback
@@ -316,7 +379,7 @@ class _Room:
                 now = time.monotonic()
                 if block:
                     idle_since = now
-                    self.encoder.stdin.write(block)
+                    self.encoder.stdin.write(self.rack.process(block, self.fx_enabled))
                 else:
                     frames = min(len(silence) // FRAME_BYTES, int((now - idle_since) * SAMPLE_RATE))
                     if frames > 0:
@@ -375,6 +438,8 @@ class _Room:
                                "-ac", "2", "-i", "pipe:0", "-c:a", "libmp3lame", "-b:a", "128k",
                                "-reservoir", "0", "-id3v2_version", "0", "-write_xing", "0",
                                "-flush_packets", "1", "-f", "mp3", "pipe:1"])
+        if self.projection:
+            self.worker(self.refresh_info)
         self.worker(self.feed)
         self.worker(self.collect)
         if not self.encoded.wait(8) or self.done.is_set():
@@ -407,7 +472,9 @@ class _Room:
 
 
 class LiveRooms:
-    def __init__(self, configured=None, ring_factory=None):
+    def __init__(self, configured=None, ring_factory=None, *, projection=None, source=None):
+        self.projection = projection
+        self.source = source
         self.configured = configured
         self.room: _Room | None = None
         self.lock = threading.RLock()
@@ -445,10 +512,24 @@ class LiveRooms:
                 self.close()
                 self.failure = ""
                 return "Room closed. Listeners may hear a few buffered seconds."
+            if action in {"info", "fx"}:
+                if rest not in (["on"], ["off"]) or not self.room:
+                    raise ValueError(f"Use live {action} on|off with an open room.")
+                enabled = rest == ["on"]
+                if action == "info":
+                    self.room.metadata = {}
+                    self.room.info_enabled = enabled
+                else:
+                    self.room.fx_enabled = enabled
+                return f"Listener {action} {rest[0]}. Allow for buffering."
             if action in {"start", "local"}:
                 if self.room:
                     raise ValueError("A room is already running. Use live status or live stop.")
-                title = " ".join(rest).strip() or "Mariana Live"
+                flags = [value for value in rest if value.startswith("--")]
+                if len(flags) > 1 or any(flag not in {"--private", "--info"} for flag in flags):
+                    raise ValueError("Choose --info or --private.")
+                info = "--info" in flags or (not flags and action == "local")
+                title = " ".join(word for word in rest if word not in flags).strip() or "Mariana Live"
                 if len(title) > 80 or not title.isprintable():
                     raise ValueError("Use a printable room title of up to 80 characters.")
                 ffmpeg = find_tool_executable("ffmpeg", self.configured)
@@ -458,7 +539,7 @@ class LiveRooms:
                 if not factory:
                     from .broadcast import ProgramRing
                     factory = ProgramRing
-                room = _Room(title, factory())
+                room = _Room(title, factory(), projection=self.projection, source=self.source, info=info)
                 try:
                     room.open(ffmpeg, action == "start")
                 except BaseException as exc:
@@ -474,5 +555,7 @@ class LiveRooms:
             if not self.room:
                 return self.failure or "Live Rooms off. Use live local for a private preview or live start to go public."
             mode = "Public" if self.room.url.startswith("https:") else "Local preview"
-            return (f"{mode} · {self.room.name} · programme before speaker volume · live stop to end\n"
+            info_mode = "media + queue titles" if self.room.info_enabled else "audio only"
+            fx_mode = self.room.rack.warning or ("rack FX" if self.room.fx_enabled else "dry")
+            return (f"{mode} · {self.room.name} · {info_mode} · {fx_mode} · programme before speaker volume · live stop to end\n"
                     f"{self.room.url}")
