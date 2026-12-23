@@ -466,6 +466,17 @@ def provider_metadata(info: Mapping[str, Any]) -> dict[str, str | int]:
     )
 
 
+def _search_video_id(entry: Mapping[str, Any]) -> str | None:
+    """Flat search also returns channel and playlist references."""
+    video_id = entry.get("id")
+    url = entry.get("webpage_url") or entry.get("url")
+    if url and url != video_id:
+        return youtube_recording_id(str(url), video_id)
+    if isinstance(video_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return video_id
+    return None
+
+
 def search(
     query: str,
     limit: int = 1,
@@ -474,8 +485,10 @@ def search(
 ) -> list[dict[str, Any]]:
     if not query.strip() or limit < 1:
         return []
-    request = f"ytsearch{limit}:{query}"
-    options = {
+    # A standalone handle requests a channel's Videos tab. Keep text searches unchanged.
+    handle = re.fullmatch(r"@[\w.-]{1,100}", query.strip())
+    request = f"https://www.youtube.com/{handle[0]}/videos" if handle else f"ytsearch{limit}:{query}"
+    options: dict[str, Any] = {
         "extract_flat": "in_playlist",
         "playlistend": limit,
         "browser_profile": browser_profile,
@@ -483,6 +496,8 @@ def search(
         "retries": 0,
         "extractor_retries": 0,
     }
+    if handle:
+        options["noplaylist"] = False
     try:
         result = _extract(request, **options)
     except YouTubeError as error:
@@ -491,17 +506,23 @@ def search(
         time.sleep(1)
         result = _extract(request, **options)
     entries = result.get("entries") or []
-    return [
-        {
-            "id": entry.get("id"),
+    videos = []
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            continue
+        video_id = _search_video_id(entry)
+        if video_id is None:
+            continue
+        videos.append({
+            "id": video_id,
             "title": entry.get("title") or "[Untitled YouTube result]",
-            "url": _webpage_url(entry),
+            "url": f"https://www.youtube.com/watch?v={video_id}",
             "duration": entry.get("duration"),
             "thumbnail": entry.get("thumbnail"),
-        }
-        for entry in entries
-        if isinstance(entry, Mapping)
-    ]
+        })
+        if len(videos) >= limit:
+            break
+    return videos
 
 
 def playlist_entries(

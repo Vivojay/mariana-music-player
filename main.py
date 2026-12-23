@@ -12073,7 +12073,12 @@ def choose_media_url(media_url_choices: list, yt: bool = True, presentation=None
 
     if yt:
         if len(media_url_choices) == 1:
-            media_name, media_url = media_url_choices[0]
+            # A numbered search can return just one row. Its index is still present.
+            row = media_url_choices[0]
+            if len(row) == 3:
+                _, media_name, media_url = row
+            else:
+                media_name, media_url = row
             play_vas_media(media_name=media_name, media_url=media_url, single_video=True,
                            **_presentation_options(presentation))
 

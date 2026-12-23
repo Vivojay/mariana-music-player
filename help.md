@@ -227,6 +227,7 @@ Group paths are one-based, such as `2.3.1`; durable node IDs are also accepted.
 | `find --in queue <terms> [count]` | Search the current queue without changing its order |
 | `find --in playlist "<name>" <terms> [count]` | Search one named playlist in playlist order |
 | `/ys <query> [count] [--new]` | Search YouTube and play the selected result (replays the remembered canonical match unless `--new`) |
+| `/ys "@handle" 15` | List up to 15 videos from a channel’s Videos tab. One result plays immediately. Use `/ysq "@handle" 15` to queue instead. Add words after the handle for a normal text search. |
 | `queue ys "<query>" [count]`, `/ysq "<query>" [count]` | Search YouTube and queue the selected result without playing it |
 | `/yl <YouTube URL>` | Play a YouTube URL |
 | `/ml <URL>` | Resolve and play a public yt-dlp-supported media page or direct media URL |

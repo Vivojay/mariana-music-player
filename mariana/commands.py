@@ -298,7 +298,7 @@ def order_matches(matches, request, documents):
     else:
         matches.sort(key=lambda row: row[0], reverse=request.sort == "index" and request.descending)
         if request.sort != "index":
-            def field(row):
+            def field(row) -> str | int | None:
                 index, label = row
                 doc = documents.get(index) if documents is not None else None
                 value = getattr(doc, request.sort, None)
@@ -306,10 +306,16 @@ def order_matches(matches, request, documents):
                     value = value or label
                 return value.casefold().strip() if isinstance(value, str) else value
 
-            present, missing = [], []
+            # Compute each key once. Missing metadata stays last in either direction.
+            present: list[tuple[str | int, tuple[int, str]]] = []
+            missing = []
             for row in matches:
-                bucket = missing if field(row) in (None, "") else present
-                bucket.append(row)
-            present.sort(key=field, reverse=request.descending)
-            matches = [*present, *missing]
+                value = field(row)
+                if value is None or value == "":
+                    missing.append(row)
+                else:
+                    present.append((value, row))
+            present.sort(key=lambda item: item[0], reverse=request.descending)
+            matches = [row for _, row in present]
+            matches.extend(missing)
     return matches[:request.limit]
