@@ -179,13 +179,15 @@ class HostCommands(TestCase):
     def test_guided_signin_launches_only_the_selected_local_profile(self):
         env = {}
         with (
-            patch.object(main, "os", SimpleNamespace(environ=env)),
+            patch.object(main, "os", SimpleNamespace(environ=env, getenv=env.get)),
             patch.object(main, "shutil") as files,
             patch.object(main, "sp") as processes,
         ):
-            main.sys.platform = "linux"
-            with self.assertRaisesRegex(ValueError, "Windows"):
-                main._open_youtube_signin("edge")
+            for platform in ("linux", "darwin"):
+                main.sys.platform = platform
+                with self.assertRaisesRegex(ValueError, "Use Firefox for guided sign-in"):
+                    main._open_youtube_signin("edge")
+            processes.Popen.assert_not_called()
             main.sys.platform = "win32"
             with self.assertRaisesRegex(ValueError, "Choose Firefox"):
                 main._open_youtube_signin("other")

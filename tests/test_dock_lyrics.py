@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from mariana import paired_picture
 from mariana.lyrics_display import lookup_title, show_terminal_lyrics
 from mariana.lyrics_presentation import LyricsPresentationService
 from mariana.models import IdentityStatus, LyricsResult, MediaRef, MediaSource, PlaybackSnapshot, PlaybackState
@@ -40,6 +41,7 @@ class DockLyrics(unittest.TestCase):
 
     def run_command(self, line):
         env = {"visible": True, "raw_command": line, "re": re, "commandslist": line.split(), "TIMED_LYRICS": self.service,
+                   "paired_picture": paired_picture,
                    "_ensure_media_playable": lambda media: None, "vas": SimpleNamespace(controller=self.controller),
                    "IPrint": lambda msg, **kw: self.output.append(msg), "DESKTOP_CONTROL": self.desktop,
                    "PlaybackBlockedError": ValueError, "_command_rejection": lambda raw, msg: msg}
@@ -61,6 +63,15 @@ class DockLyrics(unittest.TestCase):
         self.assertEqual(self.resolver.lyrics.call_count, 1)
         self.run_command("lyrics current --refresh")
         self.assertTrue(self.resolver.lyrics.call_args.kwargs["refresh"])
+
+    def test_stale_controller_cannot_request_lyrics_for_the_next_track(self):
+        with paired_picture.from_controller(SimpleNamespace(lyrics_target="previous")):
+            self.run_command("lyrics current")
+        self.assertIn("The recording changed. Open Lyrics again.", self.output)
+        self.resolver.lyrics.assert_not_called()
+        self.desktop.emit.assert_not_called()
+        self.assertEqual(self.run_command("lyrics")["active"]["text"], "Second cue")
+        self.resolver.lyrics.assert_called_once()
 
     def test_no_active_media(self):
         self.controller.snapshot.return_value = PlaybackSnapshot(PlaybackState.IDLE)
