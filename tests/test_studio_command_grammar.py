@@ -129,3 +129,17 @@ def test_only_native_completion_advertises_grants_and_host_recognition():
         assert form in native and form not in portable
     assert "accounts handoff youtube" in portable and "accounts handoff youtube" not in native
     assert "dj mixxx external background" in native and "dj mixxx external background" not in portable
+
+
+def test_host_service_names_complete_after_both_access_verbs():
+    from mariana.command_assist import command_suggestions
+    from mariana.studio_api import PREFIX, ROUTES
+
+    services = {"all", *(route.removeprefix(PREFIX) for route in ROUTES)}
+    for access in ("allow", "deny"):
+        for service in sorted(services):
+            prefix = f"web services {access} "
+            line = prefix + service[:-1]
+            choices = command_suggestions(line, len(line), limit=30)
+            assert prefix + service in {item.apply(line)[0].strip() for item in choices if item.kind == "value"}, line
+            assert not command_suggestions(line, len(line), surface="portable"), line

@@ -72,7 +72,11 @@ def local_recognizer(path, *, commands=False):
             lookup = getattr(model, "vosk_model_find_word", None)
             if callable(lookup):
                 tokens = {word for phrase in vocabulary for word in phrase.split()}
-                known = {word for word in tokens if word == "[unk]" or lookup(word) >= 0}
+                known = {"[unk]"}
+                for word in tokens - known:
+                    word_id = lookup(word)
+                    if type(word_id) is int and word_id >= 0:
+                        known.add(word)
                 vocabulary = [p for p in vocabulary if all(w in known for w in p.split())]
             if len(vocabulary) < 2:
                 raise ValueError("No matching Vosk command vocabulary.")

@@ -6,12 +6,14 @@
 | --- | --- | --- |
 | 1. Pulse and plug-ins | Existing Pulse banks, envelope editor and MIDI controls remain available. | Gross Beat reference comparisons and wider VST parity are deferred. |
 | 2. Source and patches | PC1 uses the primary folder. The linked checkout was archived after verification. | Preserve independent local patches. Update another machine only when switching to it. |
-| 3. Waveforms | Reuse WASM peak data, limit canvas work to changed pixels, recover from blocked pixel copies and yield between scans. | Measure CPU, memory and frame timing on the target hardware. |
+| 3. Waveforms | Reuse WASM peak data, limit canvas work to changed pixels, recover from blocked pixel copies and yield between scans. | The benchmark records process CPU time, memory usage and frame submission time. Measure end-to-end display latency on target hardware. |
 | 4. Mixxx | Validate recent bridge readiness, retire stale probes, cancel pending setup and guard against duplicate writes. Public Studio supports deck, mixer and routing controls after host setup. | Verify a physical controller, device routing and a live installer. |
-| 5. Video | Route pictures and captions to the requesting controller. Handle a network interruption without replaying a control. | Verify actual provider media, captions and phone reconnection during playback. |
+| 5. Video | Route pictures and captions to the requesting controller. Retry interrupted status reads in audio and video sessions without replaying a control. | Verify actual provider media, captions and phone reconnection during playback. |
 | 6. XP | Keep local scores and add opt-in contributor limits, rate windows, duplicate handling and withdrawal tests to the private service. | Provision an operator and endpoint, then validate consent and real multi-device totals before public use. |
 | 7. Voice | Add confirmed spoken actions, isolated recognition state, model diagnostics, guided Firefox sign-in and external YouTube actions on Android. | Validate actual microphones, downloaded models and device browser handoff. |
 | 8. Services | 39 versioned reads plus 7 companion paths with schemas and revocation tests. | Qualify live clients with actual hardware and providers. |
+
+The [controller checks](TESTING.md) exercise two device grants on loopback. They use synthetic media so the host never shares a personal library. For a phone test, open a new approved session and use a separate Live Room invitation for audio.
 
 See [public sessions](PUBLIC_WEB_SESSION.md) for approved controller actions, [discovery tools](DISCOVERY_TOOLS.md) for scripting, search and schedules, and [Live Rooms](LIVE_AND_DISCOVERY.md) for listen-only audio. The shared artist endpoint is optional. No software update grants access to a third party.
 

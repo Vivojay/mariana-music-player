@@ -444,3 +444,27 @@ test('expiry releases stale video and invalid metadata cannot poison the clock',
   assert.equal(sample.seek,true)
   assert.equal(sample.rate,1)
 })
+
+test('audio-only sessions recover one dropped state read without submitting controls', async () => {
+  const {events, timer, state, element, poll, requests, transfers} = controller();
+  state.picture = false;
+  await element('pair').onclick();
+  state.offline = true;
+  await poll();
+  assert.equal(element('native-controls').inert, true);
+  assert.match(element('native-message').textContent, /Reconnecting/);
+  await element('advance').onclick();
+  assert.match(element('native-pending').textContent, /reconnect/);
+  const late = timer(), count = state.polls;
+  state.offline = false;
+  await Promise.all([events.online(), late()]);
+  assert.equal(state.polls, count + 1);
+  assert.equal(element('native-controls').inert, false);
+  assert.equal(element('native-message').textContent, '');
+  assert.deepEqual(requests, []);
+  assert.deepEqual(transfers, []);
+  state.deny = true;
+  await poll();
+  assert.equal(element('native-controls').hidden, true);
+  assert.match(element('native-message').textContent, /Revoked/);
+});

@@ -5,6 +5,8 @@ import {peakReader, waveColumns, waveBackend} from '../desktop/wavePeaks.ts'
 import {wavePainter} from '../desktop/wavePaint.ts'
 import '../web/player/dj-engine.js'
 
+const cpuStart = process.cpuUsage()
+const rssStart = process.memoryUsage().rss
 const peaks = Array.from({length:8192}, (_,i)=>((i*1640531513)>>>24))
 const plain = peakReader(peaks,false)
 const automatic = peakReader(peaks)
@@ -116,5 +118,8 @@ const painting={frames,width:1200,ratio:1.25,full:paintTrace(true,false),station
 assert.ok(painting.stationary.fills<painting.full.fills/10)
 assert.equal(painting.following.fills,painting.full.fills)
 const deckPcm=await analyzeDeck()
-console.log(JSON.stringify({painting,deckPcm,node:process.version,platform:process.platform,architecture:process.arch,iterations,
+const cpu = process.cpuUsage(cpuStart)
+const resources = {userMs:cpu.user / 1000, systemMs:cpu.system / 1000, rssStartBytes:rssStart,
+  rssEndBytes:process.memoryUsage().rss, peakRssKiB:process.resourceUsage().maxRSS}
+console.log(JSON.stringify({resources,painting,deckPcm,node:process.version,platform:process.platform,architecture:process.arch,iterations,
   compiledKernel:waveBackend(), wasmAvailable:typeof WebAssembly!=='undefined',results,viewports,alternating,cachedMs:measure(i=>compute(0,180,1200,180)[i%first.length]).ms},null,2))

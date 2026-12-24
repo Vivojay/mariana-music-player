@@ -240,7 +240,18 @@ def _contexts(previous, surface):
                 break
     matches = [ctx for rule in rules if (ctx := _context(rule, previous)) is not None]
     best = max((ctx.specificity for ctx in matches), default=0)
-    return [ctx for ctx in matches if ctx.specificity == best]
+    selected = [ctx for ctx in matches if ctx.specificity == best]
+    # A literal catalogue form such as "web services allow" can end one
+    # token before a manifest rule that enumerates both verb and operand.
+    if len(selected) < len(matches) and not any(ctx.part or ctx.pending or ctx.flags for ctx in selected):
+        choices = [
+            ctx for ctx in matches
+            if ctx.specificity == best - 1 and len(ctx.rule.path) == len(previous) + 1
+            and _placeholder(ctx.part) in ctx.rule.values
+        ]
+        if choices:
+            return choices
+    return selected
 
 
 def _displayable(text):

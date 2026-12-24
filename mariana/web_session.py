@@ -151,7 +151,7 @@ class NativeSession:
         self.terminal_revision = 0
         self.terminal_error = None
         self.wake = threading.Event()
-        self.lyrics_projection = None
+        self.lyrics_projection: Callable[[], dict[str, Any] | None] | None = None
         self.lyrics_target: str | None = None
         self.lyrics_ticket: int | None = None
         self.search_choice: tuple[str, float, str, tuple] | None = None
@@ -446,7 +446,7 @@ class NativeSession:
     def request(self, route, bearer, data, catalog):
         if route in STUDIO_ROUTES:
             return self._studio(route, bearer, data)
-        lyrics = None
+        lyrics: dict[str, Any] | None = None
         if route == "state" and data.get("lyrics") is True:
             with self.lock:
                 allowed = (self.token and isinstance(bearer, str) and hmac.compare_digest(bearer, self.token)
@@ -518,14 +518,17 @@ class NativeSession:
                         and revision == self.install_revocations and occurrence == self.playback.get("occurrence")
                         and lyrics.get("visible") is True and lyrics.get("media_id")
                         and lyrics["media_id"] == self.playback.get("media_id")):
-                    reply["lyrics"] = {k: lyrics.get(k) for k in (
+                    projected: dict[str, Any] = {k: lyrics.get(k) for k in (
                         "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes", "voice_slots",
                         "word_timed", "state", "attribution", "plain", "ticket")}
-                    if isinstance(lyrics.get("matches"), list):
-                        reply["lyrics"]["matches"] = [
+                    matches = lyrics.get("matches")
+                    # Button positions must stay aligned with the host's one-based choices.
+                    if isinstance(matches, list) and all(isinstance(row, dict) for row in matches[:6]):
+                        projected["matches"] = [
                             {key: row.get(key) for key in ("title", "artist", "timed", "current", "wordTimed")}
-                            for row in lyrics["matches"][:6] if isinstance(row, dict)
+                            for row in matches[:6]
                         ]
+                    reply["lyrics"] = projected
                 return 200, reply
             if route == "recall":
                 if not self._recall_allowed():

@@ -50,3 +50,7 @@ On your own phone, open the exact link from `web session --public`. After confir
 - Open **Commands** for schedule and mix shortcuts. A draft can be edited before submission. Use `recall off` to stop remembering new commands in this public tab. `recall clear` clears tab history. Private terminal history stays on the host.
 
 An anonymous Live Room has no controller actions. Use `live start --info Evening` at the host for a read-only progress panel and adjacent queue entries. The host controls whether these details are shared and whether listeners hear the rack. The public session and the room have different invitations.
+
+### When the connection drops
+
+Flow and Console pause controls while retrying a lost status request twice, after 0.5 and 1 second. An online event can bring the next attempt forward. The browser discards old video frames and captions and requests fresh state. A failed write is never automatically repeated. Check the host state before retrying a write yourself. A denial or revocation ends the session immediately. After an extended outage ask the host for `web invite`.

@@ -172,7 +172,7 @@
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
-    resumePicture = null; pictureRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
+    resumeState = null; stateRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
     flow?.setEnabled(false); home?.hide(); home?.clear(); collections?.clear(); similar?.clear();
     if (pendingControl) pendingControl.reject(Error(message));
     pendingControl = null;
@@ -674,9 +674,9 @@
   });
   window.addEventListener('pagehide',resetStudio);
   let pollVersion = 0, submitting = false, expectedId = null, pendingControl = null;
-  let pictureRetries = 0, resumePicture = null;
-  window.addEventListener('online', () => resumePicture?.());
-  window.addEventListener('pagehide', () => { resumePicture = null; });
+  let stateRetries = 0, resumeState = null;
+  window.addEventListener('online', () => resumeState?.());
+  window.addEventListener('pagehide', () => { resumeState = null; });
   async function poll() {
     const version = pollVersion, policy = policyVersion, auth = token;
     try {
@@ -689,8 +689,10 @@
         location.replace('/?view=' + mode + '&public=1&resume=' + Date.now() + '#pair=' + result.renew);
         return;
       }
-      if (pictureRetries) {
-        pictureRetries = 0;
+      if (stateRetries) {
+        stateRetries = 0;
+        byId('native-controls').inert = false;
+        note.textContent = '';
         byId('picture-output').hidden = true;
         byId('picture-status').textContent = '';
       }
@@ -706,20 +708,24 @@
       if (!token || token !== auth) return;
       // Drop stale frames immediately. Reopen only from an authenticated state
       // poll, including when the host closed or replaced the video in between.
-      if (error instanceof StateNetworkError && !revoking && (pictureRevision != null || pictureRetries) &&
-          pictureRetries < 2) {
-        dropPicture();
-        byId('picture-output').hidden = false;
-        byId('picture-status').textContent = 'Reconnecting video to host…';
-        const delay = 500 * ++pictureRetries;
+      if (error instanceof StateNetworkError && !revoking && stateRetries < 2) {
+        // Retry only this read. Freeze controls until the host confirms access.
+        byId('native-controls').inert = true;
+        note.textContent = 'Reconnecting to Mariana…';
+        if (pictureRevision != null) {
+          dropPicture();
+          byId('picture-output').hidden = false;
+          byId('picture-status').textContent = 'Reconnecting video to host…';
+        }
+        const delay = 500 * ++stateRetries;
         // Either signal may win. A late timer must never start another poll loop.
         const retry = () => {
-          if (resumePicture !== retry) return;
-          resumePicture = null;
+          if (resumeState !== retry) return;
+          resumeState = null;
           clearTimeout(timer);
           if (auth === token) return poll();
         };
-        resumePicture = retry;
+        resumeState = retry;
         timer = setTimeout(retry, delay);
         return;
       }
@@ -727,6 +733,7 @@
     }
   }
   async function submitJob(endpoint, payload) {
+    if (stateRetries) throw Error('Wait for Mariana to reconnect.');
     if (!token || busy) throw Error('Wait for the current request to finish.');
     const auth = token;
     lock(true); pollVersion++; submitting = true;

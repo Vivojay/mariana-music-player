@@ -119,6 +119,18 @@ class ControllerReviewTests(TestCase):
             "version": 1, "seconds": None, "xp": None, "plays": None, "artistCount": None, "partial": None,
         })
 
+    def test_level_types_do_not_coerce_flags_or_missing_values(self):
+        for invalid in (None, False, "0", float("nan"), -0.01, 5.1):
+            with self.subTest(value=invalid):
+                self.now += 2
+                self.session.studio_view = lambda _, bad=invalid: {
+                    "mixer": {"main_meter": bad, "main_gain": bad, "headphone_gain": 0.125},
+                }
+                levels = self.post("mixxx-levels")
+                self.assertIsNone(levels["mainMeter"])
+                self.assertIsNone(levels["mainGain"])
+                self.assertEqual(levels["headphoneGain"], 0.125)
+
     def test_level_and_period_reads_bound_values_and_recheck_grants(self):
         self.session.studio_view = lambda _: {
             "periods": {"1d": {"plays": 1, "seconds": 123, "xp": 2, "partial": False, "title": "PRIVATE"},

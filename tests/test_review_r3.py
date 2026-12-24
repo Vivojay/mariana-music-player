@@ -131,6 +131,20 @@ class RecognitionTests(TestCase):
             capture.local_recognizer(folder)
             self.assertEqual(len(vosk.KaldiRecognizer.call_args.args), 2)
 
+    def test_zero_is_a_word_id_but_invalid_ids_never_authorize_phrases(self):
+        model = Mock()
+        vosk = SimpleNamespace(Model=Mock(return_value=model), KaldiRecognizer=Mock())
+        self.addCleanup(capture._command_model.cache_clear)
+        with TemporaryDirectory() as folder, patch.dict(sys.modules, {"vosk": vosk}):
+            for invalid in (None, False, "1", -1, 1.5):
+                with self.subTest(invalid=invalid):
+                    model.vosk_model_find_word.side_effect = lambda word, bad=invalid: bad if word == "lyrics" else 0
+                    capture.local_recognizer(folder, commands=True)
+                    grammar = json.loads(vosk.KaldiRecognizer.call_args.args[2])
+                    self.assertIn("show queue", grammar)
+                    self.assertNotIn("show lyrics", grammar)
+                    self.assertIn("[unk]", grammar)
+
     def test_whisper_hints_apply_only_to_commands(self):
         def example(cmd, **kwargs):
             out = Path(cmd[cmd.index("-of") + 1]).with_suffix(".json")

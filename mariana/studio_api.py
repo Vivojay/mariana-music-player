@@ -219,9 +219,11 @@ def _monitor(name: str, reader: Reader | None) -> dict:
         mix = data.get("mixer")
         controls = mix if isinstance(mix, dict) else {}
 
-        def level(key, high):
+        def level(key: str, high: int) -> int | float | None:
             value = controls.get(key)
-            return value if type(value) in (int, float) and 0 <= value <= high else None
+            if (type(value) is int or type(value) is float) and 0 <= value <= high:
+                return value
+            return None
 
         clipped = controls.get("main_clipping")
         return {"version": 1, "probing": data.get("probing") is True, "mainMeter": level("main_meter", 1),

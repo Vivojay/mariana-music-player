@@ -1,5 +1,13 @@
 # Testing Mariana
 
+## Two-device controller checks
+
+From a prepared source checkout, activate the project Python environment and run `node tools/check_controller.mjs --http`. This starts a loopback server on a temporary port. A simulated host approves two clients with separate grants, supplies lyric versions for a synthetic recording, then downgrades and revokes one client. The other must stay connected. The fixture never starts a relay or takes over a running player.
+
+To exercise the actual Flow and Console pages, run `node tools/check_controller.mjs` with the project Playwright dependency and an installed Chromium browser. It uses fresh 390 and 1280 pixel browser contexts, blocks off-host page requests and interrupts one status read. Set `MARIANA_TEST_BROWSER` for a nonstandard browser path or `MARIANA_TEST_PYTHON` for a specific interpreter. The simulated phone viewport cannot establish performance on a physical device or on a public network.
+
+Run `node --experimental-strip-types tools/benchmark_wave.mjs` with other CPU-intensive work paused. Compare equal checksums first, then review frame submission times, process CPU time, starting and ending resident memory, and peak resident memory. The canvas records drawing operations. Its measurements exclude actual GPU presentation.
+
 ## Command completion and paired picture regression checks
 
 Run `npm test`, `npm run build`, `npm run rebuild:native` and `npm run test:e2e:dev` in a prepared checkout. On headless Linux run the last step under `xvfb-run -a`. Use the real command catalog for the Electron test. Check that Tab and click edit the field, Escape dismisses the list, and Enter sends `sleep status` exactly once.

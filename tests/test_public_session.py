@@ -234,6 +234,23 @@ class TestPublicSession(unittest.TestCase):
         self.hub.publish({"occurrence": "z", "media_id": "different"})
         self.assertNotIn("lyrics", self.send("state", token, lyrics=True)[1])
 
+    def test_lyrics_choices_are_bounded_and_only_share_public_fields(self):
+        token = self.connect("library")
+        self.assertEqual(self.send("command", token, command="lyrics", occurrence="a")[0], 202)
+        owner, _ = self.hub.take()
+        owner.finish("Loading")
+        projection = {"visible": True, "media_id": "b", "ticket": 1}
+        owner.lyrics_projection = lambda: projection
+        for invalid in (None, "PRIVATE", {"title": "PRIVATE"}):
+            projection["matches"] = invalid
+            self.assertNotIn("matches", self.send("state", token, lyrics=True)[1]["lyrics"])
+        projection["matches"] = [{"title": str(i), "secret": "PRIVATE"} for i in range(10)]
+        result = self.send("state", token, lyrics=True)[1]["lyrics"]["matches"]
+        self.assertEqual([row["title"] for row in result], list("012345"))
+        self.assertNotIn("PRIVATE", str(result))
+        projection["matches"] = [None, {"title": "A"}, "PRIVATE"]
+        self.assertNotIn("matches", self.send("state", token, lyrics=True)[1]["lyrics"])
+
     def test_youtube_choice_is_single_use_and_bound_to_device_and_action(self):
         first, second = self.connect(), self.connect()
         self.assertEqual(self.send("command", first, command="/ys artist 2")[0], 202)
