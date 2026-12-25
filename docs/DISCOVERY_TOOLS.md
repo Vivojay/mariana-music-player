@@ -44,6 +44,7 @@ From the source folder with the project environment activated, try the following
 python -m mariana f simar --sort title
 python -m mariana --json f simar --sort rating --desc 5
 python -m mariana complete 'f simar --sort '
+python -m mariana --json complete --history 'f ima'
 python -m mariana --json commands queue
 python -m mariana schedule status
 python -m mariana schedule run weekly
@@ -52,6 +53,8 @@ python -m mariana --line 'find --in playlist "Road trip" simar'
 ```
 
 Put global options before the command. Use `--profile NAME` and `--workspace NAME` to select existing data. Initialize the profile in the player first. Direct library find uses a read-only SQLite snapshot of the indexed library. Other native commands can load profile services. Avoid concurrent edits to the same profile.
+
+Ordinary `complete` returns syntax suggestions. Use `complete --history` on your own machine to include [repeated music searches](COMMAND_COMPLETION.md#repeated-music-searches) saved with `recall searches`. The local Python equivalent is `api.complete("f ima", history=True)`. Both read the selected profile and workspace without adding a search or changing the saving preference. Focus mode blocks this history lookup. Avoid sharing its output in public logs.
 
 `--json` returns `ok`, `output`, `data` and `error`. Search and saved mixes include structured rows. Other native operations can return text only. Exit 2 indicates a rejected or failed one-shot request. Some legacy commands print warnings without a structured failure. The `commands` catalogue includes interactive syntax too. JSON includes permitted head-level operations under `standalone` and `session_extra`. Null means unavailable in that group. An empty string permits the bare head. An asterisk passes operands to the native parser.
 

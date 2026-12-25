@@ -7,7 +7,8 @@ const vm = require('node:vm');
 const { execFileSync } = require('node:child_process');
 
 const script = fs.readFileSync(0, 'utf8');
-const packet = 19200;
+const packet = 7680;
+const part = .48;
 function ffmpeg(args, input) {
   return execFileSync('ffmpeg', ['-v', 'error', ...args], {
     input, maxBuffer: 16 * 1024 * 1024, windowsHide: true, timeout: 15000
@@ -36,13 +37,13 @@ async function check(rate) {
     },
     createBuffer(channels, length, sampleRate) {
       assert.equal(channels, 1);
-      assert.equal(length, 1.2 * sampleRate);
+      assert.equal(length, part * sampleRate);
       return { duration: length / sampleRate, copyToChannel(a) { this.pcm = Float32Array.from(a); } };
     },
     createBufferSource() {
       return {
         connect() {},
-        start(when) { scheduled.push({ when, pcm: this.buffer.pcm, now: time, id: requests.at(-1) }); }
+        start(when, offset) { assert.equal(offset,0); scheduled.push({ when, pcm: this.buffer.pcm, now: time, id: requests.at(-1) }); }
       };
     }
   };
@@ -54,9 +55,11 @@ async function check(rate) {
     window: { AudioContext: function() { return ctx; } },
     addEventListener() {},
     setTimeout(fn, ms) { time += ms / 1000; fn(); },
-    AbortSignal,
+    AbortSignal, AbortController, performance: { now: () => time*1000 },
     async fetch(path) {
-      if (path === './state') return { ok: true, json: () => ({ name: 'Test', first: 1, last: 5 }) };
+      if (path === './state') return { ok: true, json: () => ({ name: 'Test', first: 1, last: 4,
+        sync:{head:2.18, target:1.8, revision:1, cut:0} }) };
+      assert.ok(path.endsWith('?v=1'));
       const n = parseInt(path.slice(2), 10);
       requests.push(n);
       if (n === 11 || requests.length > 16) { btn.onclick(); return { ok: false, status: 404 }; }
@@ -65,7 +68,7 @@ async function check(rate) {
         time += .25;
         return { ok: false, status: 503 };
       }
-      time += n === 6 ? 2.36 : .16;
+      time = Math.max(time+.006, n*part-2.18+.015) + (n===6 ? .4 : 0);
       return { ok: true, arrayBuffer: () => Uint8Array.from(encoded.subarray((n - 1) * packet, n * packet)).buffer };
     }
   };
@@ -80,9 +83,10 @@ async function check(rate) {
   let peakError = 0;
   for (const [i, { when, pcm, now, id }] of scheduled.entries()) {
     assert.ok(when > now);
-    if (i < 3) assert.equal(id, 5);
-    assert.ok(Math.abs(when - scheduled[0].when - 1.2 * i) < 1e-7);
-    assert.equal(pcm.length, 1.2 * rate);
+    assert.equal(id, i + 3);
+    assert.ok(Math.abs(2.18 + when - (i+1)*part - 1.8)<1e-7);
+    assert.ok(Math.abs(when - scheduled[0].when - part * i) < 1e-7);
+    assert.equal(pcm.length, part * rate);
     for (let j = 0; j < pcm.length; j++) {
       peakError = Math.max(peakError, Math.abs(pcm[j] - reference[(i + 1) * pcm.length + j]));
     }

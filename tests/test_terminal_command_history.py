@@ -95,6 +95,52 @@ def test_search_opt_in_filter_and_clear_across_readers(tmp_path):
     assert not two.get_strings()
 
 
+def test_clear_and_append_on_the_same_clock_tick(tmp_path):
+    from unittest.mock import patch
+
+    path = tmp_path / "shared.db"
+    one, two = SessionHistory(path), SessionHistory(path)
+    with patch("mariana.terminal_history.time.time_ns", return_value=1_700_000_000_000_000_000):
+        assert "music searches" in one.manage("searches")
+        one.append_string("find Artist")
+        one.append_string("find Artist")
+        assert two.suggestions("f Art", 5)
+        assert two.clear()
+        one.append_string("play 7")
+        assert one.get_strings() == two.get_strings() == ["play 7"]
+        assert not one.suggestions("f Art", 5)
+        assert SessionHistory(path).get_strings() == ["play 7"]
+        assert two.clear()
+        assert one.get_strings() == []
+        one.append_string("play 7")
+        two.append_string("play 8")
+        assert one.get_strings() == two.get_strings() == ["play 7", "play 8"]
+        assert two.set_saving(False)
+        one.append_string("..")
+        assert one.get_strings() == [".."]
+        assert not two.get_strings()
+        assert not SessionHistory(path).get_strings()
+        assert two.clear()
+        assert not one.get_strings()
+
+
+def test_recall_order_survives_clock_rollback_and_reopen(tmp_path):
+    from unittest.mock import patch
+
+    path = tmp_path / "recall.db"
+    first = SessionHistory(path)
+    with patch("mariana.terminal_history.time.time_ns", return_value=2_000_000_000):
+        first.append_string("play 1")
+        first.append_string("play 2")
+    with patch("mariana.terminal_history.time.time_ns", return_value=1_000_000_000):
+        second = SessionHistory(path)
+        second.append_string("play 1")
+        assert first.get_strings() == second.get_strings() == ["play 2", "play 1"]
+        assert second.clear()
+        SessionHistory(path).append_string("play 3")
+        assert first.get_strings() == second.get_strings() == ["play 3"]
+
+
 def test_prompt_restarts_draft_cursor_and_edit_without_dispatch(tmp_path):
     import os
     from unittest.mock import patch

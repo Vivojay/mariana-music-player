@@ -18,10 +18,25 @@ def commands(prefix=""):
             if any(name.casefold().startswith(prefix) for name in (row["canonical"], *row["aliases"]))]
 
 
-def complete(line, cursor=None):
+def complete(line, cursor=None, *, history=False):
+    """Offer syntax edits. Only explicit local callers request saved music suggestions."""
     from .command_assist import command_suggestions
 
-    choices = command_suggestions(line, len(line) if cursor is None else cursor)
+    if cursor is not None and (not isinstance(cursor, int) or not 0 <= cursor <= len(line)):
+        return []
+    if history:
+        from prompt_toolkit.document import Document
+
+        from .focus_mode import FocusStateStore
+        from .paths import runtime_paths
+        from .terminal_history import SessionHistory
+        from .terminal_prompt import CommandCompleter
+
+        if FocusStateStore(runtime_paths().state("focus-state.json")).load().active:
+            raise ValueError("Focus mode is active.")
+        choices = CommandCompleter(history=SessionHistory()).choices(Document(line, cursor))
+    else:
+        choices = command_suggestions(line, len(line) if cursor is None else cursor)
     return [{"line": item.apply(line)[0], "cursor": item.apply(line)[1],
              "label": item.label, "description": item.summary} for item in choices]
 

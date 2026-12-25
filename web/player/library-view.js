@@ -15,7 +15,7 @@
       && !event.target?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable=false]), .xterm');
   }
 
-  function mount({input, list, status, more, load, actions}) {
+  function mount({input, list, status, more, load, actions, workspace}) {
     let generation = 0;
     let next = 0;
     let total = 0;
@@ -91,6 +91,11 @@
       total = 0;
       busy = false;
       query = value.trim().slice(0, 160);
+      if (available && workspace && list.getClientRects().length && input.form) {
+        // Return from deep results to the first match without hiding the keyboard.
+        const delta = list.getBoundingClientRect().top - input.form.getBoundingClientRect().bottom;
+        if (delta < 0) workspace.scrollTop += delta - 8;
+      }
       list.replaceChildren();
       list.scrollTop = 0;
       more.hidden = true;
@@ -103,12 +108,16 @@
 
     const onInput = () => reset(input.value, false);
     const onScroll = () => {
-      if (!more.hidden && more.textContent === 'Show more' &&
-          list.scrollHeight - list.scrollTop - list.clientHeight < 120) void fetchPage();
+      if (more.hidden || more.textContent !== 'Show more' || busy) return;
+      if (workspace) {
+        if (!list.getClientRects().length) return;
+        const bounds = list.getBoundingClientRect(), frame = workspace.getBoundingClientRect();
+        if (bounds.bottom >= frame.top && bounds.bottom < frame.bottom + 360) void fetchPage();
+      } else if (list.scrollHeight - list.scrollTop - list.clientHeight < 120) void fetchPage();
     };
     const onMore = () => void fetchPage();
     input.addEventListener('input', onInput);
-    list.addEventListener('scroll', onScroll, {passive:true});
+    (workspace || list).addEventListener('scroll', onScroll, {passive:true});
     more.addEventListener('click', onMore);
 
     return {
@@ -127,7 +136,7 @@
         ++generation;
         clearTimeout(timer);
         input.removeEventListener('input', onInput);
-        list.removeEventListener('scroll', onScroll);
+        (workspace || list).removeEventListener('scroll', onScroll);
         more.removeEventListener('click', onMore);
       },
     };
@@ -232,15 +241,16 @@ globalThis.MarianaListeningTools = function listeningTools(seek, clock, request,
     chapters.append(node('summary','','Chapters'), document.createTextNode('Snap within 6 px '), mode, list);
     const streams = node('details','paired-streams'), summary = node('summary','','Streams'), rows = node('div','paired-list');
     streams.append(summary,rows);
-    const cover = button('', () => {});
-    cover.className = 'art-trigger';
+    const cover = options.art?.trigger || button('', () => {});
+    if (!options.art?.trigger) cover.className = 'art-trigger';
     cover.hidden = true;
     cover.title = 'Open artwork';
     cover.setAttribute('aria-label','Open artwork');
     const art = options.art && globalThis.MarianaArt?.create({...options.art,trigger:cover});
     const notice = node('small','');
     notice.setAttribute('role','status');
-    strip.append(cover,chapters,streams,notice);
+    if (!options.art?.trigger) strip.append(cover);
+    strip.append(chapters,streams,notice);
     const anchor = options.portable ? document.querySelector('.player-feature .stage') : scrubber;
     (anchor || scrubber).after(strip);
     let state = {}, key, identity, markers = [], starts = [], sequence = 0, offset = 0, timer, shared = false;

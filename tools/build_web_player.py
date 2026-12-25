@@ -11,6 +11,7 @@ import struct
 import sys
 import webbrowser
 import zlib
+from datetime import date
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -82,6 +83,11 @@ def build(destination):
     assets['tone-bank.js'] = b'globalThis.MarianaToneBank = ' + (ROOT / 'mariana/tone_bank.json').read_bytes() + b';\n'
     # Keep the static build dependency-free when invoked directly by file path.
     import runpy
+    calendar = runpy.run_path(str(ROOT / 'mariana/occasions.py'))['portable_calendar'](date.today().year)
+    regional = (source / 'region.js').read_bytes()
+    assets['player.js'] = (b"'use strict';\nglobalThis.MarianaCalendar=" + json.dumps(calendar, separators=(',', ':')).encode()
+                           + b';\n' + regional + b'\n' + assets['player.js'])
+    assets['player.css'] += b'\n' + (source / 'device.css').read_bytes()
     browser_assets = runpy.run_path(str(ROOT / 'mariana/browser_assets.py'))
     surface = browser_assets['browser_surface_assets'](ROOT)
     assets.update({name: data for name, (data, _mime) in surface.items()})

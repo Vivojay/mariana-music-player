@@ -23,7 +23,7 @@
       layer.append(mark);
     }
   }
-  function create({transport, seek, load, fetchCover, trigger}) {
+  function create({transport, seek, load, fetchCover, trigger, onImage}) {
     const panel = document.createElement('dialog');
     panel.className = 'art-stage';
     panel.setAttribute('aria-label','Now playing artwork');
@@ -61,7 +61,7 @@
       frame.setAttribute('aria-pressed',String(value));
       frame.setAttribute('aria-label',value ? 'Fit cover' : 'Enlarge cover');
     }
-    function display(value, message) {
+    function display(value, message, mime) {
       if (url && url !== value && url.startsWith('blob:')) URL.revokeObjectURL(url);
       url = value;
       for (const img of [wash,print,thumb]) {
@@ -71,6 +71,7 @@
         else img.removeAttribute('src');
       }
       if (trigger) trigger.hidden = !value;
+      onImage?.(value, mime, data, message);
       frame.hidden = !value;
       empty.hidden = !!value;
       q('.art-empty p').textContent = message || '';
@@ -84,7 +85,7 @@
         const image = await load(data.key);
         if (id !== revision) return;
         if (image instanceof Blob && image.size > 0 && image.size <= 8388608 && /^image\/(png|jpeg|webp)$/.test(image.type)) {
-          display(URL.createObjectURL(image));
+          display(URL.createObjectURL(image), '', image.type);
         } else if (typeof image === 'string' && /^data:image\/(png|jpeg|webp);base64,/.test(image)) display(image);
         else display(null,'No cover found on this recording.');
       } catch { if (id === revision) display(null,'Artwork could not be loaded.'); }
@@ -109,7 +110,7 @@
         range.max = String(duration || 1);
         range.value = String(pos);
       }
-      range.disabled = !duration || !m.seekable || !seek;
+      range.disabled = !duration || !m.seekable || !seek || m.allowSeek === false;
       if (m.locked) range.disabled = true;
       const markers = m.chapter_markers || [];
       renderLikes(q('.art-likes'),markers,duration);
@@ -128,7 +129,8 @@
       ].filter(Boolean).join('   ·   ');
       toggle.setAttribute('aria-label',playing(m.state) ? 'Pause' : 'Play');
       toggle.classList.toggle('art-playing',playing(m.state));
-      prev.disabled = next.disabled = toggle.disabled = !!m.locked;
+      prev.disabled = next.disabled = !!m.locked || m.allowSkip === false;
+      toggle.disabled = !!m.locked || m.allowPlayback === false;
       range.setAttribute('aria-valuetext',clock(pos)+(chapter ? ' '+chapter.title : ''));
     }
     let frameId, received = 0;
@@ -162,7 +164,7 @@
       previousFocus = null;
     }
     function update(next) {
-      const identity = JSON.stringify([next.media_id,next.key,next.loading,next.reason]);
+      const identity = JSON.stringify([next.media_id,next.key,next.loading,next.reason,next.imageRetry]);
       if (next.position_seconds !== data.position_seconds || next.state !== data.state
           || next.media_id !== data.media_id) received = performance.now();
       data = next;

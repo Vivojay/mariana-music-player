@@ -8,7 +8,7 @@ import threading
 import time
 import unicodedata
 from collections import Counter, deque
-from contextlib import closing
+from contextlib import closing, suppress
 from functools import lru_cache
 
 from prompt_toolkit.history import History
@@ -58,14 +58,40 @@ def _literal_commands():
     return {name for name in items if name.split()[0] not in {"q", "quit", "exit", "bye", "recall"}}
 
 
-_QUERY = re.compile(r"^(f|find|rfind|lfind|/ys|artist search|lyrics search) +(.+)$", re.I | re.ASCII)
+_QUERY = re.compile(r"^(f|find|rf|rfind|lf|lfind|/ys|artist search|lyrics search) +(.+)$", re.I | re.ASCII)
+_FIND_OPTIONS = frozenset(("--sort", "--order", "--asc", "--desc", "--fuzzy", "--exact"))
 
 
 def _search(line):
-    if not _QUERY.fullmatch(line):
+    match = _QUERY.fullmatch(line)
+    if not match or len(line) > 256:
         return False
-    return len(line) <= 256 and all(c.isalnum() or c in " '’\",-()" or
-                                    unicodedata.category(c).startswith("M") for c in line)
+    return all(c.isalnum() or c in " '’\",-()" or unicodedata.category(c).startswith("M") for c in match[2])
+
+
+def _terms(line):
+    """Extract only song text. Never learn options, scoped names, patterns or counts."""
+    from .command_parser import split_command
+    from .commands import SEARCH_NAMES, parse_search
+
+    match = _QUERY.fullmatch(line)
+    if not match or not _search(line) or _private(line):
+        return []
+    head = match[1].casefold()
+    try:
+        parts = split_command(match[2])
+        if any(word.startswith("-") and word.casefold() not in _FIND_OPTIONS for word in parts):
+            return []
+        if head in SEARCH_NAMES:
+            parts = list(parse_search([head, *parts]).query)
+        elif head == "/ys" and len(parts) > 1 and parts[-1].isdecimal():
+            parts.pop()
+    except ValueError:
+        return []
+    words = " ".join(parts).split()
+    if len(words) > 16 or any(word.startswith("-") or '"' in word or "'" in word for word in words):
+        return []
+    return words
 
 
 def _ordinary(line):
@@ -75,7 +101,7 @@ def _ordinary(line):
 def _private(line):
     return bool(re.search(r"(?:^|\s)(?:--?)?(?:password|passphrase|token|secret|api[_-]?key|key|pin|"
                           r"cookie[s]?|authorization|bearer|login|pair|invite|credential[s]?)(?:\s|[=:]|$)"
-                          r"|://|[?&]\w+=", line, re.I))
+                          r"|://|[?&]\w+=", line.replace('"', " ").replace("'", " "), re.I))
 
 
 class SessionHistory(History):
@@ -86,6 +112,7 @@ class SessionHistory(History):
         self.path = path if path is not None else runtime_paths().state("terminal", "history.sqlite3")
         self._entries = deque(maxlen=_LIMIT)
         self._entries_lock = threading.Lock()
+        self._clear_mark = 0
         self._uses: Counter[str] = Counter()
         self._cache_key = None
         self._phrases = []
@@ -107,6 +134,24 @@ class SessionHistory(History):
         db.execute("INSERT OR IGNORE INTO preference VALUES (1, 1)")
         db.execute("INSERT OR IGNORE INTO recall_options VALUES (1, 0, 0)")
 
+    @staticmethod
+    def _order(db):
+        # A clear and several commands can share a clock tick. Order writes in
+        # the SQLite transaction, including after a clock rollback or restart.
+        cleared, newest = db.execute(
+            "SELECT cleared, (SELECT coalesce(max(entered), 0) FROM recent) FROM recall_options WHERE id=1"
+        ).fetchone()
+        return cleared, max(time.time_ns(), cleared + 1, newest + 1)
+
+    def _sync_clear_locked(self, cleared):
+        # Session-only commands have no row in recent. Retire them by clear
+        # generation, independently of their local timestamps.
+        if cleared > self._clear_mark:
+            self._clear_mark = cleared
+            self._entries.clear()
+            self._uses.clear()
+            self._cache_key = None
+
     def _saved(self):
         try:
             if not self.path.is_file():
@@ -118,8 +163,7 @@ class SessionHistory(History):
                 searches, cleared = (db.execute("SELECT searches, cleared FROM recall_options WHERE id=1").fetchone()
                                      if options else (0, 0))
                 with self._entries_lock:
-                    while self._entries and self._entries[0][0] <= cleared:
-                        self._uses.pop(self._entries.popleft()[1], None)
+                    self._sync_clear_locked(cleared)
                 if not enabled or not enabled[0]:
                     return False, False, []
                 rows = db.execute("SELECT entered, line FROM recent ORDER BY entered DESC, rowid DESC LIMIT ?", (_LIMIT,))
@@ -136,8 +180,10 @@ class SessionHistory(History):
 
     def _configure(self, enabled=None, searches=False):
         self.error = ""
+        mark = 0
         try:
             with _WRITE_LOCK, closing(self._connect(create=True)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
                 self._prepare(db)
                 if enabled is not None:
                     db.execute("UPDATE preference SET enabled=? WHERE id=1", (int(enabled),))
@@ -147,15 +193,15 @@ class SessionHistory(History):
                             if not _ordinary(line):
                                 db.execute("DELETE FROM recent WHERE line=?", (line,))
                 if not enabled:
+                    _, mark = self._order(db)
                     db.execute("DELETE FROM recent")
-                    db.execute("UPDATE recall_options SET cleared=? WHERE id=1", (time.time_ns(),))
+                    db.execute("UPDATE recall_options SET cleared=? WHERE id=1", (mark,))
                 if not searches:
                     db.execute("DELETE FROM query_counts")
             self._cache_key = None
             if not enabled:
                 with self._entries_lock:
-                    self._uses.clear()
-                    self._entries.clear()
+                    self._sync_clear_locked(mark)
             return True
         except (sqlite3.Error, OSError):
             self.error = "Could not update saved command history."
@@ -165,8 +211,6 @@ class SessionHistory(History):
         return self._configure(bool(enabled))
 
     def clear(self):
-        with self._entries_lock:
-            self._entries.clear()
         return self._configure()
 
     def manage(self, action="status", *, paired=False):
@@ -186,16 +230,13 @@ class SessionHistory(History):
         mode = "commands and music searches" if searches else "commands"
         return f"Remembering {mode} locally ({len(rows)}/{_LIMIT}). Use recall clear or recall off."
 
-    def append_string(self, string):
-        if not string.strip() or len(string) > 4096 or not string.isprintable():
-            return
-        line = string.strip()
-        if line.split(maxsplit=1)[0].casefold() == "recall" or _private(line):
-            return
+    def _remember(self, line, cleared, stamp):
         # Repeating any line should refresh its position without displacing
         # another distinct entry when the session is full.
         with self._entries_lock:
-            stamp = time.time_ns()
+            self._sync_clear_locked(cleared)
+            if self._entries:
+                stamp = max(stamp, self._entries[-1][0] + 1)
             previous = next((entry for entry in self._entries if entry[1] == line), None)
             if previous is not None:
                 self._entries.remove(previous)
@@ -205,13 +246,30 @@ class SessionHistory(History):
             if _search(line):
                 self._uses[line] += 1
             self._cache_key = None
+            return stamp
+
+    def append_string(self, string):
+        if not string.strip() or len(string) > 4096 or not string.isprintable():
+            return
+        line = string.strip()
+        if line.split(maxsplit=1)[0].casefold() == "recall" or _private(line):
+            return
         ordinary = _ordinary(line)
         if not ordinary and not _search(line):
+            # A session-only line must never create a database or reach SQL.
+            cleared, stamp = 0, time.time_ns()
+            if self.path.is_file():
+                with suppress(sqlite3.Error, OSError, TypeError, ValueError), closing(self._connect()) as db:
+                    cleared, stamp = self._order(db)
+            self._remember(line, cleared, stamp)
             return
+        remembered = False
         try:
             with _WRITE_LOCK, closing(self._connect(create=True)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 self._prepare(db)
+                stamp = self._remember(line, *self._order(db))
+                remembered = True
                 db.execute("INSERT OR REPLACE INTO recent (line, entered) SELECT ?, ? "
                            "FROM preference p JOIN recall_options o ON o.id=p.id "
                            "WHERE p.id=1 AND p.enabled=1 AND (o.searches=1 OR ?=1) AND o.cleared < ?",
@@ -223,7 +281,9 @@ class SessionHistory(History):
                 db.execute("DELETE FROM recent WHERE line IN "
                            "(SELECT line FROM recent ORDER BY entered DESC, rowid DESC LIMIT -1 OFFSET ?)", (_LIMIT,))
                 db.execute("DELETE FROM query_counts WHERE line NOT IN (SELECT line FROM recent)")
-        except (sqlite3.Error, OSError):
+        except (sqlite3.Error, OSError, TypeError, ValueError):
+            if not remembered:
+                self._remember(line, 0, time.time_ns())
             self.error = "Could not save this command."
 
     def _frequent(self):
@@ -249,14 +309,9 @@ class SessionHistory(History):
                 pass
         stats = {}
         for text, entered in sorted(recent.items(), key=lambda item: item[1])[-_LIMIT:]:
-            match = _QUERY.fullmatch(text)
-            if not match or not _search(text) or _private(text) or "--" in text:
+            words = _terms(text)
+            if not words:
                 continue
-            words = match[2].split()
-            if not words or len(words) > 16 or any('"' in word for word in words):
-                continue
-            if len(words) > 1 and words[-1].isdecimal() and match[1].casefold() in {"f", "find", "lfind"}:
-                words.pop()
             phrases = {" ".join(words)}
             for width in (1, 2, 3):
                 phrases.update(" ".join(words[i:i + width]) for i in range(len(words) - width + 1))
@@ -273,10 +328,13 @@ class SessionHistory(History):
         from .search_rank import _one_edit
 
         match = _QUERY.fullmatch(line)
-        if (cursor != len(line) or not match or _private(line) or not _search(line)
-                or "--" in line or '"' in line or line.endswith(" ")):
+        if cursor != len(line) or not match or '"' in line or "'" in line or line.endswith(" "):
             return ()
-        query = match[2].casefold()
+        words = _terms(line)
+        if not words or words[-1] != line.rsplit(" ", 1)[-1] or re.search(r"--(?:sort|order) +\S+$", line, re.I):
+            return ()
+        start_query = line.rfind(" ") + 1 if "--" in line else match.start(2)
+        query = line[start_query:].casefold()
         if len(query) < 2 or not query.strip():
             return ()
         candidates = {}
@@ -290,7 +348,9 @@ class SessionHistory(History):
                     distance = 2
                 else:
                     continue
-                start = match.start(2) if part == query else line.rfind(" ") + 1
+                start = start_query if part == query else line.rfind(" ") + 1
+                if start > match.start(2) and text.startswith(line[:start].split()[-1].casefold() + " "):
+                    continue
                 completion = line[:start] + phrase
                 if completion.casefold() == line.casefold():
                     continue

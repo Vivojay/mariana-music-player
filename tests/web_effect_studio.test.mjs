@@ -181,3 +181,28 @@ test('multiband crossover, solo reconstruction and native compressor reference s
   p.port.onmessage({data:'reset'})
   assert.ok(p.stages[0].stage.multiband.reduction.every(x=>x===0))
 })
+
+test('portable rack lifecycle preserves the saved copy and restores deleted layers',async()=>{
+  const stored=new Map(),calls=[]
+  const window={addEventListener(){},MarianaSpeech:{async setRack(audio,config){calls.push(config);return true}},
+    MarianaProfiles:{key:s=>'phone:'+s}}
+  vm.runInNewContext(src('effect-studio.js'),{window,URL,navigator:{},document:{currentScript:{src:'https://localhost/effect-studio.js'}},
+    localStorage:{getItem:k=>stored.get(k),setItem:(k,v)=>stored.set(k,v),removeItem:k=>stored.delete(k),
+      get length(){return stored.size},key:i=>Array.from(stored.keys())[i]},
+    MarianaFxCatalogue:{groups:{Factory:{dry:{},choir:{chorus:62}}},controls:{chorus:[0,100,0]}}})
+  const studio=window.MarianaEffects.mount(()=>null,{addEventListener(){}},()=>null)
+  const run=line=>studio.command(line.split(' '))
+  for(const line of ['preset choir','duplicate 1','label 2 harmony','replace 1 dry','undo','create bus','copy bus spare',
+    'rename spare backup','remove 1','update bus'])await run(line)
+  assert.match(await run('racks'),/backup · choir \/ harmony/)
+  assert.match(await run('inspect bus'),/1. harmony/)
+  await assert.rejects(run('copy bus backup'))
+  await assert.rejects(run('delete backup'))
+  await run('delete backup confirm')
+  assert.match(await run('racks'),/Deleted · backup/)
+  await run('restore backup')
+  await run('load backup')
+  assert.equal(calls.at(-1).layers.length,2)
+  assert.equal(calls.at(-1).layers[1].name,'harmony')
+  assert.ok([...stored.keys()].every(k=>k.startsWith('phone:mariana.fx.')))
+})

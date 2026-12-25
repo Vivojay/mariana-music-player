@@ -4,12 +4,20 @@ The paired command editor, vendor projection and diagnostic privacy model are do
 
 The portable web player runs on its own device. A browser on the computer running Mariana can also use the native player's library, audio output, and command dispatcher. These are separate listening sessions. The native browser workspace shows which player is active.
 
+## Local video quality
+
+Electron can play compatible local files directly. A format requiring desktop
+conversion can be limited to 720p. The standalone terminal window scales
+to its size, up to 1080p. Paired browsers receive a combined stream with **Listen here** or a silent picture for host speakers,
+with a [quality selector and resolution readout](PUBLIC_WEB_SESSION.md#video-on-a-slow-connection).
+The host audio clock continues while the picture quality changes.
+
 ## Connect a browser to the native player
 
 1. Run `web session flow` or `web session console` at the native Mariana prompt. Open the private invitation and choose **Connect native session**.
 2. For the first browser command needing approval, enter **a** in Mariana to approve the tab for this session while keeping command output in the terminal. Enter **as** to share browser-requested commands' printed output too. Use **r** or **s** to approve only the current command, or Enter to skip it. Playback shortcuts, `now`, and `progress` run directly.
 3. To grant approval when starting the session, run `web session flow --trust`. Add `--share-output` when you want results in the browser. The invitation is a credential. Open it in the browser tab you intend to control the native player and keep it private.
-4. Use **Review commands again** in the browser or `web revoke` in Mariana to return to individual approval. Native command-specific confirmations, follow-up questions and dialogs still use the host. Closing or reloading the tab, or losing connectivity until the session expires, requires a new invitation and approval.
+4. Use **Review commands again** in the browser or `web revoke` in Mariana to return to individual approval. Native command-specific confirmations, follow-up questions and dialogs still use the host. Reloading the same approved tab can resume it. Use **Disconnect** or `web close` to end access immediately. A new tab or expired session requires another invitation.
 
 The paired native prompt stays interactive. Run regular Mariana commands there while the browser is connected. The browser shows the shared player's playback state, queue position and color palette. A browser command can briefly take the prompt while it runs. The terminal restores unsubmitted text when the paired prompt returns.
 
@@ -44,8 +52,40 @@ Flow exposes the native Home, library, queue, playlists, albums, liked recording
 
 ## Connection boundaries
 
-The native command listener exists only while the foreground `web session` command is running. It binds to an ephemeral port on 127.0.0.1 and serves the paired workspace and its command editor assets. The invitation is consumed once, travels in a URL fragment and is removed from the address bar. An unused invitation expires after five minutes. A connected tab expires after 90 seconds without authenticated contact and has an eight-hour absolute limit. Session credentials stay in the tab's memory. Each API request checks an exact loopback Host, a same-origin POST, a matching credential and JSON body. Command suggestions are read-only and use the installed native grammar. Suggestions use syntax without looking at host files or credentials. The separate authorized library endpoint returns only bounded pages of titles and tags, library indices, and opaque selection keys. The API does not offer CORS or read arbitrary files by HTTP path. Browser command submissions are serialized and the native dispatcher applies its regular focus/replay rules. A hidden or restricted native session drops access.
+The native command listener exists only while the foreground `web session` command is running. It binds to an ephemeral port on 127.0.0.1 and serves the paired workspace and its command editor assets. The invitation is consumed once, travels in a URL fragment and is removed from the address bar. An unused invitation expires after five minutes. A local-only tab expires after 90 seconds without authenticated contact and has an eight-hour absolute limit. Public paired devices stay authorized until removed or the running session ends. The live token stays in memory. On page exit, the tab places a single-use reload ticket in session storage. The new document removes it, checks the navigation type and asks the host to rotate both credentials. The host keeps the original session deadline, job and approval. See [public and local Flow controls](PUBLIC_WEB_SESSION.md#control-the-host-from-flow-or-console). Each API request checks an exact loopback Host, a same-origin POST, a matching credential and JSON body. Command suggestions are read-only and use the installed native grammar. Suggestions use syntax without looking at host files or credentials. The separate authorized library endpoint returns only bounded pages of titles and tags, library indices, and opaque selection keys. The API does not offer CORS or read arbitrary files by HTTP path. Browser command submissions are serialized and the native dispatcher applies its regular focus/replay rules. A hidden or restricted native session drops access.
 
 Command output returned to the tab is limited to the latest 32,000 characters per submitted command, and its on-page log retains 64,000 characters. The backend shares foreground printing when requested. Approval lives only in the pairing process. Browser actions use a fixed vocabulary, one outstanding action at a time, and expire after 20 seconds without acknowledgement. System stderr, native child windows and answers entered into native prompts stay on the host.
 
 The component and API regressions cover one-use pairing, foreign origins, changing visibility, expiry, single-command ownership, explicit approval and private versus shared output. Acceptance in signed native mobile/watch packages, physical audio routing and OS-specific dialogs remains open.
+
+### Floating players and seasonal accents
+
+Expand **Player status** in the desktop footer for the connection, loudness, Cast, station and update readings.
+The browser offers **Mini** and **PiP**. Its transport bar stays in the
+fullscreen container. Desktop mini and video windows open pinned by default.
+Toggle the pin with Ctrl+Shift+T (Cmd+Shift+T on macOS). In standalone
+CLI/TUI use `video mini` for compact controls and `video open` for picture.
+The picture uses a separate compact window while mini mode is active.
+The standalone widget needs Tk and an interactive display.
+
+### Local themes
+
+Each viewer uses its own calendar day. Open **Local themes** or the occasion
+name. Auto prefers a country hint supplied by a relay, then uses the browser
+region and common time zones. This is a cosmetic hint only. No address is
+sent to an external location service. Override the country with an ISO code
+such as US or IN. Host-served pages also accept a subdivision such as IN-MH.
+A blank field restores Auto. Vacation dates and the off switch are local to
+this browser origin, so a new relay address can have different preferences.
+
+The installed holidays database supplies national calendars, supplemented
+by special dates and global events such as New Year and Christmas. A basic
+calendar remains when the package is missing. School breaks vary by district,
+so select your own dates. Offline mobile and web builds include national
+dates for the build year and next year. Rebuild to refresh them.
+Desktop uses the configured host region. Its appearance selector has Local
+holidays, Vacation and No decorations. The CLI keeps its short greeting.
+
+In Studio, **Quick + edited** keeps
+common FX controls and any values you changed visible. Search, processor
+groups and **Show all** still reach the whole rack.

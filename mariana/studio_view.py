@@ -56,7 +56,7 @@ def studio_view(kind, fx, ledger):
                     reduction = [float(value) for value in stage.multiband.reduction]
                     if all(map(isfinite, reduction)):
                         readings[str(i)]["reduction"] = reduction
-        return {"layers": layers, "meters": readings, "choices": CHOICES, "controls": CONTROLS, "units": UNITS,
+        return {"layers": layers, "racks": fx.rack_index() if hasattr(fx, "rack_index") else {}, "meters": readings, "choices": CHOICES, "controls": CONTROLS, "units": UNITS,
                 "groups": {name: list(items) for name, items in PRESET_GROUPS.items()}}
     if kind == "pulse":
         from .pulse_rack import LANES, library, pad_version

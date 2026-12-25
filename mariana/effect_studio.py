@@ -10,6 +10,8 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
+from collections import deque
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -44,6 +46,7 @@ class EffectStudio:
         self.directory = Path(directory)
         self.plugin_directory = self.directory.parent / "plugins"
         self.layers = (EffectLayer("dry", Rack()),)
+        self._undo: deque[tuple[EffectLayer, ...]] = deque(maxlen=16)
         self.mic_processor = None
         self.mic = None
         self.lock = threading.RLock()
@@ -146,6 +149,123 @@ class EffectStudio:
                 values.append(f"{label}: an effect faulted and is bypassing its input")
         return "\n".join(values)
 
+    @staticmethod
+    def _name(name):
+        if (not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", name)
+                or re.fullmatch("con|prn|aux|nul|com[0-9]|lpt[0-9]", name)):
+            raise ValueError("Use a rack name of 1–40 lowercase letters, digits or hyphens.")
+        return name
+
+    def _read_rack(self, path, name):
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 524288:
+            raise ValueError("Rack unavailable.")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(saved, dict):
+            raise ValueError("Invalid rack file.")
+        if "version" not in saved:
+            return [_saved_layer(name, saved)], None
+        rows = saved.get("layers")
+        if (saved["version"] not in (1, 2) or not isinstance(rows, list) or not 1 <= len(rows) <= MAX_LAYERS
+                or any(not isinstance(row, dict) or set(row) != {"name", "rack", "bypass"} for row in rows)):
+            raise ValueError("Invalid rack file.")
+        pulse = saved.get("pulse") if saved["version"] == 2 else None
+        if saved["version"] == 2 and not isinstance(pulse, dict):
+            raise ValueError("Invalid Pulse rack.")
+        return [_saved_layer(row["name"], row["rack"], row["bypass"]) for row in rows], pulse
+
+    def _bin(self):
+        folder = self.directory / "deleted-racks"
+        if folder.is_symlink() or folder.resolve() != self.directory.resolve() / folder.name:
+            raise ValueError("Unavailable rack archive.")
+        return folder
+
+    def rack_index(self):
+        """Only project validated names, layer order and bypass flags to the desk."""
+        rows = []
+        with self.lock:
+            for path in sorted(self.directory.glob("*.json")):
+                try:
+                    name = self._name(path.stem)
+                    layers, pulse = self._read_rack(path, name)
+                except (OSError, ValueError, RecursionError, OverflowError):
+                    continue
+                rows.append({"name": name, "layers": [item.name + (" (off)" if item.bypass else "")
+                                                       for item in layers], "pulse": pulse is not None})
+            removed = sorted({path.name.split(".")[0] for path in self._bin().glob("*.json")
+                              if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}\.\d+\.json", path.name)
+                              and not path.is_symlink() and path.is_file()})
+            return {"saved": rows, "removed": removed, "limit": MAX_LAYERS, "undo": bool(self._undo)}
+
+    def _manage_rack(self, args):
+        if args == ["racks"]:
+            index = self.rack_index()
+            listing = [item["name"] + " · " + " / ".join(item["layers"]) for item in index["saved"]]
+            if index["removed"]:
+                listing.append("Deleted · " + ", ".join(index["removed"]))
+            return "\n".join(listing) or "No saved racks. Use fx save NAME."
+        action = args[0]
+        if len(args) != (3 if action in {"delete", "rename", "copy"} else 2):
+            raise ValueError("Use fx delete NAME confirm, fx rename OLD NEW or fx help.")
+        name = self._name(args[1])
+        path = self.directory / (name + ".json")
+        if action in {"save", "create", "update"}:
+            if action == "update" or path.exists():
+                self._read_rack(path, name)
+            if path.is_symlink():
+                raise ValueError("Rack unavailable.")
+            self.directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+                stage = Path(tmp) / "rack.json"
+                payload = {"version": 1, "layers": [asdict(layer) for layer in self.layers]}
+                if self._has_pulse():
+                    payload.update(version=2, pulse=self.pulse.snapshot())
+                stage.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+                if action == "create":
+                    os.link(stage, path)
+                else:
+                    stage.replace(path)
+            return f"Saved rack {name}"
+        if action == "restore":
+            candidates = sorted(self._bin().glob(f"{name}.*.json"), reverse=True)
+            original = next((p for p in candidates if p.stem.split(".", 1)[1].isdigit()), None)
+            if original is None:
+                raise ValueError("No deleted rack with that name.")
+            self._read_rack(original, name)
+            os.link(original, path)
+            original.unlink()
+            return f"Restored rack {name}"
+        layers, pulse = self._read_rack(path, name)
+        if action == "inspect":
+            return "\n".join(f"{i}. {item.name}" + (" (off)" if item.bypass else "")
+                             for i, item in enumerate(layers, 1))
+        if action == "load":
+            if pulse is not None and not self._has_pulse():
+                raise ValueError("Invalid or unsupported Pulse rack.")
+            if self._has_pulse():
+                self.pulse.load(pulse)
+            old = self.layers
+            self._install(layers)
+            self._undo.append(old)
+            return self.status()
+        if action == "delete":
+            if args[2] != "confirm":
+                raise ValueError("Use fx delete NAME confirm.")
+            folder = self._bin()
+            folder.mkdir(exist_ok=True)
+            os.link(path, folder / f"{name}.{time.time_ns()}.json")
+            path.unlink()
+            return f"Removed rack {name}. Undo with fx restore {name}."
+        target = self.directory / (self._name(args[2]) + ".json")
+        if action == "rename":
+            os.link(path, target)
+            path.unlink()
+            return f"Renamed rack {name} to {args[2]}"
+        with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
+            stage = Path(tmp) / "copy.json"
+            shutil.copyfile(path, stage)
+            os.link(stage, target)
+        return f"Copied rack {name} to {args[2]}"
+
     def _edit_layers(self, args):
         action, *values = args
         with self.lock:
@@ -181,6 +301,17 @@ class EffectStudio:
                 layer = layers[position]
                 rack = setting(setting(layer.rack, "tune_key", key), "tune_scale", scale)
                 layers[position] = replace(layer, rack=replace(rack, tune=rack.tune or 100))
+            elif action == "duplicate" and len(values) == 1:
+                position = index(values[0])
+                if len(layers) >= MAX_LAYERS:
+                    raise ValueError(f"A rack supports up to {MAX_LAYERS} layers.")
+                layers.insert(position + 1, layers[position])
+            elif action in {"replace", "label"} and len(values) == 2:
+                position, name = index(values[0]), self._name(values[1])
+                if action == "replace" and name not in PRESETS:
+                    raise ValueError("Unknown rack preset. Try fx presets.")
+                current = layers[position]
+                layers[position] = replace(current, name=name, rack=PRESETS[name] if action == "replace" else current.rack)
             elif action == "remove" and len(values) == 1:
                 del layers[index(values[0])]
             elif action == "bypass" and len(values) == 1:
@@ -193,7 +324,10 @@ class EffectStudio:
                 layers = []
             else:
                 raise ValueError("Unknown rack command. Use fx help.")
+            old = self.layers
             self._install(layers or [EffectLayer("dry", Rack())])
+            if old != self.layers:
+                self._undo.append(old)
             if (action == "off" or args == ["preset", "dry"]) and self._has_pulse():
                 self.pulse.off()
 
@@ -206,7 +340,9 @@ class EffectStudio:
         if args in (["help"], ["?"]):
             return ("fx presets [FILTER] | fx preset NAME | fx add NAME | fx set CONTROL VALUE [LAYER] | "
                     "fx tune KEY SCALE [LAYER] | fx move FROM TO | fx bypass LAYER | fx remove LAYER | fx meters | fx save/load NAME | "
-                    "fx off | fx mic on/off | fx tempo RATE INPUT OUTPUT.wav | fx plugins | "
+                    "fx duplicate LAYER | fx replace LAYER PRESET | fx label LAYER NAME | fx undo | fx racks | "
+                    "fx inspect NAME | fx create NAME | fx update NAME | fx rename OLD NEW | fx copy OLD NEW | "
+                    "fx delete NAME confirm | fx restore NAME | fx off | fx mic on/off | fx tempo RATE INPUT OUTPUT.wav | fx plugins | "
                     "fx plugin PLUGIN_OR_NAME INPUT OUTPUT.wav\nfx plugin install NAME ZIP_OR_HTTPS_URL SHA256\n"
                     "fx controls lists ranges and defaults.\n"
                     "fx pulse help | fx pulse open | fx pulse on/off | fx pulse presets (live time and volume)")
@@ -240,46 +376,22 @@ class EffectStudio:
             if saved:
                 groups.append("Saved: " + " · ".join(saved))
             return "\n".join(groups) or "No matching presets."
-        if len(args) == 2 and args[0] in {"save", "load"}:
-            if not re.fullmatch("[a-z0-9][a-z0-9-]{0,39}", args[1]):
-                raise ValueError("Use a rack name of 1–40 lowercase letters, digits or hyphens.")
-            path = self.directory / (args[1] + ".json")
+        if args == ["undo"]:
+            with self.lock:
+                if not self._undo:
+                    raise ValueError("No layer edit to undo.")
+                self._install(self._undo[-1])
+                self._undo.pop()
+                return self.status()
+        if args[0] in {"save", "load", "create", "update", "copy", "rename", "delete", "restore", "racks", "inspect"}:
             try:
-                if args[0] == "save":
-                    self.directory.mkdir(parents=True, exist_ok=True)
-                    with tempfile.TemporaryDirectory(dir=self.directory) as tmp:
-                        stage = Path(tmp) / "rack.json"
-                        with self.lock:
-                            payload = {"version": 1, "layers": [asdict(layer) for layer in self.layers]}
-                            if self._has_pulse():
-                                payload.update(version=2, pulse=self.pulse.snapshot())
-                        stage.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-                        stage.replace(path)
-                    return f"Saved rack {args[1]}"
-                if path.stat().st_size > 524288:
-                    raise ValueError("Invalid rack file.")
-                saved = json.loads(path.read_text(encoding="utf-8"))
-                pulse = None
-                if isinstance(saved, dict) and saved.get("version") in (1, 2):
-                    if saved["version"] == 2:
-                        pulse = saved.get("pulse")
-                        if not isinstance(pulse, dict) or not self._has_pulse():
-                            raise ValueError("Invalid or unsupported Pulse rack.")
-                    rows = saved.get("layers")
-                    if (not isinstance(rows, list) or not 1 <= len(rows) <= MAX_LAYERS
-                            or any(not isinstance(row, dict) or set(row) != {"name", "rack", "bypass"} for row in rows)):
-                        raise ValueError("Invalid rack file.")
-                    layers = [_saved_layer(row["name"], row["rack"], row["bypass"]) for row in rows]
-                else:
-                    layers = [_saved_layer(args[1], saved)]
                 with self.lock:
-                    if self._has_pulse():
-                        self.pulse.load(pulse)
-                    self._install(layers)
-                    return self.status()
-            except (OSError, UnicodeError) as exc:
-                raise ValueError(f"Cannot {args[0]} this rack: {exc}") from exc
-        if args[0] in {"off", "preset", "add", "set", "tune", "move", "bypass", "remove"}:
+                    return self._manage_rack(args)
+            except FileExistsError as exc:
+                raise ValueError("Rack name in use. Choose another name.") from exc
+            except (OSError, UnicodeError, RecursionError, OverflowError) as exc:
+                raise ValueError(f"Cannot {args[0]} this rack.") from exc
+        if args[0] in {"off", "preset", "add", "set", "tune", "move", "bypass", "remove", "replace", "duplicate", "label"}:
             self._edit_layers(args)
         elif args == ["mic", "on"]:
             with self.lock:

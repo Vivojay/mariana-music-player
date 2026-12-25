@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import http.client
+import io
 import json
 import shutil
 import subprocess
@@ -16,12 +17,13 @@ from urllib.parse import urlsplit
 import numpy as np
 import requests
 
+from mariana import live_rooms
 from mariana.albums import AlbumCatalog
 from mariana.artist_catalogues import catalogue_error, retry_delay
 from mariana.clips import ClipSession, save_frame, source_for
 from mariana.explore import Explorer
 from mariana.identity import MusicBrainzClient
-from mariana.live_rooms import CHUNK, SCRIPT, LiveRooms, _Room
+from mariana.live_rooms import CHUNK, SCRIPT, TARGET, LiveRooms, _Room
 from mariana.mic_duck import MicDuck, _linux
 from mariana.models import MediaRef, MediaSource, PlaybackSnapshot, PlaybackState
 from mariana.web_session import NativeSession, clean_command, serve_session
@@ -59,6 +61,131 @@ class TestRooms(unittest.TestCase):
         harness = Path(__file__).with_name("live_room_listener.cjs")
         subprocess.run(["node", str(harness)], input=SCRIPT, check=True, timeout=75)
 
+    def test_transport_cuts_do_not_leak_private_ids_or_old_packets(self):
+        room = _Room("Room", None, clock=Mock())
+        live = LiveRooms()
+        self.assertIsNone(live.listener_target())
+        live.room = room
+        room.audio.extend([b"a", b"b", b"c"])
+        room.seq = 3
+        self.assertEqual(room.packets(2, None), (200, b"b"))
+        self.assertEqual(room.packets(2, 0), (200, b"bc"))
+        self.assertEqual(room.packets(9, 0), (404, b""))
+        self.assertEqual(live.listener_target()["delay"], TARGET)
+
+        def observe(position, clock="secret", state=PlaybackState.PLAYING, key="private", rate=1.0):
+            room.frames_in += 4800
+            return room.observe(PlaybackSnapshot(state, position=position, duration=80, session_id=key,
+                                                 audio_clock_id=clock, playback_rate=rate))
+
+        self.assertTrue(observe(0))
+        self.assertFalse(observe(.1))
+        self.assertTrue(observe(.2, clock="seek"))
+        self.assertEqual(room.packets(2, 0)[0], 409)
+        self.assertTrue(observe(37, clock="seek"))
+        self.assertTrue(observe(37, clock="seek", state=PlaybackState.PAUSED))
+        self.assertFalse(observe(37, clock="seek", state=PlaybackState.PAUSED))
+        self.assertTrue(observe(37, clock="seek"))
+        self.assertTrue(observe(0, key="repeat"))
+        self.assertTrue(observe(.1, key="repeat", rate=2))
+        self.assertFalse(observe(.3, key="repeat", rate=2))
+        state = room.state()
+        self.assertEqual(state["sync"]["revision"], 6)
+        self.assertLess(state["sync"]["cut"], state["sync"]["head"])
+        self.assertEqual(set(state), {"first", "last", "name", "sync"})
+        self.assertNotIn("private", json.dumps(state))
+        self.assertNotIn("secret", json.dumps(state))
+        self.assertNotIn("repeat", json.dumps(state))
+        room.done.set()
+        self.assertIsNone(live.listener_target())
+
+    def test_brief_decoder_buffering_keeps_the_audio_revision(self):
+        room = _Room("Test", None)
+        for i in range(40):
+            phase = PlaybackState.PLAYING if i % 2 == 0 else PlaybackState.BUFFERING
+            room.frames_in += 3840
+            snapshot = PlaybackSnapshot(phase, session_id="one", audio_clock_id="a", position=i * .08)
+            self.assertTrue(room.observe(snapshot))
+        self.assertEqual(room.revision, 0)
+        room.observe(PlaybackSnapshot(PlaybackState.PLAYING, session_id="one", audio_clock_id="b", position=80))
+        self.assertEqual(room.revision, 1)
+
+    def test_encoder_lag_is_not_a_seek_but_a_new_clock_is(self):
+        room = _Room("Timing", None)
+        for i in range(80):
+            room.frames_in += 4800
+            # A late programme callback and its catch-up can look like two
+            # jumps without any change of decoder or playback occurrence.
+            point = 4 * (i // 40) + (1.2 if i % 40 >= 12 else 0) + (2.8 if i % 40 >= 39 else 0)
+            room.observe(PlaybackSnapshot(PlaybackState.PLAYING, session_id="one",
+                                          audio_clock_id="a", position=point))
+        self.assertEqual(room.revision, 0)
+        room.observe(PlaybackSnapshot(PlaybackState.PLAYING, session_id="one", audio_clock_id="b", position=8.01))
+        self.assertEqual(room.revision, 1)
+        self.assertEqual(room.packets(1, 0)[0], 409)
+
+    def test_adaptive_buffer_still_has_the_previous_title_and_progress(self):
+        current = PlaybackSnapshot(PlaybackState.PLAYING, session_id="current", position=2, duration=80)
+        room = _Room("Test", None, info=True, clock=Mock(return_value=current))
+        room.frames_in = 10 * 48000
+        room.markers.extend([
+            {"at": 0., "media": {"title": "Expired"}},
+            {"at": 2., "media": {"title": "Previous", "position": 42}},
+        ])
+
+        def publish(snapshot):
+            room.done.set()
+            return {"title": "Current", "position": snapshot.position}
+
+        room.projection = publish
+        room.refresh_info()
+        timeline = room.state()["timeline"]
+        self.assertEqual([row["media"]["title"] for row in timeline], ["Previous", "Current"])
+        self.assertEqual(timeline[0]["media"]["position"], 42)
+        room.set_info(False)
+        self.assertNotIn("timeline", room.state())
+
+    def test_natural_end_keeps_the_buffered_tail_and_info_off_drops_all_markers(self):
+        song = PlaybackSnapshot(PlaybackState.PLAYING, session_id="first", position=9.91, duration=10)
+        room = _Room("Room", None, info=True, clock=Mock(return_value=song))
+
+        def projection(snapshot):
+            room.done.set()
+            return {"title": "First", "position": snapshot.position}
+
+        room.projection = projection
+        room.refresh_info()
+        room.frames_in = 4800
+        room.observe(PlaybackSnapshot(PlaybackState.IDLE))
+        room.frames_in += 4800
+        room.observe(PlaybackSnapshot(PlaybackState.PLAYING, session_id="second", position=.01))
+        self.assertEqual(room.revision, 0)
+        self.assertEqual(room.state()["timeline"][0]["media"]["title"], "First")
+        room.set_info(False)
+        self.assertNotIn("timeline", room.state())
+        room.set_info(True)
+        self.assertNotIn("timeline", room.state())
+        self.assertNotIn("media", room.state())
+
+    def test_listener_clock_is_ephemeral_and_bound_to_the_room_and_revision(self):
+        room = _Room("Room", None, clock=Mock())
+        live = LiveRooms()
+        live.room = room
+        with patch("mariana.live_rooms.time.monotonic", return_value=10) as now:
+            room.note_delay("11223344-abcdef0123456789-5800", 0)
+            room.note_delay("11223344-eeeeee0123456789-1500", 0)
+            room.note_delay("11223344-abcdef0123456789-40000", 0)
+            room.note_delay("11223344-abcdef0123456789-2000", 1)
+            self.assertEqual(live.listener_delay("11223344"), 5800)
+            self.assertNotIn("11223344", json.dumps(room.state()))
+            now.return_value = 15.1
+            self.assertIsNone(live.listener_delay("11223344"))
+            room.note_delay("11223344-abcdef0123456789-0", 0)
+            self.assertEqual(live.listener_delay("11223344"), 0)
+            room.observe(PlaybackSnapshot(PlaybackState.PLAYING))
+            room.observe(PlaybackSnapshot(PlaybackState.PAUSED))
+            self.assertIsNone(live.listener_delay("11223344"))
+
     def test_browser_cannot_publish(self):
         with self.assertRaises(ValueError):
             clean_command("Live start")
@@ -95,9 +222,57 @@ class TestRooms(unittest.TestCase):
         self.assertIn("WS connected", labels)
         self.assertEqual(commands, ["now"])
 
+    def test_check_is_routed_without_invites_and_never_follows_redirects(self):
+        room = _Room("Test", Mock())
+        probe = room.health
+        with patch("mariana.live_rooms.http.client.HTTPSConnection") as https:
+            self.assertIn("unexpected", probe.check("example.tunnelmole.net.invalid"))
+            https.assert_not_called()
+            client = https.return_value
+            response = client.getresponse.return_value
+            response.status = 302
+            self.assertEqual(probe.check("example.tunnelmole.net"), "HTTP 302")
+            client.request.assert_called_once_with("GET", probe.path, headers={"Cache-Control": "no-cache"})
+            self.assertNotIn(room.prefix, probe.path)
+            response.read.assert_not_called()
+            response.status = 200
+            response.read.return_value = b"No matching domain"
+            self.assertIn("unexpected", probe.check("example.tunnelmole.net"))
+            response.read.return_value = probe.marker
+            self.assertEqual(probe.check("example.tunnelmole.net"), "OK")
+            client.request.side_effect = TimeoutError
+            self.assertEqual(probe.check("example.tunnelmole.net"), "no response")
+            self.assertEqual(client.close.call_count, 4)
+            done = Mock()
+            done.is_set.return_value = False
+            done.wait.return_value = True
+            with patch("mariana.live_rooms.threading.Thread") as launch:
+                probe.start("https://example.tunnelmole.net" + room.prefix, done)
+                launch.call_args.kwargs["target"]()
+                done.wait.assert_called_once_with(30)
+                self.assertTrue(probe.warning)
+                self.assertIn("no response", probe.describe())
+                client.request.assert_called_with("GET", probe.path, headers={"Cache-Control": "no-cache"})
+
+    def test_live_relay_exit_preserves_reason_until_acknowledged(self):
+        manager = LiveRooms()
+        room = _Room("Test", Mock())
+        link = live_rooms._Tunnel("tmole")
+        self.addCleanup(link.close)
+        manager.room = room
+        link.routes["live"] = room
+        link.confirmed.add("live")
+        link.read(io.BytesIO(b"https://example.tunnelmole.net/ "))
+        self.assertTrue(room.done.is_set())
+        self.assertIn("relay disconnected", manager.command(["status"]))
+        self.assertIn("relay disconnected", manager.command(["status"]))
+        self.assertIsNone(manager.room)
+        manager.command(["stop"])
+        self.assertEqual(manager.failure, "")
+
     def test_absent_tunnel_stays_private(self):
         room = LiveRooms()
-        with (patch.dict("os.environ", {"MARIANA_LIVE_ORIGIN": ""}),
+        with (patch.dict("os.environ", {"MARIANA_LIVE_ORIGIN": "", "MARIANA_RELAY": "tmole"}),
               patch("mariana.live_rooms.find_tool_executable", return_value="ffmpeg"),
               patch("mariana.live_rooms.shutil.which", return_value=None),
               self.assertRaisesRegex(ValueError, "Tunnelmole")):
@@ -110,16 +285,22 @@ class TestRooms(unittest.TestCase):
         self.addCleanup(room.close)
         url = urlsplit(room.command(["local", "Test Room"]).splitlines()[-1])
 
-        def fetch(path, method="GET"):
+        def fetch(path, method="GET", **headers):
             connection = http.client.HTTPConnection(url.hostname, url.port, timeout=3)
             try:
-                connection.request(method, path)
+                connection.request(method, path, headers=headers)
                 reply = connection.getresponse()
                 return reply.status, reply.read()
             finally:
                 connection.close()
 
         self.assertEqual(url.hostname, "127.0.0.1")
+        probe = room.room.health
+        self.assertEqual(fetch(probe.path)[0], 404)
+        with patch.object(room.room, "tunnel", Mock()):
+            self.assertEqual(fetch(probe.path), (200, probe.marker))
+            probe.result = "HTTP 404"
+            self.assertIn("HTTP 404", room.command(["status"]))
         page = fetch(url.path)[1]
         self.assertIn(b"Tune in", page)
         # The record rotates inside a stationary shadow.
@@ -138,8 +319,13 @@ class TestRooms(unittest.TestCase):
         with self.assertRaises(ValueError):
             room.command(["local"])
         state = json.loads(fetch(url.path+"state")[1])
-        self.assertEqual(set(state), {"name", "first", "last"})
+        self.assertEqual(set(state), {"name", "first", "last", "sync"})
+        self.assertEqual(set(state["sync"]), {"head", "cut", "revision", "target"})
+        self.assertEqual(fetch(url.path+"1.mp3?v=123456")[0], 409)
+        self.assertEqual(fetch(url.path+"1.mp3?v=unknown")[0], 400)
         self.assertEqual(state["name"], "Test Room")
+        self.assertEqual(fetch(url.path+"1.mp3?v=0", **{"X-Mariana-Timing": "12123434-0123456789abcdef-5800"})[0], 200)
+        self.assertEqual(room.room.delay_for("12123434"), 5800)
         block = np.sin(np.arange(1024)*2*np.pi*440/48000).astype("float32")
         stereo = np.column_stack((block, block))
         start = state["last"]

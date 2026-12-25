@@ -61,12 +61,30 @@ class VideoClockTests(unittest.TestCase):
 
     def test_persistent_lag_reduces_frame_size_while_transient_lag_recovers(self):
         budget = PictureBudget()
+        self.assertEqual(budget.limits(), (1920, 1080))
+        self.assertEqual(_size(1920, 1080, budget.limits()), (1920, 1080))
         self.assertFalse(budget.needs_recovery(.6, 0))
         self.assertFalse(budget.needs_recovery(.03, .7))
         self.assertFalse(budget.needs_recovery(.6, 3))
         self.assertTrue(budget.needs_recovery(.8, 4.5))
+        self.assertEqual(budget.limits(), (1280, 720))
+        self.assertFalse(budget.needs_recovery(.8, 5))
+        self.assertTrue(budget.needs_recovery(.8, 6.5))
         self.assertEqual(budget.limits(), (640, 360))
         self.assertEqual(_size(10000, 5000, (2560, 1440)), (2560, 1280))
+
+    def test_stall_watchdog_requires_fresh_playing_clock_and_backs_off(self):
+        recovery = video_window.PictureRecovery()
+        self.assertFalse(recovery.due(20, False, False, 1))
+        self.assertFalse(recovery.due(21, False, True, 1))
+        self.assertTrue(recovery.due(23, False, True, 1))
+        self.assertFalse(recovery.due(26, False, True, 23))
+        self.assertTrue(recovery.due(29, False, True, 23))
+        self.assertTrue(recovery.due(41, False, True, 29))
+        self.assertFalse(recovery.due(80, False, True, 41))
+        self.assertFalse(recovery.due(82, True, True, 41))
+        self.assertFalse(recovery.due(85, True, True, 41))
+        self.assertTrue(recovery.due(88, False, True, 41))
 
     def test_source_shape_and_working_size(self):
         url = "http://127.0.0.1:8484/" + "a_B-" * 8 + "/media"
@@ -127,6 +145,13 @@ class PictureRenderTests(unittest.TestCase):
             tick(1.48, 3.36, None, "")  # A clock correction brings the final frame back within range.
             tick(5.48, 7.36, None, "Synchronizing…")
             launch.assert_called_with("ffmpeg", "fixture", 7.36, (2, 2))
+            # No decoder output while the clock and paired viewer keep moving.
+            decoder.exhausted = False
+            before = launch.call_count
+            for step in range(1, 33):
+                tick(5.48 + step / 10, 7.36 + step / 10, None, "Synchronizing…")
+            self.assertEqual(launch.call_count, before + 1)
+            tick(8.78, 10.66, 10.65, "")
 
         root.mainloop.side_effect = playback
         with (patch.dict(sys.modules, {"tkinter": tk}), patch("PIL.ImageTk", create=True),

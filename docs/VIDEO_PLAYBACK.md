@@ -1,5 +1,23 @@
 # Video presentation: finite-media experimental slice
 
+## Switching tabs and using two screens
+
+Flow and Console keep the authorized decoder, captions, pending requests and
+audio buffer across tab switches. The browser may suspend a background tab
+or require a tap to resume. Returning to a suspended tab reuses playback
+when possible. After a long suspension the server may have released its
+stream and a fresh buffer is needed. Revoking access or leaving the page
+still releases the player. Captions overlay the picture, keeping the controls
+at the same height between cues.
+
+The native CLI window uses its own decoder. If no usable frame arrives while
+the host clock is fresh and playing, it can reopen the picture at the current
+position after 3, 6 and 12 seconds of consecutive stalls. Pauses and stale
+clocks do not trigger retries. Two seconds of usable frames reset the budget.
+Audio and other viewers continue independently. A persistent failure shows
+a diagnostic and can be inspected with `video status`.
+
+
 A browser online event can wake a scheduled video reconnection early. The event and timer consume the same retry once. They request current state and never resubmit an open command. The host must still allocate a picture to that controller. Terminal-origin video retains native routing.
 
 **Paired network interruptions** · If a browser video is allocated and a state fetch fails at the network layer, the controller aborts the old transfer, clears captions and releases the picture. It retries only a state read after 500 ms and then 1,000 ms. The new state decides whether to request a new segment. It never resends the video command or falls back to a host window. Authorization errors and exhausted retries end pairing. Native commands continue through the native path. [Validation](TESTING.md).
@@ -321,7 +339,11 @@ Online database lookup will require an explicit network action and
 provider credentials because it discloses a media fingerprint or title; it will not
 be silently coupled to local playback.
 
-Preparation is asynchronous. Local files prepare an initial six-second picture
+Paired browsers have separate [video quality controls](PUBLIC_WEB_SESSION.md#video-on-a-slow-connection).
+The standalone terminal viewer renders up to 1920 × 1080 at 25 fps when the
+window is large enough. It lowers the rendering budget if it falls behind.
+
+Preparation is asynchronous. Desktop conversion prepares an initial six-second picture
 window around the current position, then prefetch twenty-second windows with
 two-second overlaps. A distant seek cancels obsolete work and prepares a
 new window at that position. Paused playback stays paused and prepares at most
@@ -424,7 +446,7 @@ changes the queue, or records a new listen. Picture joins the *current* audio
 position after preparation; audio keeps advancing while picture loads.
 
 For YouTube, the terminal prefers an original stream up to 720p and 30 fps
-when available, to match the standalone viewer. With only higher formats it
+when available. With only higher formats it
 can still use one of those. `video status` reports the selected picture height
 when the provider supplies it. For online sources the decoded queue holds up to
 32 frames or 64 MiB of RGB data. Local pictures use up to 12 frames or 16 MiB.

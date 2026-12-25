@@ -18,7 +18,7 @@ datas = [
     *collect_data_files("holidays"),
     (str(root / "desktop" / "culture_sources.json"), "desktop"),
     *[(str(root / "web" / "player" / name), "web/player")
-      for name in ("studio-desk.js", "studio-desk.css", "command-input.js", "command-input.css", "effect-studio.js", "effect-worklet.js", "strudel-pattern.js", "companion.html", "companion.js", "companion.css", "companion-flow.js", "video-filters.js",
+      for name in ("studio-desk.js", "studio-desk.css", "command-input.js", "command-input.css", "effect-studio.js", "effect-worklet.js", "strudel-pattern.js", "companion.html", "programme.js", "region.js", "device.css", "companion.js", "companion.css", "companion-flow.js", "video-filters.js",
                    "forward-graph.js", "companion-console.js", "companion-console.css", "companion-home.js", "companion-home.css",
                    "companion-collections.js", "companion-collections.css", "companion-similar.js", "companion-similar.css",
                    "companion-explore.js", "companion-explore.css", "platform.js", "player.css", "share-link.html", "snap-share.html", "public-share.js")],

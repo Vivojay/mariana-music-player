@@ -13,6 +13,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import asdict
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol, cast
 from urllib.parse import parse_qs, urlparse
@@ -37,6 +38,22 @@ WINDOWS_RESERVED_NAMES = {
 }
 
 _OUTPUT_TARGET_METADATA = "_mariana_internal_output_target"
+# yt-dlp calls the file-access delay with a zero-based keyword argument n.
+# Keep waits finite and separate from network retries and job attempts.
+_FILE_WAITS = (.125, .25, .5, 1., 1.5, 1.5, 1.5, 1.5, 1.5, 1.5)
+_WINDOWS = os.name == "nt"
+
+
+def _sharing_violation(error: Exception) -> bool:
+    # yt-dlp wraps the OSError in a DownloadError after exhausting its retries.
+    return getattr(error, "winerror", None) in (32, 33) or bool(re.search(r"\[WinError 3[23]\]", str(error)))
+
+
+class _FileLogger(MediaDiagnosticLogger):
+    def error(self, message: str) -> None:
+        if re.search(r"\[WinError 3[23]\]", message):
+            message = "Windows still has a download file open. Check the job status before trying again."
+        super().error(message)
 
 
 class DownloadJobError(RuntimeError):
@@ -601,6 +618,25 @@ class DownloadManager:
             )
         self._emit(item.job_id)
 
+    def _file_delay(self, job_id: str, n: int) -> float:
+        if self._interrupted(job_id):
+            raise DownloadInterrupted("File wait interrupted")
+        return _FILE_WAITS[min(max(n, 0), len(_FILE_WAITS) - 1)]
+
+    def _move_staged_file(self, job_id: str, source: Path, temporary: Path) -> None:
+        # This is a private move, before BoundOutputTarget validates publication.
+        # Never retry the write to an approved output or change its binding.
+        for index in range(len(_FILE_WAITS) + 1):
+            try:
+                source.replace(temporary)
+                return
+            except OSError as error:
+                if index == len(_FILE_WAITS) or getattr(error, "winerror", None) not in (32, 33):
+                    raise
+                self._closing.wait(self._file_delay(job_id, index))
+                if self._interrupted(job_id):
+                    raise DownloadInterrupted("File wait interrupted") from error
+
     def _options(self, item: DownloadItem, staging: Path, quality: str) -> dict[str, Any]:
         metadata = item.metadata
         video_id = str(metadata.get("video_id") or item.media.resolver_data.get("video_id") or "")
@@ -639,7 +675,7 @@ class DownloadManager:
         options: dict[str, Any] = {
             "quiet": True,
             "no_warnings": True,
-            "logger": MediaDiagnosticLogger(__name__),
+            "logger": _FileLogger(__name__),
             "noplaylist": True,
             "format": f"{quality}audio/{quality}",
             # Keep YouTube CDN reads bounded like playback's HTTP transport.
@@ -658,6 +694,12 @@ class DownloadManager:
             "postprocessor_args": {"FFmpegMetadata": post_args},
         }
         options.update(integration_options(self.browser_profile))
+        if _WINDOWS:
+            options["file_access_retries"] = len(_FILE_WAITS)
+            options["retry_sleep_functions"] = {
+                **options.get("retry_sleep_functions", {}),
+                "file_access": partial(self._file_delay, item.job_id),
+            }
         if metadata.get("download_format") == "mp4":
             options["format"] = "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]"
             options["merge_output_format"] = "mp4"
@@ -721,7 +763,7 @@ class DownloadManager:
             details = output.stat()
             metadata["output_stat"] = [details.st_size, details.st_mtime_ns]
             temporary = final.with_name(f".{final.name}.{uuid.uuid4().hex}.tmp")
-            output.replace(temporary)
+            self._move_staged_file(item.job_id, output, temporary)
             try:
                 target.activate(temporary)
             except OutputTargetError as error:
@@ -751,7 +793,11 @@ class DownloadManager:
                     (next_state, time.time(), item.item_id),
                 )
         except Exception as error:
-            message = display_media_error(str(error).strip() or type(error).__name__)
+            if _sharing_violation(error):
+                message = ("Windows kept a download file locked. Close any preview or app using it, "
+                           "keep the partial files and resume this job when the lock clears.")
+            else:
+                message = display_media_error(str(error).strip() or type(error).__name__)
             with self.database.transaction() as connection:
                 connection.execute(
                     "UPDATE download_items SET state='failed',error=?,updated_at=? WHERE item_id=?",

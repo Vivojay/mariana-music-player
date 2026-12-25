@@ -186,6 +186,72 @@ class EffectTests(unittest.TestCase):
         self.assertGreater(np.max(np.abs(out)), np.max(np.abs(samples)) * 2)
         self.assertFalse(ctrl.monitor_effect.fault)
 
+    def test_live_layer_edits_keep_values_and_undo_in_order(self):
+        with TemporaryDirectory() as folder:
+            engine = SimpleNamespace(monitor_effect=None)
+            studio = EffectStudio(lambda: engine, lambda: "ffmpeg", folder)
+            for line in ("preset choir", "set gain -4", "bypass 1", "duplicate 1", "label 2 double"):
+                studio.command(line.split())
+            self.assertEqual([item.name for item in studio.layers], ["choir", "double"])
+            self.assertTrue(studio.layers[1].bypass)
+            self.assertEqual(studio.layers[1].rack.gain, -4)
+            studio.command(["replace", "2", "dry"])
+            self.assertEqual(studio.layers[1].rack, Rack())
+            self.assertTrue(studio.layers[1].bypass)
+            studio.command(["undo"])
+            self.assertEqual(studio.layers[1].name, "double")
+            studio.command(["move", "2", "1"])
+            studio.command(["remove", "1"])
+            self.assertEqual(studio.layers[0].name, "choir")
+            studio.command(["undo"])
+            self.assertEqual(studio.layers[0].name, "double")
+            studio.command(["duplicate", "1"])
+            studio.command(["duplicate", "1"])
+            before = studio.layers
+            for line in ("duplicate 2", "replace 1 nonexistent", "label 0 example", "label 1 ../junk"):
+                with self.assertRaises(ValueError):
+                    studio.command(line.split())
+                self.assertEqual(studio.layers, before)
+
+    def test_complete_rack_lifecycle_is_reversible_and_scoped(self):
+        with TemporaryDirectory() as folder:
+            engine = SimpleNamespace(monitor_effect=None)
+            studio = EffectStudio(lambda: engine, lambda: "ffmpeg", folder)
+            run = studio.command
+            run(["preset", "choir"])
+            run(["create", "a"])
+            run(["copy", "a", "b"])
+            run(["rename", "b", "other"])
+            run(["add", "dry"])
+            run(["update", "a"])
+            self.assertEqual(len(run(["inspect", "other"]).splitlines()), 1)
+            self.assertEqual(len(run(["inspect", "a"]).splitlines()), 2)
+            before = studio.layers
+            for bad in ("create other", "copy a other", "rename a other", "delete a", "delete a now",
+                        "update missing", "restore missing", "create con", "rename a ../x"):
+                with self.assertRaises(ValueError):
+                    run(bad.split())
+            run(["delete", "a", "confirm"])
+            self.assertEqual(studio.rack_index()["removed"], ["a"])
+            self.assertEqual(studio.layers, before)
+            run(["load", "other"])
+            run(["create", "a"])
+            with self.assertRaises(ValueError):
+                run(["restore", "a"])
+            run(["rename", "a", "c"])
+            run(["restore", "a"])
+            self.assertEqual(studio.rack_index()["removed"], [])
+            run(["load", "a"])
+            self.assertEqual(studio.layers, before)
+            self.assertIn("other", run(["racks"]))
+            unrelated = Path(folder) / "foreign.json"
+            unrelated.write_text('{"unknown":42}', encoding="utf-8")
+            self.assertNotIn("foreign", run(["racks"]))
+            for line in ("delete foreign confirm", "rename foreign z", "save foreign"):
+                with self.assertRaises(ValueError):
+                    run(line.split())
+            self.assertEqual(unrelated.read_text(encoding="utf-8"), '{"unknown":42}')
+
     def test_save_restore_and_invalid_values(self):
         with TemporaryDirectory() as folder:
             engine = SimpleNamespace(monitor_effect=None)

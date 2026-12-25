@@ -5,12 +5,14 @@ from __future__ import annotations
 import hashlib
 import re
 import threading
+import time
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import Any
 
 from .captions import MAX_CAPTION_TRACKS, CaptionError
-from .models import MediaSource
+from .models import MediaSource, PlaybackState
 from .video import LocalVideo, VideoUnavailable, default_presentation
 from .video_filters import PRESETS
 
@@ -144,12 +146,62 @@ def picture_controls(status):
 
 
 class Presentation:
-    def __init__(self, folder, snapshot, executable, media, resolve_video=None):
+    def __init__(self, folder, snapshot, executable, media, resolve_video=None, *, relay=False):
         self.media = media
         self.occurrence = snapshot().session_id
-        self.player = LocalVideo(folder, snapshot, lambda _: None, executable=executable,
-                                 windows_only=True, resolve_video=resolve_video)
+        self._host = snapshot
+        self._timing: tuple[float, int, str, float | None, str | None] | None = None
+        self.player = LocalVideo(folder, self._sample, lambda _: None, executable=executable,
+                                 windows_only=True, relay_windows=relay, resolve_video=resolve_video)
         self.busy = threading.Lock()
+
+    def follow(self, timing, mode, room):
+        """Use only this viewer's recent output delay. Lyric edits stay independent."""
+        if not room or mode == "host" or not timing:
+            self._timing = None
+            return
+        source = timing.get("source")
+        measured = source in {"browser", "measured"}
+        waiting = timing.get("buffering") is True
+        if mode != "listener" and not (measured or waiting):
+            self._timing = None
+            return
+        delay = timing.get("lagMs")
+        if type(delay) is not int or not 0 <= delay <= 30000:
+            return
+        now = time.monotonic()
+        previous = self._timing
+        sample = self._host()
+        if sample.session_id != self.occurrence or sample.media is not self.media:
+            self._timing = None
+            return
+        clock = sample.audio_clock_id
+        same = previous is not None and previous[0] > now and previous[4] == clock
+        hold = None
+        if same and previous is not None:
+            if waiting:
+                delay = previous[1]
+                hold = previous[3]
+            elif abs(previous[1] - delay) < 180:
+                delay = round(.75 * previous[1] + .25 * delay)
+        if waiting and hold is None:
+            hold = max(0., sample.position - delay * sample.playback_rate / 1000)
+        kind = "listener" if measured else "estimate"
+        self._timing = (now + 5, delay, "buffering" if waiting else kind, hold, clock)
+
+    def _sample(self):
+        sample = self._host()
+        timing = self._timing
+        if (timing is None or timing[0] <= time.monotonic() or timing[4] != sample.audio_clock_id
+                or sample.session_id != self.occurrence or sample.media is not self.media
+                or sample.state not in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}):
+            return sample
+        if timing[3] is not None:
+            return replace(sample, position=timing[3], state=PlaybackState.PAUSED)
+        # Move the window selector as well as its position and captions. The
+        # audible frame can be several complete windows behind the source.
+        position = max(0., sample.position - timing[1] * sample.playback_rate / 1000)
+        return replace(sample, position=position)
 
     def current(self):
         active = self.player.snapshot()
@@ -168,17 +220,31 @@ class Presentation:
                     raise ValueError("No active window")
                 return 200, {"state": status["state"]}
             key = hashlib.sha256(handle.encode()).hexdigest()
+            following = status.get("next_handle")
+            ahead = hashlib.sha256(following.encode()).hexdigest() if isinstance(following, str) else None
             if ticket is None:
                 captions = status.get("captions")
                 cue = captions.get("text") if isinstance(captions, dict) else None
-                return 200, {"state": "ready", "caption": cue[:2048] if isinstance(cue, str) else "", "ticket": key,
+                timing = self._timing
+                linked = timing is not None and timing[0] > time.monotonic()
+                return 200, {"state": "ready",
+                             "sync": timing[2] if linked and timing else "host",
+                             "delayMs": timing[1] if linked and timing else 0,
+                             "caption": cue[:2048] if isinstance(cue, str) else "", "ticket": key,
+                             **({"nextTicket": ahead} if ahead else {}),
                              "offset": status["window_start_seconds"], "end": status.get("window_end_seconds"),
                              "position": status["position_seconds"], "controls": picture_controls(status),
                              "rate": status["playback_rate"], "playing": status["playing"]}
-            if ticket != key:
+            if ticket == ahead and isinstance(following, str):
+                handle = following
+            elif ticket != key:
                 raise ValueError("Window changed")
             data = self.player.read_window(handle)
-            if not self.current() or self.player.status().get("handle") != handle:
+            # Promotion during the read is fine. A seek, replacement or
+            # expired window must invalidate the bytes before they leave.
+            latest = self.player.status()
+            if (not self.current() or latest.get("state") != "ready"
+                    or handle not in (latest.get("handle"), latest.get("next_handle"))):
                 raise ValueError("Window changed")
             return 200, data, "video/mp4"
         finally:
@@ -192,6 +258,7 @@ def show(session, folder, snapshot, executable, media, mode, *, resolve_video=No
         session.picture_revision += 1
         revision = session.picture_revision
         epoch = session.studio_epoch
+        selected_height = getattr(session, "picture_height", None)
     if mode == "audio" or (mode == "auto" and media is not None and default_presentation(media) == "audio"):
         with session.lock:
             if (session.studio_epoch != epoch or session.picture_revision != revision
@@ -205,8 +272,10 @@ def show(session, folder, snapshot, executable, media, mode, *, resolve_video=No
         not resolve_video or media.source not in {MediaSource.YOUTUBE, MediaSource.URL, MediaSource.PODCAST}
     )):
         raise VideoUnavailable("Choose a finite local video or a supported online recording.")
-    player = Presentation(folder, snapshot, executable, media, resolve_video)
+    player = Presentation(folder, snapshot, executable, media, resolve_video, relay=session.host_managed)
     try:
+        if selected_height in (360, 720, 1080):
+            player.player.viewer_height = selected_height
         result = player.player.request(mode, expected_media=media)
         with session.lock:
             if (session.studio_epoch != epoch or session.picture_revision != revision

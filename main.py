@@ -37,6 +37,9 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['--mariana-fx-plugin']:
         from mariana.effect_plugin import main as render_fx_plugin
         sys.exit(render_fx_plugin(sys.argv[2:]))
+    if sys.argv[1:2] == ['--mariana-mini']:
+        from mariana.mini_widget import main as run_mini
+        sys.exit(run_mini())
     if sys.argv[1:2] == ['--mariana-video-window']:
         from mariana.video_window import main as run_video_window
         sys.exit(run_video_window(sys.argv[2:]))
@@ -226,7 +229,7 @@ from mariana.models import (
     truncate_display_cells,
 )
 from mariana.navigation import NavigationContext, NavigationEntry, NavigationScope, parse_navigation, parse_relative_reference
-from mariana.occasions import configured_country, detect_country, occasion_greeting, occasion_palette, prewarm_occasion_calendars, validate_region
+from mariana.occasions import configured_country, detect_country, occasion_greeting, occasion_palette, prewarm_occasion_calendars, validate_region, visual_occasion
 from mariana.output_devices import OutputDeviceError, default_output_device
 from mariana.output_targets import OutputTargetError, bind_output_target
 from mariana.artist_watch import following, run_artist_command
@@ -1052,9 +1055,9 @@ BROADCASTER = IcecastBroadcaster.from_settings(
     credentials=CredentialStore(),
     on_update=lambda status: DESKTOP_CONTROL.emit('broadcast', status.to_dict()),
 )
-def _listener_details():
+def _listener_details(snapshot):
     from mariana.room_mix import room_info
-    return room_info(vas.controller.snapshot(), DATABASE)
+    return room_info(snapshot, DATABASE)
 
 
 def _listener_rack():
@@ -1064,7 +1067,7 @@ def _listener_rack():
 
 LIVE_ROOMS = LiveRooms(
     MEDIA_TOOLS.get('ffmpeg bin'), projection=_listener_details,
-    source=_listener_rack,
+    source=_listener_rack, clock=lambda: vas.controller.snapshot(), occasion=lambda: visual_occasion(SETTINGS),
 )
 vas.controller.add_program_sink(LIVE_ROOMS.offer)
 vas.controller.add_program_sink(BROADCASTER.offer)
@@ -4966,6 +4969,20 @@ def youtube_auth_command(arguments, *, for_retry=False):
     return profile
 
 
+def _offer_public_relay(*, retry=False):
+    from mariana.live_rooms import PUBLIC_ROUTES
+    from mariana.relay_setup import offer
+
+    if visible and paired_picture.browser() is None and (retry or PUBLIC_ROUTES.tunnel is None):
+        offer(ask=input, report=lambda text: IPrint(text, visible=visible), retry=retry)
+
+
+def _live_host_command(args, native):
+    if native and args and args[0].casefold() == 'start' and not os.environ.get('MARIANA_LIVE_ORIGIN'):
+        _offer_public_relay()
+    return IPrint(LIVE_ROOMS.command(args), visible=visible)
+
+
 def tools_command(arguments):
     operation = arguments[0].lower() if arguments else 'status'
     if operation == 'status':
@@ -4979,6 +4996,7 @@ def tools_command(arguments):
         return rows
     if operation == 'setup':
         status = setup_media_tools(SETTINGS, paths=RUNTIME_PATHS, manager=TOOLCHAIN)
+        _offer_public_relay(retry=True)
         MEDIA_TOOLS.update(load_user_settings().get('media tools', {}))
         IPrint(
             'Media tools are configured. Restart Mariana if you selected manually installed paths.',
@@ -8416,6 +8434,8 @@ def _paired_studio_view(kind):
 
 def web_session_command(arguments):
     words = [value.casefold() for value in arguments]
+    if words in (['close'], ['stop'], ['status'], ['devices'], ['invite']):
+        return IPrint('No web session running. Use web session --public for a new public link.', visible=visible)
     flags = [word for word in words if word.startswith('--')]
     route = [word for word in words if not word.startswith('--')]
     public = '--public' in flags
@@ -8430,6 +8450,7 @@ def web_session_command(arguments):
     if not visible or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise ValueError('Start web session at a visible, interactive Mariana prompt.')
     from mariana.command_values import make_value_provider
+    from mariana.programme import Programme
     from mariana.theme_palette import resolved_theme
     from mariana.web_session import serve_session
     from mariana.web_collections import WebCollections
@@ -8504,16 +8525,50 @@ def web_session_command(arguments):
     def project():
         snapshot = vas.controller.snapshot()
         fields = playback_fields(_playback_status_projection(snapshot), snapshot, QUEUE.state())
+        fields['listener_target'] = LIVE_ROOMS.listener_target()
+        fields['occasion'] = visual_occasion(SETTINGS)
         art = ARTWORK.projection()
-        if art.available and art.media_id == fields.get('media_id'):
-            fields['cover_key'] = art.cache_key
+        media = snapshot.media
+        if media and art.media_id == fields.get('media_id'):
+            fields['cover_state'] = getattr(art, 'state', None)
+            if art.available:
+                fields['cover_key'] = art.cache_key
+        fields['audio_downloadable'] = bool(
+            media and media.source in {MediaSource.YOUTUBE, MediaSource.URL, MediaSource.PODCAST}
+            and fields.get('finite') and not fields.get('live') and media.capabilities.downloadable
+        )
         return fields
 
-    def shared_lyrics():
+    def shared_lyrics(*, follow_listener=False, device_timing=None, transit_ms=0):
         snapshot = vas.controller.snapshot()
         if not snapshot.media or _is_media_blocked(snapshot.media):
             return None
-        state = TIMED_LYRICS.projection()
+        target = LIVE_ROOMS.listener_target() if follow_listener else None
+        playing = snapshot.state in {'playing', 'crossfading'}
+        view = device_timing or {}
+        delay = view.get('lagMs', target['delay'] * 1000) / 1000 if target else 0.
+        shift = view.get('trimMs', 0) / 1000
+        if playing:
+            # Project at estimated arrival. A trim is in song time, the listener delay is in wall time.
+            shift += (delay - transit_ms / 1000) * snapshot.playback_rate
+        if view.get('precise') is True:
+            state = TIMED_LYRICS.projection(delay_seconds=shift, sample=snapshot)
+            if 'sampleMs' in state:
+                # One contemporaneous position pair. The phone subtracts its trim once
+                # and uses either the audible frame or the estimated network delay.
+                state['frameClock'] = {
+                    'positionMs': state.pop('sampleMs'), 'rate': snapshot.playback_rate if playing else 0.,
+                    'room': target.get('timingRoom') if target else None,
+                    'headMs': target.get('headMs') if target else None,
+                    'delayMs': round(delay * 1000), 'trimMs': view.get('trimMs', 0),
+                }
+        else:
+            state = TIMED_LYRICS.projection(delay_seconds=shift) if shift else TIMED_LYRICS.projection()
+        if (target and playing and (target['age'] < delay or view.get('buffering'))
+                and state.get('visible') and state.get('state') == 'timed'
+                and state.get('media_id') == snapshot.media.stable_id):
+            return {'visible': True, 'media_id': snapshot.media.stable_id, 'state': 'syncing',
+                    'offset_ms': state.get('offset_ms', 0)}
         return state if state.get('media_id') == snapshot.media.stable_id else None
 
     def control(intent):
@@ -8524,11 +8579,15 @@ def web_session_command(arguments):
             COMMAND_BUSY.clear()
 
     try:
+        if public:
+            _offer_public_relay()
         COMMAND_BUSY.clear()
         return serve_session(
             assets=RUNTIME_PATHS.resource('web', 'player'), catalog=serialize_command_catalog(include_compatibility=True),
             studio_view=_paired_studio_view, host_prompt=prompt_text, explore=EXPLORER.page,
             project=project, dispatch=dispatch, open_browser=webbrowser.open, control=control, lyrics_projection=shared_lyrics,
+            listener_delay=LIVE_ROOMS.listener_delay, timing_store=DATABASE,
+            programme_factory=lambda: Programme(lambda: vas.controller, _listener_rack, MEDIA_TOOLS.get('ffmpeg bin')),
             dispatch_local=lambda command: dispatch(command, native_terminal=True),
             value_provider=make_value_provider(sys.modules[__name__]),
             palette=lambda: resolved_theme(SETTINGS.get('appearance', {})),
@@ -12500,8 +12559,28 @@ def timed_lyrics_command(arguments):
 def video_command(arguments):
     """Open the separate video window, close it, or inspect video readiness."""
     operation = arguments[0].casefold() if arguments else 'status'
-    usage = 'Usage: video [open|close|status|filter|detect]'
+    usage = 'Usage: video [open|close|status|filter|detect|mini [close]]'
     origin = paired_picture.browser()
+    if operation == 'mini':
+        if origin is not None:
+            raise VideoUnavailable('Use Mini in the browser toolbar.')
+        if len(arguments) > 2 or (len(arguments) == 2 and arguments[1].casefold() != 'close'):
+            raise ValueError('Usage: video mini [close]')
+        opening = len(arguments) == 1
+        if opening and not _cli_video_allowed():
+            raise VideoUnavailable('Mini player unavailable during this session.')
+        if DESKTOP_CONTROL.enabled:
+            DESKTOP_CONTROL.emit('video-window', {'open': opening, 'mini': True})
+        else:
+            from mariana import mini_widget
+            if opening:
+                mini_widget.show(vas.controller.snapshot, _desktop_control_request, _cli_video_allowed,
+                                 _is_media_blocked, lambda: visual_occasion(SETTINGS))
+            else:
+                mini_widget.close()
+            CLI_VIDEO.compact = opening
+        IPrint('Mini player opened.' if opening else 'Mini player closed.', visible=visible)
+        return {'open': opening}
     if operation == 'detect' and origin is not None:
         raise VideoUnavailable('Object detection belongs to the native terminal window.')
     if operation == 'detect':
@@ -13013,7 +13092,7 @@ def process(command, *, native_terminal=False, offer_youtube_signin=True):
             'ratings': ratings_command,
             'session': session_command,
             'schedule': lambda args: IPrint(SCHEDULE.command(args), visible=visible),
-            'live': lambda args: IPrint(LIVE_ROOMS.command(args), visible=visible),
+            'live': lambda args: _live_host_command(args, native_terminal),
             'duck': lambda args: IPrint(vas.controller.mic_duck.command(args), visible=visible),
             'explore': lambda args: IPrint(
                 (EXPLORER if native_terminal else Explorer(ALBUMS, IDENTITY.musicbrainz)).command(args), visible=visible
@@ -14697,8 +14776,13 @@ def prompt_text(web_badge=''):
         status = 'ready'
     if web_badge:
         status += ' ━ ' + web_badge
-    if LIVE_ROOMS.room and not LIVE_ROOMS.room.done.is_set():
-        status += ' ━ ' + ('ON AIR' if LIVE_ROOMS.room.url.startswith('https:') else 'LOCAL PREVIEW')
+    room = LIVE_ROOMS.room
+    if room and not room.done.is_set():
+        status += ' ━ ' + ('ON AIR' if room.url.startswith('https:') else 'LOCAL PREVIEW')
+        if getattr(getattr(room, 'health', None), 'warning', False) is True:
+            status += ' · CHECK LIVE LINK'
+    elif isinstance(getattr(LIVE_ROOMS, 'failure', None), str) and LIVE_ROOMS.failure:
+        status += ' ━ LIVE OFFLINE · live status'
     second = (
         ink('magenta') + '┗━ ' +
         ink('cyan') + status + ' ' +
@@ -14828,6 +14912,8 @@ def banner_command(arguments):
             else:
                 SETTINGS['banner'] = previous
             raise
+    if DESKTOP_CONTROL.enabled:
+        DESKTOP_CONTROL.emit('theme', {'occasion': visual_occasion(SETTINGS)})
     return banner_command(['status'])
 
 
@@ -14925,6 +15011,7 @@ def run():
         'version': __version__,
         'theme': active_theme(SETTINGS.get('appearance', {})),
         'theme_colors': saved_colors(SETTINGS.get('appearance', {}), active_theme(SETTINGS.get('appearance', {}))),
+        'occasion': visual_occasion(SETTINGS),
         'close_button_behavior': _configured_desktop_close_behavior(SETTINGS),
     })
     homepage_projection = HOMEPAGE.snapshot()

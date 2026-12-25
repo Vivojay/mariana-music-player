@@ -305,6 +305,10 @@ class StudioServices(unittest.TestCase):
         def request(**kwargs):
             return session.request("video-window", self.token, kwargs, [])
 
+        for invalid in ("1080", 540, True, None):
+            self.assertEqual(request(quality=invalid)[0], 400)
+        self.assertEqual(request(quality=720, ticket="a" * 64)[0], 400)
+        self.assertEqual(session.request("video-window", "invalid", {"quality": 1080}, [])[0], 403)
         for bad in ("x" * 64, "a" * 63, None, 3):
             self.assertEqual(request(ticket=bad)[0], 400)
         self.assertEqual(request(path="private")[0], 400)
@@ -315,6 +319,11 @@ class StudioServices(unittest.TestCase):
             self.assertEqual(request()[0], 409)
         code, info = request()
         self.assertEqual((code, info["caption"], info["end"]), (200, "", 10))
+        self.assertEqual(request(quality=1080)[1]["ticket"], info["ticket"])
+        self.assertEqual((session.picture_height, player.viewer_height), (1080, 1080))
+        self.assertEqual(request(autoHeight=720)[1]["ticket"], info["ticket"])
+        self.assertIsNone(session.picture_height)
+        self.assertEqual(player.viewer_height, 720)
         status["captions"] = {"text": "x" * 2200}
         self.assertEqual(request()[1]["caption"], "x" * 2048)
         ticket = info["ticket"]
@@ -381,6 +390,181 @@ class StudioServices(unittest.TestCase):
             paired_picture.show(session, None, None, None, media, "video")
         self.assertIsNone(session.picture)
         player.player.close.assert_called_once()
+
+    def test_picture_follows_listener_across_windows_and_ignores_lyric_edits(self):
+        media = MediaRef(MediaSource.LOCAL, "sample.mp4")
+        snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="one", position=23,
+                                    audio_clock_id="initial", playback_rate=1.25)
+        with patch.object(paired_picture, "LocalVideo") as local:
+            picture = paired_picture.Presentation(None, lambda: snapshot, None, media)
+        self.session.picture = picture
+        self.session.playback = {"media_id": media.stable_id, "occurrence": "one",
+                                 "listener_target": {"delay": 2.4, "timingRoom": "r"}}
+        sample = local.call_args.args[1]
+        data = {"occurrence": "one", "autoRoom": "r", "autoLag": 5800, "baseMs": 900, "trimMs": 750}
+
+        def poll(**options):
+            code, result = self.session.request("state", self.token, {"timing": data | options}, [])
+            self.assertEqual(code, 200)
+            self.assertEqual(result["deviceTiming"]["lagMs"], 900)
+            return sample()
+
+        self.assertAlmostEqual(poll().position, 15.75)
+        self.assertEqual(snapshot.position, 23)
+        self.assertAlmostEqual(poll(autoLag=5840).position, 15.7375)
+        self.assertEqual(poll(autoLag=0).state, PlaybackState.PAUSED)
+        self.assertEqual(poll(pictureClock="host"), snapshot)
+        self.assertEqual(poll(autoRoom="other"), snapshot)
+        self.assertEqual(poll(autoLag=-1), snapshot)
+        self.assertEqual(poll(autoLag=99999), snapshot)
+        self.assertAlmostEqual(poll(autoRoom=None, pictureClock="listener").position, 20)
+        self.assertAlmostEqual(poll().position, 15.75)
+        with patch.object(paired_picture.time, "monotonic", return_value=10**12):
+            self.assertEqual(sample(), snapshot)
+        snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="one", position=3,
+                                    audio_clock_id="after-seek")
+        self.assertEqual(sample(), snapshot)
+        self.assertEqual(poll().position, 0)
+        snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="two", position=10)
+        self.assertEqual(sample(), snapshot)
+
+    def test_mini_limits_intents_to_current_media(self):
+        from mariana import mini_widget
+
+        media = MediaRef(MediaSource.LOCAL, "sample.mp4")
+        now = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="abc", duration=50)
+        handle = Mock(return_value={"ok": True})
+        action = {"session": "abc", "action": "seek", "seconds": 21}
+        for fields in ({"session": "expired"}, {"seconds": True}, {"seconds": 75}, {"action": "exit"}):
+            self.assertFalse(mini_widget.dispatch(action | fields, now, handle))
+        handle.assert_not_called()
+        self.assertTrue(mini_widget.dispatch(action, now, handle))
+        handle.assert_called_once_with("playback.seek", {"origin": "mini-player", "media_id": media.stable_id,
+                                                        "target_seconds": 21})
+
+    def test_occasion_is_optional_and_has_no_location(self):
+        from datetime import date
+
+        from mariana.occasions import visual_occasion
+
+        settings = {"banner": {"country": "auto"}}
+        self.assertEqual(visual_occasion(settings, current=date(2026, 12, 25)), "winter")
+        self.assertEqual(visual_occasion({"banner": {"occasion greetings": False}}, current=date(2026, 12, 25)), "")
+
+    def test_future_picture_requires_the_same_occurrence_and_current_grant(self):
+        media = MediaRef(MediaSource.LOCAL, "private.mp4")
+        snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="one")
+        with patch.object(paired_picture, "LocalVideo") as local:
+            picture = paired_picture.Presentation(None, lambda: snapshot, None, media)
+        self.session.picture = picture
+        player = local.return_value
+        player.snapshot.return_value = snapshot
+        player.read_window.return_value = b"picture"
+        current = {"state": "ready", "handle": "private-a", "next_handle": "private-b",
+                   "window_start_seconds": 1, "window_end_seconds": 7,
+                   "position_seconds": 3, "playing": True, "playback_rate": 1}
+        player.status.return_value = current
+
+        def request(**data):
+            return self.session.request("video-window", self.token, data, [])
+
+        code, info = request()
+        self.assertEqual(code, 200)
+        self.assertNotIn("private", str(info))
+        ticket = info["nextTicket"]
+        self.assertNotEqual(ticket, info["ticket"])
+        self.assertEqual(request(ticket="0" * 64)[0], 409)
+        player.read_window.assert_not_called()
+        self.assertEqual(request(ticket=ticket), (200, b"picture", "video/mp4"))
+        player.read_window.assert_called_once_with("private-b")
+        player.status.side_effect = [current, dict(current, handle="private-b", next_handle="private-c")]
+        self.assertEqual(request(ticket=ticket)[0], 200)
+        player.status.side_effect = [current, dict(current, handle="replacement", next_handle=None)]
+        self.assertEqual(request(ticket=ticket)[0], 409)
+        player.status.side_effect = None
+        player.snapshot.side_effect = [snapshot, PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="two")]
+        self.assertEqual(request(ticket=ticket)[0], 409)
+        self.session.review()
+        self.assertEqual(request(ticket=ticket)[0], 403)
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires FFmpeg")
+    def test_browser_hd_quality_preserves_cadence_and_dimensions(self):
+        with tempfile.TemporaryDirectory() as base:
+            folder = Path(base).resolve(strict=True)
+            path = folder / "hd.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=1920x1080:rate=24:duration=1", "-c:v", "mpeg4", "-threads", "2", str(path)],
+                           check=True, timeout=30)
+            media = MediaRef(MediaSource.LOCAL, str(path), duration=1)
+            state = PlaybackSnapshot(PlaybackState.PAUSED, media=media, session_id="hd")
+            self.session.host_managed = True
+            for width, height in ((1280, 720), (1920, 1080)):
+                self.session.picture_height = height
+                paired_picture.show(self.session, folder / str(height), lambda: state, lambda tool: tool, media, "video")
+                try:
+                    deadline = time.monotonic() + 25
+                    while True:
+                        code, info = self.session.request("video-window", self.token, {}, [])
+                        self.assertEqual(code, 200)
+                        if info.get("ticket"):
+                            break
+                        self.assertNotEqual(info.get("state"), "error", info)
+                        self.assertLess(time.monotonic(), deadline, info)
+                        time.sleep(.05)
+                    code, blob, mime = self.session.request("video-window", self.token, {"ticket": info["ticket"]}, [])
+                    self.assertEqual((code, mime), (200, "video/mp4"))
+                    probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                                            "stream=codec_name,width,height,r_frame_rate", "-of", "json", "pipe:0"],
+                                           input=blob, capture_output=True, check=True, timeout=10)
+                    self.assertEqual(json.loads(probe.stdout)["streams"], [
+                        {"codec_name": "h264", "width": width, "height": height, "r_frame_rate": "24/1"},
+                    ])
+                finally:
+                    self.session.picture.player.close()
+
+    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires FFmpeg")
+    def test_public_picture_preloads_a_bounded_silent_successor(self):
+        with tempfile.TemporaryDirectory() as base:
+            folder = Path(base).resolve(strict=True)
+            path = folder / "motion.mp4"
+            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                            "testsrc2=size=848x480:rate=12:duration=14", "-c:v", "mpeg4", str(path)],
+                           check=True, timeout=30)
+            media = MediaRef(MediaSource.LOCAL, str(path), duration=14)
+            state = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="room")
+            self.session.host_managed = True
+            paired_picture.show(self.session, folder / "frames", lambda: state, lambda tool: tool, media, "video")
+
+            def ready(field, value=None):
+                deadline = time.monotonic() + 25
+                while True:
+                    code, reply = self.session.request("video-window", self.token, {}, [])
+                    self.assertEqual(code, 200)
+                    if reply.get(field) and (value is None or value == reply[field]):
+                        return reply
+                    self.assertLess(time.monotonic(), deadline, reply)
+                    time.sleep(.05)
+
+            try:
+                first = ready("nextTicket")
+                self.assertNotIn("motion.mp4", str(first))
+                future = first["nextTicket"]
+                code, blob, mime = self.session.request("video-window", self.token, {"ticket": future}, [])
+                self.assertEqual((code, mime), (200, "video/mp4"))
+                self.assertLess(len(blob), 550_000)
+                probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
+                                        "-of", "json", "pipe:0"], input=blob, capture_output=True, check=True, timeout=10)
+                streams = json.loads(probe.stdout)["streams"]
+                self.assertEqual([stream["codec_type"] for stream in streams], ["video"])
+                self.assertLessEqual(streams[0]["width"], 640)
+                self.assertLessEqual(streams[0]["height"], 360)
+                state = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="room", position=4.95)
+                second = ready("ticket", future)
+                self.assertLessEqual(second["offset"], state.position)
+                self.assertGreater(second["end"], state.position)
+                self.assertEqual(self.session.request("video-window", self.token, {"ticket": first["ticket"]}, [])[0], 409)
+            finally:
+                self.session.picture.player.close()
 
     @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "Requires FFmpeg")
     def test_provider_uses_only_silent_windows(self):

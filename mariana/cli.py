@@ -30,7 +30,7 @@ _FINITE = {
     "explore": "*",
     "favorites": "",
     "fav": "list",
-    "fx": "presets controls help",
+    "fx": "presets controls help racks inspect",
     "help": "*",
     "hist": "",
     "history": "list",
@@ -66,7 +66,8 @@ _ACTIVE = {
     "avsync": "reset shift status", "video": "status filter",
     "soundbank": "play",
     "lyrics": "current status hide search pick offset", "clip": "status last start end save snap clear range link",
-    "fx": "status preset add bypass move remove set tune meters off save load pulse",
+    "fx": ("status preset add bypass move remove set tune meters off save load pulse "
+           "duplicate replace label undo create update copy rename delete restore"),
     "duck": "status on off", "live": "status local stop info fx",
     "recommend": "related autofill", "recommendations": "related autofill",
     "home": "refresh pick picks choices versions play queue cancel", "sleep": "*",
@@ -123,7 +124,8 @@ class Worker:
                 item["session_extra"] = _ACTIVE.get(head)
             return _result("\n".join(f"{r['canonical']}  {r['summary']}" for r in rows), rows)
         if line.startswith("complete "):
-            matches = complete(line[9:])
+            query = line[9:]
+            matches = complete(query.removeprefix("--history "), history=query.startswith("--history "))
             return _result("\n".join(r["line"] for r in matches), matches)
         words = split_command(normalize_command(line))
         _check(words, self.persistent)
@@ -204,7 +206,7 @@ def _respond(worker, line):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Mariana commands for scripts. Global options go before the command.",
-        epilog="Try f simar --sort title, commands, complete, schedule status or fx presets. "
+        epilog="Try f simar --sort title, commands, complete, complete --history 'f ima', schedule status or fx presets. "
                "Use --stdio for playback and dependent commands in a private worker. "
                "Pairing, setup and public streaming stay in the host terminal.")
     parser.add_argument("--profile")

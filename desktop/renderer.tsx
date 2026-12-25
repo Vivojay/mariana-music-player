@@ -9,6 +9,7 @@ import { readSelection, resolveTheme, themeStyle } from './themes'
 const surface = new URLSearchParams(window.location.search).get('surface')
 if (surface === 'mini' || surface === 'video') {
   const applyPalette = () => {
+    try { document.documentElement.dataset.occasion = localStorage.getItem('mariana.occasion') || '' } catch { /* Optional. */ }
     for (const [key, value] of Object.entries(themeStyle(resolveTheme(readSelection())))) {
       document.documentElement.style.setProperty(key, String(value))
     }

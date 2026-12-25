@@ -32,7 +32,10 @@ class TestBatch(unittest.TestCase):
             api.Client.execute_many(client, "count")
 
     def test_additional_commands_are_session_scoped(self):
-        for line in ("lyrics current", "playlist create Mix", "fx save test", "captions select 1", "fx pulse bank 3"):
+        cli._check(["fx", "racks"], False)
+        cli._check(["fx", "inspect", "test"], False)
+        for line in ("lyrics current", "playlist create Mix", "fx save test", "captions select 1", "fx pulse bank 3",
+                     "fx replace 1 choir", "fx duplicate 2", "fx delete test confirm", "fx restore test"):
             cli._check(line.split(), True)
             with self.assertRaises(ValueError):
                 cli._check(line.split(), False)

@@ -826,6 +826,8 @@
     {"path": "update prepare", "description": "update", "surface": "native"},
     {"path": "video", "description": "Show picture controls", "surface": "both"},
     {"path": "video close", "description": "Hide the picture", "surface": "both"},
+    {"path": "video mini", "description": "Show the native floating player", "surface": "native"},
+    {"path": "video mini close", "description": "Close the native floating player", "surface": "native"},
     {"path": "video open", "description": "Show the current picture", "surface": "both"},
     {"path": "video status", "description": "Show picture readiness", "surface": "both"},
     {"path": "video filter <preset>", "description": "Apply a live picture filter", "surface": "both", "values": {"preset": ["list", "status", "off", "grayscale", "sepia", "threshold", "high-contrast", "invert", "blue-gold", "protanopia", "deuteranopia", "tritanopia"]}},

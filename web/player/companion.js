@@ -29,6 +29,20 @@
   const queryOptions = new URLSearchParams(location.search);
   const publicLink = queryOptions.get('public') === '1';
   const resuming = publicLink && queryOptions.has('resume');
+  // A live page keeps both secrets in memory. Only hand a one-use ticket
+  // to a reload of this tab. A fresh invitation always takes precedence.
+  const handoff = 'mariana.tab.reload.v1';
+  let reloadTicket, restoring;
+  try {
+    const saved = sessionStorage.getItem(handoff);
+    sessionStorage.removeItem(handoff);
+    if (!invitation && saved && performance.getEntriesByType('navigation')[0]?.type === 'reload') {
+      const entry = JSON.parse(saved);
+      const age = Date.now() - entry.time;
+      if (entry.url === location.pathname + location.search && age >= 0 && (publicLink || age < 90000) &&
+          /^[\w-]{43}$/.test(entry.ticket)) restoring = entry;
+    }
+  } catch { /* Storage may be unavailable in private browsing. */ }
   const allowed = right => !capabilities.rights || capabilities.rights.includes(right);
   history.replaceState(null, '', location.pathname + location.search);
   if (!window.MarianaCommandInput?.mount || !globalThis.MarianaLibraryView?.mount) {
@@ -42,7 +56,8 @@
   const approval = byId('native-approval'), sessionTime = byId('native-session-time');
   const browserNotice = byId('native-browser-notice'), revoke = byId('native-revoke');
   const commands = [...document.querySelectorAll('#native-transport button, #paired-accounts button'), ...byId('native-command').querySelectorAll('input,button')];
-  const lyricView = globalThis.MarianaListeningLyrics?.mount({paired:true,
+  const lyricView = globalThis.MarianaListeningLyrics?.mount({paired:true,publicListener:publicLink,
+    saveTiming:data=>api('lyric-timing',token,data),
     request:(command,occurrence,lyricsTicket) => submitJob('command',{command,occurrence,lyricsTicket})});
   const videos = byId('native-videos');
   function offerVideos(rows) {
@@ -124,7 +139,7 @@
       void collections?.show(key);
       collectionTimer = setInterval(() => { if (!busy) void collections?.refresh(); }, 6500);
     } else collections?.hide?.();
-    if (isFlow && token && key === 'library') libraryView.search();
+    if (isFlow && token && key === 'library') { alignSearch(); libraryView.search(); }
     if (isFlow && token && key === 'similar') similar.show(target); else similar?.hide();
   }
   function setView(mode) {
@@ -172,6 +187,7 @@
     assist.forget();
     terminalRevision = 0; terminalErrorId = null;
     showError('', '');
+    reloadTicket = restoring = null;
     resumeState = null; stateRetries = 0; resetStudio(); token = undefined; clearTimeout(timer); clearInterval(collectionTimer);
     flow?.setEnabled(false); home?.hide(); home?.clear(); collections?.clear(); similar?.clear();
     if (pendingControl) pendingControl.reject(Error(message));
@@ -184,17 +200,51 @@
     byId('native-text').value = '';
   }
   class StateNetworkError extends Error {}
+  class WindowReadError extends Error {}
   async function api(path, auth, data = {}, signal) {
+    if (!signal && (path === 'state' || path === 'pair') && globalThis.AbortSignal?.timeout) {
+      signal = AbortSignal.timeout(6500);
+    }
     const response = await fetch('/api/' + path, {
+      priority:path === 'programme' || (path === 'video-window' && data.ticket) ? 'high' : 'auto',
       method:'POST', credentials:'omit', cache:'no-store', redirect:'error', referrerPolicy:'same-origin', keepalive:path === 'close',
       headers:{'Content-Type':'application/json', Authorization:'Bearer ' + auth}, body:JSON.stringify(data), signal,
     }).catch(error => {
-      if (path === 'state' && error?.name === 'TypeError') throw new StateNetworkError('Host unavailable.');
+      if (path === 'state' && ['TypeError','TimeoutError','AbortError'].includes(error?.name))
+        throw new StateNetworkError('Host unavailable.');
+      if (path === 'video-window') throw new WindowReadError();
       throw error;
     });
-    if (path === 'video-window' && data.ticket && response.ok) return response.blob();
+    if (path==='programme') {
+      if(response.ok && response.headers.get('content-type')==='application/octet-stream') return response.arrayBuffer();
+      if([401,403,410].includes(response.status))throw Object.assign(Error('Listening permission ended.'),{denied:true});
+      if(response.ok || [409,503].includes(response.status))return response.json();
+      throw Error('Cannot reach player output.');
+    }
+    if (path === 'video-window') {
+      if (response.ok && data.ticket) {
+        try { return await response.blob(); } catch { throw new WindowReadError(); }
+      }
+      if ([404,408,409,429].includes(response.status) || response.status >= 500) throw new WindowReadError();
+    }
     if (['homepage-image','current-image'].includes(path) && response.ok) return response.blob();
-    const result = await response.json();
+    const denied = [401,403,410].includes(response.status);
+    if (path === 'state' && (response.status >= 500 || response.status === 408 || response.status === 429))
+      throw new StateNetworkError('The connection to Mariana was interrupted.');
+    let result;
+    try {
+      result = await response.json();
+      if (!result || typeof result !== 'object' || (path === 'state' && response.ok && !result.session && !result.renew))
+        throw Error('Unexpected reply.');
+    } catch {
+      // A missing public route can return plain text, including with HTTP 200.
+      // Never render that response or automatically repeat a write.
+      if (path === 'state' && !denied) throw new StateNetworkError('No valid player response.');
+      if (path === 'video-window' && !denied) throw new WindowReadError();
+      if (denied) throw Error('Access ended. Request a new link from the host.');
+      if (path === 'pair') throw Error('Public link unavailable. Ask the host to check web status.');
+      throw Error('No valid player response. Check the host before trying again.');
+    }
     if (!response.ok) throw new Error(result.error || 'Mariana could not complete this request.');
     return result;
   }
@@ -212,6 +262,7 @@
   function lock(locked) {
     if (locked) assist.dismiss();
     busy = locked;
+    lyricView?.setBusy?.(locked);
     for (const control of commands) control.disabled = locked;
     explore?.lock(locked);
     collections?.setBusy(locked); flow?.setBusy(locked); home?.setBusy?.(locked); similar?.setBusy?.(locked);
@@ -260,7 +311,7 @@
       ? 'Device ' + capabilities.device + ' · ' + (capabilities.rights.join(' · ') || 'View only')
       : status;
     if (approval.textContent !== message) approval.textContent = message;
-    sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : '';
+    sessionTime.textContent = Number.isFinite(state?.expirySeconds) ? 'Session time left ' + clock(state.expirySeconds) : publicLink ? 'Access until disconnected or revoked' : '';
     revoke.hidden = publicLink || state?.mode !== 'session';
     const shared = state?.mode === 'session' && state.shareOutput === true && capabilities.library === true;
     explore?.enable(shared);
@@ -360,6 +411,8 @@
       byId('native-player').dataset.sleeve = state.title ? ['arc', 'fold', 'echo', 'stripe'][hash % 4] : 'arc';
     }
     shownMedia = state;
+    if (document.documentElement && !globalThis.MarianaRegion) document.documentElement.dataset.occasion = state.occasion || '';
+    watch?.paint();
     const canFind = capabilities.similarity && state.occurrence && state.source === 'local' && state.library_index;
     byId('native-find-similar').hidden = !canFind;
     byId('native-find-similar').disabled = busy || !canFind;
@@ -376,7 +429,11 @@
     byId('native-position').textContent = [state.display_state,state.source_label,
       window.MarianaPairedConsole?.advisoryLabel?.(state),
       state.queue_position && 'Queue ' + state.queue_position + ' of ' + state.queue_count].filter(Boolean).join(' · ');
-    flow?.update(state);
+    const timing = result.deviceTiming;
+    const listener = state.listener_target, heard=programme?.audible();
+    const local = Number.isFinite(heard);
+    flow?.update(local ? {...state, listener_target:null} : listener && timing?.lagMs ? {...state, listener_target:{...listener,
+      delay:timing.lagMs/1000,source:timing.source,buffering:timing.buffering}} : state, result.sampleAge, result.transit);
     consoleView?.setPlayback(state);
     if (result.terminalRevision > terminalRevision) {
       if (!result.terminalError) showError('', '');
@@ -430,10 +487,204 @@
   }
   if (byId('picture-cc')) byId('picture-cc').onchange = () => showCue(byId('picture-caption').textContent);
   const picturePanel = byId('picture-output'), expand = byId('picture-expand');
+  const movie = byId('controller-picture');
+  const pictureQueue=globalThis.MarianaProgramme?.pictureQueue?.(movie);
+  let pictureOrigin=null;
+  const qualityChoice = byId('picture-quality');
+  const quality = globalThis.MarianaPairedFlow?.pictureQuality?.(publicLink,globalThis.navigator?.connection?.saveData);
+  const qualityRequest = () => quality?.request(qualityChoice?.value) || {};
+  const dimensions = byId('picture-resolution');
+  function showResolution() {
+    if (!dimensions) return;
+    const size = movie.videoWidth && movie.videoHeight ? movie.videoWidth+' × '+movie.videoHeight : '';
+    if (dimensions.textContent !== size) dimensions.textContent = size;
+  }
+  movie?.addEventListener?.('loadedmetadata',showResolution);
+  movie?.addEventListener?.('resize',showResolution);
+  movie?.addEventListener?.('emptied',showResolution);
+  if (qualityChoice) qualityChoice.onchange = () => {
+    if (qualityChoice.value==='auto') quality?.reset();
+    if (dimensions) dimensions.textContent = 'Updating upcoming segments…';
+  };
+  const inPip = () => !!movie && (document.pictureInPictureElement === movie ||
+    movie.webkitPresentationMode === 'picture-in-picture');
+  const mark=globalThis.MarianaGlyph || ((control,_key,label)=>{if(control)control.textContent=label;});
+  if(globalThis.MarianaGlyph){
+    for(const [id,key,label] of [
+      ['watch-play','play','Play'],['dock-play','play','Play'],['watch-mute','sound','Mute'],
+      ['watch-prev','previous','Previous track'],['watch-next','next','Next track'],
+      ['watch-back','back','Back ten seconds'],['watch-ahead','ahead','Forward ten seconds'],
+      ['watch-mini','mini','Float player'],['watch-open','video','Show video'],['watch-dock','mini','Mini player'],
+      ['watch-pip','pip','Picture in picture'],['picture-expand','screen','Full screen'],
+      ['picture-close','close','Close video'],['picture-center','reset','Reset framing'],
+      ['cc-symbol','cc','Captions'],['dock-prev','previous','Previous track'],['dock-next','next','Next track'],
+      ['dock-back','restore','Restore player'],['native-shuffle','shuffle','Shuffle'],
+      ['native-find-similar','similar','Find similar'],['listening-lyrics','lyrics','Lyrics'],
+    ])mark(byId(id),key,label);
+    for(const el of document.querySelectorAll('#native-transport button[data-command]')){
+      const key={'.prev':'previous','.next':'next','seek -10s':'back','seek +10s':'ahead','..':'replay'}[el.dataset.command];
+      if(key)mark(el,key,el.getAttribute('aria-label') || el.textContent);
+    }
+    for(const el of document.querySelectorAll('[data-picture-action]')){
+      const text=el.textContent.trim(), kind=el.dataset.pictureAction.startsWith('captions')?'captions':'video';
+      mark(el,({Earlier:'earlier',Later:'later',Advance:'earlier',Delay:'later',Reset:'reset'})[text],text+' · '+kind);
+    }
+  }
+  let watch = null;
+  if (byId('watch-bar')?.tagName) {
+    const item = key => byId('watch-' + key);
+    const slot = item('slot'), dock = byId('audio-dock'), source = byId('picture-source');
+    const seek = item('seek'), volume = item('volume'), speed = item('speed');
+    let pinned = false, dragging, audioWindow, autoDock = false;
+    function paint() {
+      const s = shownMedia || {};
+      const playing = ['playing','crossfading'].includes(s.state);
+      const can = right => capabilities.controls && allowed(right);
+      const seekable = can('seek') && s.seekable && !s.live && s.occurrence && s.duration_seconds > 0;
+      for (const prefix of ['watch-', 'dock-']) {
+        const play = byId(prefix+'play');
+        mark(play,playing?'pause':'play',playing?'Pause':'Play');
+        play.disabled = busy || !can('playback');
+        byId(prefix+'prev').disabled = byId(prefix+'next').disabled = busy || !can('skip');
+      }
+      item('open').hidden = !capabilities.library || !allowed('video') || !s.occurrence;
+      item('open').disabled = busy;
+      item('mini').hidden = !token || !s.occurrence;
+      byId('dock-title').textContent = s.title || 'Mariana';
+      seek.disabled = speed.disabled = item('back').disabled = item('ahead').disabled = busy || !seekable;
+      item('mute').disabled = volume.disabled = busy || !can('volume');
+      mark(item('mute'),s.muted?'muted':'sound',s.muted?'Unmute':'Mute');
+      if (document.activeElement !== volume) volume.value = s.volume ?? 100;
+      const rate = String(s.playback_rate || 1);
+      if (document.activeElement !== speed) {
+        if (![...speed.options].some(opt=>opt.value===rate)) speed.add(new Option(rate+'×',rate));
+        speed.value = rate;
+      }
+      seek.max = s.duration_seconds || 1;
+      if (dragging === undefined) seek.value = s.position_seconds || 0;
+      item('time').textContent = clock(+seek.value);
+      item('length').textContent = clock(s.duration_seconds || 0);
+    }
+    for (const [id, command] of Object.entries({'watch-prev':'.prev','watch-next':'.next','watch-play':'p',
+      'watch-back':'seek -10s','watch-ahead':'seek +10s','dock-play':'p','dock-prev':'.prev','dock-next':'.next'})) {
+      byId(id).onclick = () => flow?.transport(command);
+    }
+    seek.oninput = () => { dragging ??= shownMedia.occurrence; item('time').textContent = clock(+seek.value); };
+    seek.onchange = () => {
+      if (dragging && dragging === shownMedia.occurrence) void flow?.watchAction('seek',+seek.value,dragging);
+      dragging = undefined;
+    };
+    seek.onpointercancel = seek.onblur = () => { dragging = undefined; };
+    volume.onchange = () => flow?.watchAction('volume',+volume.value);
+    speed.onchange = () => flow?.watchAction('speed',+speed.value);
+    item('mute').onclick = () => flow?.watchAction('mute',!shownMedia.muted);
+    item('open').onclick = () => {
+      if (picturePanel.hidden) return send('video open',true);
+      float(false); slot.scrollIntoView({block:'start'});
+    };
+    const viewport = byId('picture-viewport');
+    const clearView = (on) => {
+      picturePanel.classList.toggle('watch-clear',on);
+      viewport.setAttribute('aria-expanded', String(!on));
+    };
+    viewport.onclick = () => {
+      if (pinned) return restore();
+      clearView(!picturePanel.classList.contains('watch-clear'));
+    };
+    viewport.onkeydown = event => {
+      if (['Enter',' '].includes(event.key)) {
+        event.preventDefault();
+        viewport.click();
+      }
+    };
+    function float(on, automatic=false) {
+      if (on && (picturePanel.hidden || document.fullscreenElement || inPip())) return;
+      if (on && !pinned) slot.style.minHeight=slot.offsetHeight+'px';
+      if (!on) slot.style.minHeight='';
+      autoDock = on && automatic;
+      pinned = on;
+      clearView(false);
+      picturePanel.classList.toggle('watch-floating',on);
+      mark(item('dock'),on?'restore':'mini',on?'Restore':'Mini');
+      if (on) byId('picture-options').open = false;
+    }
+    function restore() {
+      float(false);
+      slot.scrollIntoView({block:'start'});
+    }
+    item('dock').onclick = () => {
+      if (pinned) return restore();
+      if (document.fullscreenElement) document.exitFullscreen().then(()=>float(true)).catch(()=>{});
+      else float(true);
+    };
+    window.addEventListener('scroll',()=>{
+      if (picturePanel.hidden || (pinned && !autoDock)) return;
+      const bottom = slot.getBoundingClientRect().bottom;
+      if (!pinned && bottom < 0) float(true,true);
+      else if (autoDock && bottom > 60) float(false);
+    }, {passive:true});
+    function closeAudio() {
+      dock.hidden=true;
+      if (audioWindow) {
+        byId('native-controls').append(dock);
+        const win=audioWindow; audioWindow=null; win.close();
+      }
+    }
+    byId('dock-back').onclick = closeAudio;
+    item('mini').onclick = async () => {
+      if (!picturePanel.hidden) return item('dock').click();
+      if (!dock.hidden) return closeAudio();
+      dock.hidden=false;
+      if (!window.documentPictureInPicture?.requestWindow) return;
+      try {
+        const win=await window.documentPictureInPicture.requestWindow({width:350,height:145});
+        if (!token || dock.hidden) { win.close(); return; }
+        audioWindow=win;
+        for (const css of document.querySelectorAll('link[rel=stylesheet]')) {
+          const link=css.cloneNode(); link.href=css.href; win.document.head.append(link);
+        }
+        win.document.documentElement.dataset.occasion=document.documentElement.dataset.occasion || '';
+        win.document.body.append(dock);
+        win.addEventListener('pagehide',()=>{ if (audioWindow===win) closeAudio(); },{once:true});
+      } catch { /* Keep the same controls in the page. */ }
+    };
+    const pip = item('pip');
+    movie.autoPictureInPicture = true;
+    async function pop() {
+      try {
+        if (document.pictureInPictureElement===movie) return await document.exitPictureInPicture();
+        if (document.pictureInPictureEnabled && movie.requestPictureInPicture) return await movie.requestPictureInPicture();
+        if (movie.webkitSetPresentationMode) {
+          movie.webkitSetPresentationMode(inPip()?'inline':'picture-in-picture');
+          return;
+        }
+      } catch { /* Some mobile browsers only support inline playback. */ }
+      if (document.fullscreenElement) await document.exitFullscreen().catch(()=>{});
+      float(true);
+      byId('picture-status').textContent='System PiP unavailable. Mini stays in this tab.';
+    }
+    pip.onclick=pop;
+    movie.addEventListener('enterpictureinpicture',()=>{ float(false); mark(pip,'restore','Exit PiP'); });
+    movie.addEventListener('leavepictureinpicture',()=>{
+      mark(pip,'pip','PiP');
+      // Leaving system PiP does not end the authorized player.
+    });
+    try {
+      navigator.mediaSession?.setActionHandler('enterpictureinpicture',()=>{
+        if (token && !picturePanel.hidden && !inPip()) void pop();
+      });
+    } catch { /* Optional browser action. */ }
+    watch = {paint, closeAudio, clearView, reset() {
+      float(false); dragging=undefined;
+      if (inPip()) void pop();
+    }};
+  }
   if (expand && document.fullscreenEnabled && picturePanel?.requestFullscreen) {
     expand.hidden = false;
     document.addEventListener('fullscreenchange', () => {
-      expand.textContent = document.fullscreenElement === picturePanel ? 'Exit full screen' : 'Full screen';
+      watch?.clearView(false);
+      const full=document.fullscreenElement===picturePanel;
+      mark(expand,full?'shrink':'screen',full?'Exit full screen':'Full screen');
     });
     expand.onclick = async () => {
       try {
@@ -534,7 +785,40 @@
     video.pause(); video.hidden = true; showCue('');
     if (pictureOptions) pictureOptions.hidden = true;
   }
+  // At most one speculative MP4. Never create a URL or present a frame
+  // until fresh authenticated metadata promotes this exact ticket.
+  let ahead = null, retryPictureAt = 0, readFailures = 0, missedTicket = null;
+  function discardAhead() {
+    ahead?.task.abort();
+    ahead = null;
+  }
+  const validWindow = blob => blob?.type === 'video/mp4' && blob.size !== 0;
+  function preloadPicture(auth, data) {
+    const ticket = data.nextTicket;
+    if (!ticket || ticket === data.ticket || ticket === ahead?.ticket || !data.playing) return;
+    discardAhead();
+    const started = performance.now();
+    const slot = ahead = {ticket, task:new AbortController(), deadline:performance.now()+12000};
+    void api('video-window',auth,{ticket},slot.task.signal).then(blob => {
+      if (ahead !== slot) return;
+      if (validWindow(blob)) {
+        slot.blob = blob;
+        quality?.received(blob.size,performance.now()-started,data.rate);
+      }
+      else slot.failed = true;
+    }).catch(error => {
+      if (ahead !== slot) return;
+      if (error instanceof WindowReadError) { slot.failed = true; quality?.slow(); }
+      else dropPicture();
+    });
+  }
   function dropPicture() {
+    watch?.reset();
+    quality?.reset();
+    if (dimensions) dimensions.textContent = '';
+    discardAhead();
+    readFailures = retryPictureAt = 0;
+    missedTicket = null;
     if (picturePanel && document.fullscreenElement === picturePanel) void document.exitFullscreen().catch(() => {});
     showCue('');
     framePicture(true);
@@ -554,15 +838,52 @@
       video.pause(); video.removeAttribute('src'); video.load();
     }
     if (pictureURL) URL.revokeObjectURL(pictureURL);
+    pictureQueue?.clear();
+    pictureOrigin=null;
     pictureURL = pictureKey = retriedPicture = null;
     if (byId('picture-output')) byId('picture-output').hidden = true;
   }
+  const programme = globalThis.MarianaProgramme && byId('device-output') && globalThis.MarianaProgramme.mount({
+    container:byId('device-output'), movie, quality:qualityChoice, relay:publicLink,
+    async request(data,signal) {
+      const cancel = new AbortController(), abort=()=>cancel.abort();
+      signal?.addEventListener('abort',abort,{once:true});
+      const deadline=setTimeout(abort,8500);
+      try{return await api('programme',token,data,cancel.signal);}
+      finally{clearTimeout(deadline);signal?.removeEventListener('abort',abort);}
+    },
+    begin(){
+      dropPicture();
+      if(byId('picture-source'))byId('picture-source').disabled=true;
+    },
+    release(){
+      if(byId('picture-source'))byId('picture-source').disabled=false;
+      dropPicture();
+    },
+    display(h){
+      movie.hidden=!h.video;
+      if(h.video){
+        picturePanel.hidden=false;
+        showCue(h.caption);
+        updatePictureControls(h.controls,movie);
+        byId('picture-status').textContent='Playing on this device';
+        showResolution();
+      }else{
+        showCue('');
+      }
+    },
+  });
+  if(programme) globalThis.MarianaProgramme.audible=()=>programme.audible();
   function resetStudio() {
+    programme?.grant(false);
+    watch?.closeAudio();
+    if (watch) byId('watch-mini').hidden = true;
     studioCleanup?.(); studioCleanup = null;
     dropPicture();
   }
   async function followPicture(auth) {
     const video = byId('controller-picture'), note = byId('picture-status');
+    if (performance.now() < retryPictureAt) return;
     if (pictureTask) {
       if (performance.now() < pictureDeadline) return;
       pictureTask.abort();
@@ -578,17 +899,20 @@
     const valid = () => !signal.aborted && generation === pictureGeneration && token === auth && !revoking;
     try {
       let sent = performance.now();
-      let data = await api('video-window', auth, {}, signal);
+      let data = await api('video-window', auth, qualityRequest(), signal);
       if (!valid()) return;
       function ready(sample) {
         if (sample.state === 'off') { dropPicture(); return false; }
-        byId('picture-output').hidden = false;
+        if (picturePanel.hidden) watch?.closeAudio();
+        picturePanel.hidden = false;
         if (sample.state === 'ready') return true;
+        discardAhead();
         suspendPicture(video);
         note.textContent = sample.state === 'preparing' ? 'Preparing video…' : 'Video unavailable for this item.';
         return false;
       }
       if (!ready(data)) return;
+      if (ahead && ahead.ticket !== data.ticket && ahead.ticket !== data.nextTicket) discardAhead();
       // A browser decoder failure is sticky for the current blob. Reacquire
       // the same ticket once, without resubmitting a playback command.
       if (retriedPicture !== data.ticket) retriedPicture = null;
@@ -599,31 +923,86 @@
         return;
       }
       const newWindow = pictureKey !== data.ticket || failed;
+      let discontinuity=newWindow;
       if (newWindow) {
-        suspendPicture(video);
-        note.textContent = 'Synchronizing with host…';
+        if (failed)pictureQueue?.fallback();
+        const seamless=!failed && pictureOrigin!==null && ahead?.ticket===data.ticket;
+        if(!seamless)suspendPicture(video);
         const ticket = data.ticket;
-        const blob = await api('video-window',auth,{ticket},signal);
-        if (!valid()) return;
-        if (blob.type !== 'video/mp4' || blob.size === 0) throw Error('Unexpected picture format');
-        // A seek or pause can land during the download. Recheck before showing any frame.
-        sent = performance.now();
-        data = await api('video-window',auth,{},signal);
-        if (!valid() || !ready(data) || data.ticket !== ticket) return;
-        const replacement = URL.createObjectURL(blob);
+        let blob;
+        if (!failed && ahead?.ticket === ticket) {
+          blob = ahead.blob;
+          if (!blob && !ahead.failed && performance.now() < ahead.deadline) {
+            note.textContent = 'Buffering video…';
+            return; // Keep polling the clock without a second MP4 request.
+          }
+          discardAhead();
+        }
+        if (!blob && data.playing && data.nextTicket && !failed &&
+            (data.end-data.position < 1.5 * data.rate || missedTicket === ticket)) {
+          // A slow cold start can miss the same moving target indefinitely.
+          // Spend the next transfer on the prepared successor, once.
+          // A failed speculative fetch may retry as the current ticket.
+          // Avoid saturating the link by retrying on every metadata poll.
+          preloadPicture(auth,data);
+          note.textContent = 'Buffering the next video segment…';
+          return;
+        }
+        if (!blob) {
+          discardAhead();
+          note.textContent = 'Synchronizing with host…';
+          const started = performance.now();
+          blob = await api('video-window',auth,{ticket},signal);
+          if (!valid()) return;
+          if (!validWindow(blob)) throw new WindowReadError();
+          quality?.received(blob.size,performance.now()-started,data.rate);
+          // A seek or pause can land during the download. Recheck before showing any frame.
+          sent = performance.now();
+          data = await api('video-window',auth,qualityRequest(),signal);
+          if (!valid() || !ready(data)) return;
+          if (data.ticket !== ticket) {
+            quality?.slow();
+            missedTicket = data.ticket;
+            preloadPicture(auth,data);
+            return;
+          }
+        }
+        missedTicket = null;
+        const result = await pictureQueue?.feed(blob,data,signal);
+        if(!valid())return;
         if (failed) retriedPicture = ticket;
         if (pictureURL) URL.revokeObjectURL(pictureURL);
-        pictureKey=data.ticket; pictureURL=replacement;
-        video.muted=true; video.src=pictureURL;
+        pictureKey=data.ticket;
+        if(result){
+          pictureURL=null;
+          pictureOrigin=result.origin;
+          discontinuity=!result.continued;
+          if(discontinuity)playAttempt=null;
+        }else{
+          pictureQueue?.clear();
+          pictureOrigin=null;
+          playAttempt = null;
+          pictureURL=URL.createObjectURL(blob);
+          video.muted=true; video.src=pictureURL;
+        }
       }
+      pictureQueue?.remember(data.nextTicket);
       updatePictureControls(data.controls, video);
       showCue(data.caption);
       video.hidden=false;
-      const clock = globalThis.MarianaPairedFlow.pictureClock(data, video.currentTime, (performance.now() - sent) / 1000);
+      const clock = globalThis.MarianaPairedFlow.pictureClock(
+        pictureOrigin===null?data:{...data,offset:pictureOrigin}, video.currentTime, (performance.now() - sent) / 1000);
       if (!data.playing) { playAttempt = null; video.pause(); }
-      if (newWindow || clock.seek) video.currentTime = clock.seconds;
-      video.playbackRate = clock.rate;
-      note.textContent='Sound plays on the host.';
+      if (discontinuity || (clock.seek && (!data.playing || !video.seeking))) video.currentTime = clock.seconds;
+      if(video.playbackRate!==clock.rate) video.playbackRate = clock.rate;
+      readFailures = retryPictureAt = 0;
+      preloadPicture(auth,data);
+      const message = data.sync === 'buffering' ? 'Tune-in buffering' : data.sync === 'listener'
+        ? 'Tune-in · picture delayed ' + (data.delayMs/1000).toFixed(2) + ' s'
+        : data.sync === 'estimate' ? 'Estimated Tune-in delay · ' + (data.delayMs/1000).toFixed(2) + ' s'
+        : shownMedia?.listener_target && byId('picture-source')?.value !== 'host'
+          ? 'Host clock · link Tune-in in Lyrics to match phone audio' : 'Sound plays on the host.';
+      if (note.textContent !== message) note.textContent=message;
       if (data.playing && video.paused && !playAttempt) {
         // A background tab can defer play() indefinitely. Keep polling for seeks, pauses and revocation.
         const attempt = playAttempt = Promise.resolve(video.play());
@@ -633,8 +1012,15 @@
           note.textContent = 'Picture playback is unavailable. Check browser playback settings.';
         }).finally(() => { if (playAttempt === attempt) playAttempt = null; });
       }
-    } catch {
-      if (valid()) {
+    } catch (error) {
+      if (valid() && error instanceof WindowReadError) {
+        quality?.slow();
+        // Keep an authenticated window playing through a transient read
+        // failure. Revocation and expired grants still discard the decoder.
+        if (pictureOrigin===null || video.error || video.ended) suspendPicture(video);
+        retryPictureAt = performance.now() + Math.min(4000, 450 * 2 ** Math.min(4,readFailures++));
+        note.textContent = 'Waiting for video data…';
+      } else if (valid()) {
         dropPicture();
         byId('picture-output').hidden = false;
         note.textContent='Picture unavailable. Reopen for the current track.';
@@ -650,7 +1036,10 @@
     if (!result.studio) { studioCleanup?.(); studioCleanup = null; }
     if (result.studio && !studioCleanup && globalThis.MarianaStudioDesk && byId('native-studio-desk')) {
       studioCleanup = globalThis.MarianaStudioDesk(byId('native-studio-desk'),
-        kind => api('studio-'+kind,auth), command => {
+        async kind => {
+          const view=await api('studio-'+kind,auth);
+          return kind==='fx'?{...view,canManageRacks:allowed('organize')}:view;
+        }, command => {
           if (busy || !token || token!==auth || revoking) throw Error('Busy');
           return send(command,true);
         },true, name => {
@@ -658,7 +1047,14 @@
           return api('studio/v1/'+name,auth);
         });
     }
-    if (result.picture && !document.hidden) {
+    programme?.grant(result.programme===true);
+    if(programme?.active()){
+      pictureRevision=result.pictureRevision;
+      picturePanel.hidden=!result.picture;
+      if(!result.picture)showCue('');
+      return;
+    }
+    if (result.picture) {
       // Two browser opens can land between state polls, even for the same recording.
       if (pictureRevision != null && result.pictureRevision !== pictureRevision) dropPicture();
       pictureRevision = result.pictureRevision;
@@ -667,21 +1063,35 @@
   }
   if(byId('picture-open')) byId('picture-open').onclick=()=>send('video open',true);
   if(byId('picture-close')) byId('picture-close').onclick=()=>send('video close',true);
-  // A background tab may suspend polls and playback promises. Retire the
-  // old blob and captions now. Only a fresh authenticated poll may reopen it.
+  // A tab switch is not a disconnect. Preserve the decoder, fetch and
+  // buffered frames. A real page exit or a permission change still tears down.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) dropPicture();
+    if (document.hidden || !token || revoking) return;
+    resumeState?.();
+    if (!stateRetries) programme?.resume?.();
   });
   window.addEventListener('pagehide',resetStudio);
   let pollVersion = 0, submitting = false, expectedId = null, pendingControl = null;
   let stateRetries = 0, resumeState = null;
   window.addEventListener('online', () => resumeState?.());
-  window.addEventListener('pagehide', () => { resumeState = null; });
+  window.addEventListener('pageshow', () => { if (publicLink) resumeState?.(); });
+  window.addEventListener('pagehide', event => { if (!event?.persisted) resumeState = null; });
+  let lastTransit=0;
   async function poll() {
     const version = pollVersion, policy = policyVersion, auth = token;
     try {
-      const result = await api('state', auth, lyricView?.opened() ? {lyrics:true} : {});
+      const started = performance.now();
+      const timingRevision = lyricView?.timingRevision?.();
+      const options = lyricView?.opened() ? {lyrics:true} : {};
+      if(capabilities.library && (options.lyrics || shownMedia?.listener_target || pictureKey)){
+        options.timing = lyricView?.clockRequest?.(shownMedia,lastTransit,!!pictureKey);
+        if (options.timing && programme?.active()) options.timing.follow=false;
+        if (options.timing) options.timing.pictureClock = byId('picture-source')?.value || 'auto';
+      }
+      const result = await api('state', auth, options);
+      result.transit = Math.min(.35, Math.max(0, (performance.now()-started)/2000));
       if (!token || token !== auth) return;
+      lastTransit = Math.round(result.transit*1000);
       if (publicLink && result.renew) {
         // A new document drops all private panels, object URLs, buffers and command history.
         const mode = document.body.dataset.mode === 'console' ? 'console' : 'flow';
@@ -693,14 +1103,17 @@
         stateRetries = 0;
         byId('native-controls').inert = false;
         note.textContent = '';
-        byId('picture-output').hidden = true;
-        byId('picture-status').textContent = '';
+        if(!programme?.active()){
+          byId('picture-output').hidden = true;
+          byId('picture-status').textContent = '';
+        }
       }
       if (version === pollVersion) draw(result);
       if (policy === policyVersion && !revoking) {
         drawSession(result.session);
         if (version === pollVersion) updateStudio(result, auth);
-        if (version === pollVersion && (!busy || result.lyrics)) lyricView?.update(result.lyrics, result.playback);
+        if (version === pollVersion && timingRevision === lyricView?.timingRevision?.() && (!busy || result.lyrics))
+          lyricView?.update(result.lyrics, result.playback, result.deviceTiming, lastTransit);
       }
       receiveBrowserAction(result.browserAction, auth);
       timer = setTimeout(poll, busy ? 220 : 450);
@@ -708,16 +1121,17 @@
       if (!token || token !== auth) return;
       // Drop stale frames immediately. Reopen only from an authenticated state
       // poll, including when the host closed or replaced the video in between.
-      if (error instanceof StateNetworkError && !revoking && stateRetries < 2) {
+      if (error instanceof StateNetworkError && !revoking && (publicLink || stateRetries < 5)) {
         // Retry only this read. Freeze controls until the host confirms access.
         byId('native-controls').inert = true;
-        note.textContent = 'Reconnecting to Mariana…';
-        if (pictureRevision != null) {
+        watch?.closeAudio();
+        note.textContent = stateRetries < 5 ? 'Reconnecting to Mariana…' : 'Still offline. Retrying automatically. Check web status on the host.';
+        if (pictureRevision != null && !programme?.active()) {
           dropPicture();
           byId('picture-output').hidden = false;
           byId('picture-status').textContent = 'Reconnecting video to host…';
         }
-        const delay = 500 * ++stateRetries;
+        const delay = 500 * 2 ** Math.min(5,stateRetries++);
         // Either signal may win. A late timer must never start another poll loop.
         const retry = () => {
           if (resumeState !== retry) return;
@@ -729,7 +1143,13 @@
         timer = setTimeout(retry, delay);
         return;
       }
-      finish('Connection ended. Run web session in Mariana to reconnect. ' + error.message);
+      if (error instanceof StateNetworkError) {
+        finish(publicLink
+          ? 'Connection ended. No response from Mariana. Ask the host to check web status and share a fresh link.'
+          : 'Connection ended. Check Mariana and open a new web session.');
+      } else {
+        finish('Connection ended. ' + error.message);
+      }
     }
   }
   async function submitJob(endpoint, payload) {
@@ -822,7 +1242,7 @@
     }
     if (!flow?.transport(btn.dataset.command)) void send(btn.dataset.command);
   };
-  setView(new URLSearchParams(location.search).get('view') === 'flow' ? 'flow' : 'console');
+  setView((restoring?.mode || queryOptions.get('view')) === 'flow' ? 'flow' : 'console');
   let catalogOffset = 0;
   function suggest() {
     const query = byId('native-find').value.trim().toLowerCase();
@@ -849,8 +1269,12 @@
     key => submitJob('command', {command:'history play ' + key}), true);
   const nativeLibrary = byId('native-library'), libraryQuery = byId('native-library-query');
   byId('native-command-card').after(nativeLibrary);
+  const workspace = byId('native-workspace'), rail = byId('native-flow-nav');
+  const alignSearch = () => workspace.style.setProperty('--flow-nav-height',rail.offsetHeight + 'px');
+  if (globalThis.ResizeObserver) new ResizeObserver(alignSearch).observe(rail);
+  else window.addEventListener('resize',alignSearch);
   const libraryView = globalThis.MarianaLibraryView.mount({
-    input:libraryQuery, list:byId('native-library-results'),
+    workspace, input:libraryQuery, list:byId('native-library-results'),
     status:byId('native-library-count'), more:byId('native-library-next'),
     load:(query,offset) => api('library',token,{query,offset}),
     actions(row) {
@@ -864,6 +1288,10 @@
       return actions;
     },
   });
+  byId('native-library-top').onclick = () => {
+    workspace.scrollTop = 0;
+    byId('native-title').focus({preventScroll:true});
+  };
   byId('native-library-form').onsubmit = event => { event.preventDefault(); libraryView.search(libraryQuery.value, true); };
   editor.addEventListener('input', () => {
     if (!token || !capabilities.library) return;
@@ -895,15 +1323,16 @@
   byId('native-catalog-next').onclick = () => { catalogOffset += 32; suggest(); };
   const connect = byId('pair');
   connect.onclick = async () => {
-    if (!invitation || connect.disabled) return;
+    if ((!invitation && !restoring) || connect.disabled) return;
     connect.disabled = true;
     pairStatus.textContent = 'Connecting to the Mariana terminal…';
     try {
       let result;
+      if (restoring) result = await api('pair', restoring.ticket, {reload:true});
       if (publicLink) {
-        if (resuming) {
+        if (!restoring && resuming) {
           result = await api('pair', invitation, {waiting:true});
-        } else {
+        } else if (!restoring) {
           const name = byId('public-device').value.trim() || 'Browser';
           if (!/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$/.test(name)) {
             pairStatus.textContent = 'Use letters, digits, spaces, dots, dashes or underscores.';
@@ -927,9 +1356,11 @@
         }
         byId('picture-open').hidden = !result.rights.includes('video');
         byId('studio-capture').hidden = byId('compact-capture').hidden = !result.rights.includes('clips');
-      } else {
+      } else if (!restoring) {
         result = await api('pair', invitation, {library:byId('share-native-library').checked});
       }
+      restoring = null;
+      reloadTicket = result.reloadTicket;
       token = result.token;
       for (const entry of result.catalog) {
         const names = new Set([entry.canonical, ...(entry.forms || []).filter(f=>f.tokens.length).map(f=>[entry.canonical,...f.tokens].join(' '))]);
@@ -947,18 +1378,21 @@
       window.scrollTo?.(0,0);
       consoleView?.focus();
       await poll();
-    } catch (error) { finish('Could not connect. Run web session again. ' + error.message); }
+    } catch (error) {
+      finish('Could not connect. ' + error.message + (publicLink
+        ? ' Ask the host for a fresh web invitation.' : ' Run web session again.'));
+    }
   };
-  pairStatus.textContent = invitation ? '' : 'Open the private invitation printed by web session in Mariana.';
-  connect.disabled = !invitation;
+  pairStatus.textContent = invitation || restoring ? '' : 'Open the private invitation printed by web session in Mariana.';
+  connect.disabled = !invitation && !restoring;
   if (publicLink) {
     byId('share-native-library').closest('label').hidden = true;
     byId('public-name').hidden = resuming;
     byId('pairing').querySelector('.pair-copy > p').textContent =
-      'The host chooses what this device can access. Audio stays on the host. Tunnelmole relays this connection.';
+      'The host chooses what this device can access. Audio stays on the host. The public relay can see shared traffic.';
     connect.textContent = 'Request access';
-    if (invitation && resuming) void connect.onclick();
   }
+  if (restoring || (invitation && resuming)) void connect.onclick();
   revoke.onclick = async () => {
     if (!token || revoking) return;
     const auth = token;
@@ -987,7 +1421,15 @@
     try { await api('close', auth); }
     catch { note.textContent = 'Tab disconnected. Return to Mariana with Ctrl+C if its connection is still open.'; }
   };
-  globalThis.addEventListener?.('pagehide', () => {
-    if (token) void api('close', token).catch(() => {});
+  globalThis.addEventListener?.('pagehide', event => {
+    if (!token || event.persisted) return;
+    if (reloadTicket) {
+      try {
+        sessionStorage.setItem(handoff, JSON.stringify({ticket:reloadTicket, mode:document.body.dataset.mode,
+          time:Date.now(), url:location.pathname + location.search}));
+        return;
+      } catch { /* Without a handoff, end the tab as before. */ }
+    }
+    void api('close', token).catch(() => {});
   });
 })();

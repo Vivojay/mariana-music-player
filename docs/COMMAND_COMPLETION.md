@@ -13,7 +13,9 @@ Place the cursor on the word you want to finish. For example, enter `dj cro`, pr
 
 ## Repeated music searches
 
-After entering `f Simar Drive` and `find Simar Live`, type `f ima` or `f simra`. Tab can insert **Simar**. Review the edited line and press Enter to run it. A phrase needs two uses. Search terms and short phrases from ordinary music queries contribute. The native menu checks the end of a line and excludes sensitive commands, links and flag-bearing queries. Native terminals and the TUI use the current reader's recall. The browser command field learns from its own entries.
+After entering `f Simar --desc` and `find "Simar Drive" --sort plays --desc 5`, type `f ima` or `f simra`. Tab can insert **Simar**. Review the edited line and press Enter to run it. A word or phrase needs two uses. Each search counts once even if the same word occurs twice.
+
+The terminal and browser recognize `--exact`, `--fuzzy`, `--sort`, `--order`, `--asc` and `--desc`. Sort fields, directions and result limits contribute no suggestions. To keep your flags while completing the last word, type `f --sort rating --desc ima`. The cursor must be at the end. Quoted titles can contribute words after submission. Suggestions stay out of open quotes, option values, scoped searches, regular expressions, links and sensitive commands.
 
 By default, search counts live in the session. Use `recall searches` to retain plain searches with their counts in the chosen profile or portable browser. `recall on` returns to ordinary saved commands. `recall clear` clears recall. Paired browser tabs never import host terminal queries for suggestions. See [sorting and scripting](DISCOVERY_TOOLS.md).
 

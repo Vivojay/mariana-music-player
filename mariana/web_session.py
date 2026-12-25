@@ -41,10 +41,12 @@ BROWSER_VIEWS = frozenset(("console", "flow"))
 BROWSER_FOCUS = frozenset(("command", "search", "library", "now"))
 PUBLIC_STATE = ("title", "artist", "display_state", "position_seconds", "duration_seconds",
                 "queue_position", "queue_count")
-PLAYBACK_CONTROLS = ("cover_key", "chapter_markers", "occurrence", "playback_rate", "state", "media_id", "seekable", "live",
+PLAYBACK_CONTROLS = ("cover_key", "cover_state", "audio_downloadable", "chapter_markers", "occurrence", "playback_rate", "state", "media_id", "seekable", "live",
                      "source", "source_label", "advisories", "safe_error", "library_index", "favorite", "queue_order", "queue_repeat",
-                     "buffered_seconds", "region", "volume", "muted")
+                     "buffered_seconds", "region", "volume", "muted", "listener_target", "occasion")
 FILES = {"/": ("companion.html", "text/html; charset=utf-8"),
+         "/device.css": ("device.css", "text/css"), "/region.js": ("region.js", "text/javascript"),
+         "/programme.js": ("programme.js", "text/javascript"),
          "/command-input.js": ("command-input.js", "text/javascript"),
          "/command-input.css": ("command-input.css", "text/css"),
          "/video-filters.js": ("video-filters.js", "text/javascript"),
@@ -142,22 +144,33 @@ class NativeSession:
     def __init__(self, *, clock=time.monotonic, trusted=False, share_output=False):
         self.lock = threading.Lock()
         self.clock = clock
+        self.host_managed = False
+        self.programme: Any = None
+        self.output_granted = False
+        self.picture_granted = False
         self.started = self.last_contact = clock()
         self.invite = secrets.token_urlsafe(32)
         self.token: str | None = None
+        self.reload_ticket: str | None = None
         self.closed = False
         self.playback = {}
+        self.sample_time: float | None = None
+        self.timing_name = ""
+        self.timing_store: Any = None
+        self.timing_cache: dict[str, Any] | None = None
+        self.listener_delay: Callable[[str], int | None] | None = None
         self.job: dict[str, Any] | None = None
         self.terminal_revision = 0
         self.terminal_error = None
         self.wake = threading.Event()
-        self.lyrics_projection: Callable[[], dict[str, Any] | None] | None = None
+        self.lyrics_projection: Callable[..., dict[str, Any] | None] | None = None
         self.lyrics_target: str | None = None
         self.lyrics_ticket: int | None = None
         self.search_choice: tuple[str, float, str, tuple] | None = None
         self.current_cover = None
         self.stream_page = None
         self.picture: Any = None
+        self.picture_height: int | None = None
         self.studio_view: Any = None
         self.studio_epoch = 0
         self.picture_revision = 0
@@ -209,6 +222,8 @@ class NativeSession:
             self.recall_requested = False
 
     def expired(self):
+        if self.host_managed and self.token:
+            return self.closed
         now = self.clock()
         return (self.closed or now - self.started >= SESSION_LIMIT or
                 (now - self.last_contact >= (90 if self.token else 300)))
@@ -216,12 +231,15 @@ class NativeSession:
     def _policy(self):
         return {"mode": "session" if self.trusted else "review",
                 "shareOutput": self.share_output,
-                "expirySeconds": max(0, math.ceil(SESSION_LIMIT - (self.clock() - self.started)))}
+                "expirySeconds": None if self.host_managed else max(0, math.ceil(SESSION_LIMIT - (self.clock() - self.started)))}
 
     def _change_policy(self, trusted, share_output=False):
         if not (trusted and share_output):
             self.search_choice = None
             self.studio_epoch += 1
+            self.picture_height = None
+            if self.programme:
+                self.programme.close()
             picture, self.picture = self.picture, None
             if picture:
                 threading.Thread(target=picture.player.close, daemon=True).start()
@@ -365,6 +383,11 @@ class NativeSession:
         with self.lock:
             if not self.share_library:
                 playback.pop("cover_key", None)
+                playback.pop("cover_state", None)
+                playback.pop("audio_downloadable", None)
+            # Retain the source time only on the host, including when a cached
+            # projection is handed to a newly approved public device.
+            self.sample_time = playback.pop("_sample_time", None)
             self.playback = playback
             picture = self.picture
             if picture is None or picture.occurrence == playback.get("occurrence"):
@@ -413,9 +436,19 @@ class NativeSession:
                 reply = 200, studio_api.describe(route, similarity=self.similarity is not None, routes=routes,
                                                  playback=playback, controls=controls, picture=showing,
                                                  reader=reader, captions=captions)
-            elif route == "video-window" and picture and isinstance(data, dict) and (not data or (
-                set(data) == {"ticket"} and isinstance(data["ticket"], str) and re.fullmatch(r"[0-9a-f]{64}", data["ticket"])
-            )):
+            elif route == "video-window" and picture and isinstance(data, dict):
+                if set(data) in ({"quality"}, {"autoHeight"}):
+                    height = data.get("quality", data.get("autoHeight"))
+                    if type(height) is not int or height not in (360, 720, 1080):
+                        return 400, {"error": "Unsupported video quality."}
+                    with self.lock:
+                        if not approved() or epoch != self.studio_epoch or picture is not self.picture:
+                            return 403, {"error": "Session changed."}
+                        self.picture_height = height if "quality" in data else None
+                        picture.player.viewer_height = height
+                elif data and not (set(data) == {"ticket"} and isinstance(data["ticket"], str)
+                                   and re.fullmatch(r"[0-9a-f]{64}", data["ticket"])):
+                    return 400, {"error": "Unavailable request."}
                 reply = picture.read(data.get("ticket"))
             elif route != "video-window" and reader and not data:
                 reply = 200, reader(route.removeprefix("studio-"))
@@ -443,21 +476,142 @@ class NativeSession:
                 threading.Thread(target=picture.player.close, daemon=True).start()
         return reply
 
+    def _profile(self):
+        # Only a name assigned at the host terminal can select a durable profile.
+        if self.timing_name and self.timing_store is not None and self.timing_cache is None:
+            saved = self.timing_store.get_state("web.timing.v1." + self.timing_name, {})
+            if not isinstance(saved, dict) or not isinstance(saved.get("songs", []), list):
+                raise ValueError("Invalid timing profile")
+            self.timing_cache = saved
+        return self.timing_cache
+
+    def _save_timing(self, data):
+        media = self.playback.get("media_id")
+        if not self._recall_allowed() or not self.timing_name or self.timing_store is None:
+            return 403, {"error": "No host-assigned timing profile."}
+        if not media or not data.get("occurrence") or data["occurrence"] != self.playback.get("occurrence"):
+            return 409, {"error": "The song changed. Adjust timing for the current song."}
+        base, trim = data.get("baseMs"), data.get("trimMs")
+        if (set(data) != {"occurrence", "baseMs", "trimMs"} or type(trim) is not int or abs(trim) > 60000
+                or (base is not None and (type(base) is not int or not 1 <= base <= 30000))):
+            return 400, {"error": "Invalid timing settings."}
+        try:
+            saved = self._profile() or {}
+            rows: list[list[Any]] = [[media, trim]] if trim else []
+            rows.extend(row for row in saved.get("songs", []) if row[0] != media)
+            replacement = {"baseMs": base, "songs": rows[:200]}
+            self.timing_store.set_state("web.timing.v1." + self.timing_name, replacement)
+            self.timing_cache = replacement
+        except Exception:
+            return 503, {"error": "Could not save device timing. Try again."}
+        return 200, {"saved": True}
+
+    def _device_timing(self, data, *, picture=False) -> dict[str, Any]:
+        # Never read another device's settings or expose the contents of its history.
+        media = self.playback.get("media_id")
+        saved = self._profile()
+        if saved is not None:
+            base = saved.get("baseMs")
+            trim = next((ms for key, ms in saved.get("songs", []) if key == media), 0)
+        else:
+            base = data.get("baseMs")
+            trim = data.get("trimMs") if data.get("occurrence") == self.playback.get("occurrence") else 0
+        if type(base) is not int or not 1 <= base <= 30000:
+            base = None
+        if type(trim) is not int or abs(trim) > 60000:
+            trim = 0
+        room = self.playback.get("listener_target")
+        code = data.get("code")
+        measured = None
+        if room and self.listener_delay and isinstance(code, str) and re.fullmatch(r"[0-9]{8}", code):
+            measured = self.listener_delay(code)
+        target = round(1000 * room["delay"]) if room else 0
+        # The same-browser estimate is untrusted, short lived and scoped to this read.
+        automatic = data.get("autoLag")
+        if (not room or not room.get("timingRoom") or room["timingRoom"] != data.get("autoRoom")
+                or type(automatic) is not int or not 0 <= automatic <= 30000
+                or data.get("occurrence") != self.playback.get("occurrence") or measured is not None):
+            automatic = None
+        if picture:
+            base = None
+        lag = base or measured or automatic or target
+        following = bool(room and data.get("follow") is True)
+        source = "manual" if base else "measured" if measured else "browser" if automatic else "target"
+        return {"baseMs": base, "trimMs": trim, "lagMs": lag if room else 0, "following": following,
+                "source": source if room else "host", "profile": saved is not None,
+                "linked": measured is not None, "buffering": base is None and (measured == 0 or automatic == 0)}
+
+    def _may_listen(self):
+        granted = self.output_granted if self.host_managed else self.share_library
+        return bool(granted and self.programme and self.trusted and self.share_output and not self.expired())
+
+    def _programme(self, bearer, data):
+        def allowed():
+            return (self.token and isinstance(bearer, str) and hmac.compare_digest(self.token, bearer)
+                    and self._may_listen())
+
+        denied = 403, {"error": "Listening permission required."}
+        with self.lock:
+            if not allowed():
+                return denied
+            picture = self.picture if self.share_library and (self.picture_granted or not self.host_managed) else None
+            epoch = self.studio_epoch
+            revision = self.picture_revision
+            output = self.programme
+        reply = output.read(data, picture)
+        with self.lock:
+            if not allowed() or epoch != self.studio_epoch:
+                output.close()
+                return denied
+            if revision != self.picture_revision:
+                # An authorized open/close can race an in-flight audio read.
+                # Throw away the old reply, but keep the listening grant.
+                output.close()
+                return 409, {"phase": "changed"}
+        return reply
+
     def request(self, route, bearer, data, catalog):
+        if route == "programme":
+            return self._programme(bearer, data)
         if route in STUDIO_ROUTES:
             return self._studio(route, bearer, data)
         lyrics: dict[str, Any] | None = None
-        if route == "state" and data.get("lyrics") is True:
+        device_timing: dict[str, Any] | None = None
+        occurrence = None
+        revision = -1
+        timing = data.get("timing")
+        if route == "state" and (data.get("lyrics") is True or isinstance(timing, dict)):
             with self.lock:
                 allowed = (self.token and isinstance(bearer, str) and hmac.compare_digest(bearer, self.token)
                            and self.trusted and self.share_output and self.share_library and not self.expired())
-                read = self.lyrics_projection if allowed else None
+                read = self.lyrics_projection if allowed and data.get("lyrics") is True else None
+                viewer = self.picture
+                room = self.playback.get("listener_target")
+                picture_timing = None
+                if allowed and isinstance(timing, dict):
+                    try:
+                        device_timing = self._device_timing(timing)
+                        if isinstance(viewer, paired_picture.Presentation):
+                            picture_timing = self._device_timing(timing, picture=True) if device_timing.get("baseMs") else device_timing
+                        if read and timing.get("precise") is True:
+                            device_timing["precise"] = True
+                    except Exception:
+                        return 503, {"error": "Unable to read timing preferences."}
+                follow = data.get("followListener") is True and self.playback.get("listener_target") is not None
                 occurrence = self.playback.get("occurrence")
                 revision = self.install_revocations
             # Avoid taking the controller/lyrics locks under the session lock.
+            if (picture_timing and isinstance(timing, dict) and timing.get("occurrence") == occurrence
+                    and isinstance(viewer, paired_picture.Presentation)):
+                viewer.follow(picture_timing, timing.get("pictureClock"), room)
             if read:
                 try:
-                    lyrics = read()
+                    if device_timing is not None:
+                        transit = timing.get("transitMs") if isinstance(timing, dict) else 0
+                        lyrics = read(follow_listener=device_timing["following"], device_timing=device_timing,
+                                      transit_ms=transit if type(transit) is int and 0 <= transit <= 350 else 0)
+                    else:
+                        lyrics = read(follow_listener=True) if follow else read()
                 except Exception:
                     lyrics = None
         if route == "explore":
@@ -490,12 +644,19 @@ class NativeSession:
             if self.expired():
                 return 410, {"error": "The connection ended. Run web session in Mariana again."}
             if route == "pair":
-                if self.token or not self.invite or not hmac.compare_digest(bearer, self.invite):
-                    return 403, {"error": "This invitation is invalid or has already been used."}
+                if data == {"reload": True}:
+                    if not self.token or not self.reload_ticket or not hmac.compare_digest(bearer, self.reload_ticket):
+                        return 410, {"error": "Tab approval expired. Open a fresh invitation."}
+                else:
+                    if self.token or not self.invite or not hmac.compare_digest(bearer, self.invite):
+                        return 403, {"error": "This invitation is invalid or has already been used."}
+                    self.share_library = data.get("library") is True and self.library is not None
+                # Preserve the host policy, absolute expiry and any running job across a reload.
                 self.token, self.invite = secrets.token_urlsafe(32), None
+                self.reload_ticket = secrets.token_urlsafe(32)
                 self.last_contact = self.clock()
-                self.share_library = data.get("library") is True and self.library is not None
-                return 200, {"token": self.token, "catalog": catalog, "library": self.share_library,
+                return 200, {"token": self.token, "reloadTicket": self.reload_ticket,
+                             "catalog": catalog, "library": self.share_library,
                              "session": self._policy(), "homepage": self.homepage is not None,
                              "collections": self.share_library and self.collections is not None,
                              "controls": self.controls,
@@ -503,6 +664,8 @@ class NativeSession:
             if not self.token or not hmac.compare_digest(bearer, self.token):
                 return 403, {"error": "Pair this browser with the running Mariana session."}
             self.last_contact = self.clock()
+            if route == "lyric-timing":
+                return self._save_timing(data)
             if route == "state":
                 self._expire_action()
                 picture = self.picture is not None and self._recall_allowed()
@@ -510,6 +673,13 @@ class NativeSession:
                          "studio": self.studio_view is not None and self._recall_allowed(), "playback": self.playback, "job": self.job, "session": self._policy(),
                          "browserAction": self.browser_action, "terminalRevision": self.terminal_revision,
                          "terminalError": self.terminal_error}
+                if self._may_listen():
+                    reply["programme"] = True
+                if (device_timing is not None and self._recall_allowed() and revision == self.install_revocations
+                        and occurrence == self.playback.get("occurrence")):
+                    reply["deviceTiming"] = device_timing
+                if self.sample_time is not None:
+                    reply["sampleAge"] = max(0., time.monotonic() - self.sample_time)
                 if self.job and "videos" in self.job and not self._recall_allowed():
                     reply["job"] = {key: value for key, value in self.job.items() if key != "videos"}
                 if reply["studio"]:
@@ -521,6 +691,9 @@ class NativeSession:
                     projected: dict[str, Any] = {k: lyrics.get(k) for k in (
                         "active", "following", "position_ms", "offset_ms", "source_offset_ms", "word_lanes", "voice_slots",
                         "word_timed", "state", "attribution", "plain", "ticket")}
+                    if device_timing and device_timing.get("precise") and lyrics.get("state") == "timed":
+                        projected["frameClock"] = lyrics.get("frameClock")
+                        projected["cueWindow"] = lyrics.get("cueWindow")
                     matches = lyrics.get("matches")
                     # Button positions must stay aligned with the host's one-based choices.
                     if isinstance(matches, list) and all(isinstance(row, dict) for row in matches[:6]):
@@ -605,6 +778,8 @@ class NativeSession:
             try:
                 if route == "control":
                     intent = prepare_control(data, self.playback)
+                    if intent.action in {"download-art", "download-audio"} and not self.share_library:
+                        raise ValueError("Enable library sharing before requesting a download.")
                 cmd = intent.label if intent else clean_command(data.get("command"))
                 if (not self.share_library and not intent and
                         split_command(cmd)[0].casefold() in {"recent", "recents", "hist", "history"}):
@@ -672,7 +847,7 @@ class NativeSession:
             if self.expired():
                 return 410, {"error": "The connection ended. Run web session in Mariana again."}
         if thumbnail is None:
-            return 404, {"error": "Homepage artwork is unavailable."}
+            return 404, {"error": "Current artwork is unavailable." if current else "Homepage artwork is unavailable."}
         content, mime = thumbnail
         return 200, content, mime
 
@@ -735,24 +910,15 @@ class NativeSession:
                 self.job["details"] = details
 
 
-def make_server(session, assets: Path, catalog, available=lambda: True, *, gateway=None):
+def _companion(session, assets: Path, catalog, available, gateway):
     # Read only these trusted app assets, never files named by an HTTP request.
     content = {route: ((assets / name).read_bytes(), mime) for route, (name, mime) in FILES.items()}
     # Test and minimal host bundles may intentionally provide only FILES.
     if (assets / "editorial-flow.js").is_file():
         content.update({"/" + name: value for name, value in browser_surface_assets(assets.parent.parent).items()})
 
-    class Handler(BaseHTTPRequestHandler):
-        server: ThreadingHTTPServer
-
-        def setup(self):
-            super().setup()
-            self.connection.settimeout(5)
-
-        def log_message(self, fmt, *args):
-            pass
-
-        def reply(self, status, body, mime="application/json"):
+    def handle(self):
+        def reply(status, body, mime="application/json"):
             if isinstance(body, dict):
                 body = json.dumps(body, ensure_ascii=True, allow_nan=False).encode()
             self.send_response(status)
@@ -765,68 +931,96 @@ def make_server(session, assets: Path, catalog, available=lambda: True, *, gatew
             self.end_headers()
             self.wfile.write(body)
 
-        def host_ok(self):
+        def host_ok():
             if gateway is not None:
                 hosts = self.headers.get_all("Host", [])
-                port = self.server.server_port
+                port = self.server.server_address[1]
                 return bool(gateway.origin and gateway.active() and len(hosts) == 1 and hosts[0].lower() in {
                     gateway.origin.removeprefix("https://"), f"127.0.0.1:{port}", f"localhost:{port}",
                 })
-            return self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
+            return self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_address[1]}"]
 
-        def do_GET(self):
-            if not self.host_ok():
-                self.reply(403, {})
+        if self.command == "GET":
+            if not host_ok():
+                reply(403, {})
+                return
+            if gateway is not None and self.path == gateway.health.path:
+                reply(200, gateway.health.marker, "text/plain")
                 return
             # Query parameters may contain only the cosmetic view preference.
             parts = urlsplit(self.path)
-            if parts.scheme or parts.netloc or parts.path not in content:
-                self.reply(404, {})
-                return
-            self.reply(200, *content[parts.path])
+            if parts.path == "/occasion" and not parts.netloc and not parts.scheme:
+                from .occasions import device_calendar
 
-        def do_POST(self):
-            expected = gateway.origin if gateway is not None else f"http://127.0.0.1:{self.server.server_port}"
-            if (not self.host_ok() or self.headers.get_all("Origin") != [expected]
-                    or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
-                self.reply(403, {})
+                reply(200, device_calendar(parts.query, self.headers))
                 return
-            if (self.headers.get_content_type() != "application/json"
-                    or self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1):
-                self.reply(415, {})
+            if parts.scheme or parts.netloc or parts.path not in content:
+                reply(404, {})
                 return
-            length = self.headers["Content-Length"]
-            if not re.fullmatch(r"[0-9]{1,5}", length) or not 0 < int(length) <= 12288:
-                self.reply(413, {})
-                return
-            authorization = self.headers.get("Authorization", "")
-            if len(self.headers.get_all("Authorization", [])) != 1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
-                self.reply(403, {})
-                return
-            if self.path not in STUDIO_PATHS and self.path not in {
-                                 "/api/pair", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
-                                 "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
-                                 "/api/similarity", "/api/explore", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
-                self.reply(404, {})
-                return
-            try:
-                data = json.loads(self.rfile.read(int(length)))
-                if not isinstance(data, dict):
-                    raise ValueError
-            except (ValueError, RecursionError):
-                self.reply(400, {})
-                return
-            if not available():
-                self.reply(410, {"error": "Native session closed."})
-                return
-            receiver = gateway if gateway is not None else session
-            reply = receiver.request(self.path[5:], authorization[7:], data, catalog)
-            if (self.path in STUDIO_PATHS or self.path in {
-                "/api/explore", "/api/similarity", "/api/homepage-image", "/api/current-image",
-            }) and not available():
-                self.reply(410, {"error": "Native session closed."})
-                return
-            self.reply(*reply)
+            return reply(200, *content[parts.path])
+
+        expected = gateway.origin if gateway is not None else f"http://127.0.0.1:{self.server.server_address[1]}"
+        if (not host_ok() or self.headers.get_all("Origin") != [expected]
+                or self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin"):
+            reply(403, {})
+            return
+        if (self.headers.get_content_type() != "application/json"
+                or self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length", [])) != 1):
+            reply(415, {})
+            return
+        length = self.headers["Content-Length"]
+        if not re.fullmatch(r"[0-9]{1,5}", length) or not 0 < int(length) <= 12288:
+            reply(413, {})
+            return
+        authorization = self.headers.get("Authorization", "")
+        if len(self.headers.get_all("Authorization", [])) != 1 or not re.fullmatch(r"Bearer [A-Za-z0-9_-]{43}", authorization):
+            reply(403, {})
+            return
+        if self.path not in STUDIO_PATHS and self.path not in {
+                             "/api/programme", "/api/pair", "/api/lyric-timing", "/api/recall", "/api/stream-times", "/api/state", "/api/command", "/api/close", "/api/assist", "/api/library", "/api/history",
+                             "/api/browser-ack", "/api/revoke", "/api/control", "/api/homepage", "/api/collections",
+                             "/api/similarity", "/api/explore", "/api/homepage-image", "/api/current-image", "/api/homepage-media"}:
+            reply(404, {})
+            return
+        try:
+            data = json.loads(self.rfile.read(int(length)))
+            if not isinstance(data, dict):
+                raise ValueError
+        except (ValueError, RecursionError):
+            reply(400, {})
+            return
+        if not available():
+            reply(410, {"error": "Native session closed."})
+            return
+        receiver = gateway if gateway is not None else session
+        response = receiver.request(self.path[5:], authorization[7:], data, catalog)
+        if (self.path in STUDIO_PATHS or self.path in {
+            "/api/programme", "/api/explore", "/api/similarity", "/api/homepage-image", "/api/current-image",
+        }) and not available():
+            reply(410, {"error": "Native session closed."})
+            return
+        reply(*response)
+
+    return handle
+
+
+def make_server(session, assets: Path, catalog, available=lambda: True, *, gateway=None):
+    handle = _companion(session, assets, catalog, available, gateway)
+
+    class Handler(BaseHTTPRequestHandler):
+        server: ThreadingHTTPServer
+
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(5)
+
+        def log_message(self, fmt, *args):
+            pass
+
+        def do_GET(self):
+            handle(self)
+
+        do_POST = do_GET
 
     if gateway is not None:
         from .live_rooms import _Server
@@ -994,6 +1188,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                   view=None, library=None, library_path=None, trusted=False, share_output=False, terminal_read=None,
                   control=None, homepage=None, homepage_image=None, homepage_media=None, collections=None, similarity=None,
                   value_provider=None, dispatch_local=None, history_page=None, lyrics_projection=None,
+                  listener_delay=None, timing_store=None, programme_factory=None,
                   home_selection_id=lambda: None, studio_view=None, host_prompt=None, explore=None, public=False):
     from .terminal_io import current_session
 
@@ -1012,6 +1207,9 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         if public:
             session.explore_lock = shared_search
         session.lyrics_projection = lyrics_projection
+        session.listener_delay = listener_delay
+        session.programme = programme_factory() if programme_factory else None
+        session.timing_store = timing_store
         session.current_cover = current_cover
         session.studio_view = studio_view
         session.stream_page = stream_page
@@ -1079,7 +1277,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
     def details():
         with session.lock:
             pending_invitation = url if not public and not session.token else ""
-        if gateway is not None and gateway.invite and gateway.clock() < gateway.expires:
+        if gateway is not None and gateway.invite and gateway.clock() < gateway.expires and not gateway.health.warning:
             pending_invitation = gateway.link()
         tail = _TERMINAL_CODES.sub("", latest_terminal_output).splitlines()[-8:]
         return "\n".join(filter(None, (pending_invitation, "\n".join(tail)[-2200:])))
@@ -1095,6 +1293,7 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
         playback = ({name: projection.get(name) for name in (*PUBLIC_STATE, *PLAYBACK_CONTROLS)}
                     if isinstance(projection, dict)
                     else {name: getattr(projection, name, None) for name in PUBLIC_STATE})
+        playback["_sample_time"] = now
         colors = palette()
         playback["palette"] = colors.get("chrome", colors)
         if "terminal" in colors:
@@ -1138,19 +1337,21 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
 
         terminal_read = read_paired_terminal
 
-    server_context = (make_server(session, assets, catalog, running, gateway=gateway)
-                      if gateway is not None else make_server(session, assets, catalog, running))
+    server_context = nullcontext() if gateway is not None else make_server(session, assets, catalog, running)
     with server_context as server:
-        query = "?view=flow" if view == "flow" else ""
-        url = f"http://127.0.0.1:{server.server_port}/{query}#pair={session.invite}"
-        thread = threading.Thread(target=server.serve_forever, daemon=True, name="Mariana web session")
-        thread.start()
+        url = ""
+        thread = None
+        if server is not None:
+            query = "?view=flow" if view == "flow" else ""
+            url = f"http://127.0.0.1:{server.server_port}/{query}#pair={session.invite}"
+            thread = threading.Thread(target=server.serve_forever, daemon=True, name="Mariana web session")
+            thread.start()
         try:
             if gateway is not None:
-                report("Starting a public web session. Tunnelmole handles HTTPS and can see session traffic.")
-                url = gateway.start(server.server_port)
+                report("Checking public HTTPS access. The relay operator can see session traffic.")
+                url = gateway.start(_companion(session, assets, catalog, running, gateway))
                 write(url)
-                report("All includes library, Studio, video, clip exports and player output. Audio stays here.")
+                report("All includes audio streaming, library, Studio, video, clips and player output. Use Listen here in Flow.")
                 report("Share privately. Link valid for 10 minutes. Verify the code on each device.")
                 report("web approve CODE all  |  web approve CODE transport  |  web devices  |  web help  |  web close")
             else:
@@ -1302,8 +1503,13 @@ def serve_session(*, assets, catalog, project, dispatch, current_cover=None, str
                 gateway.close()
             with session.lock:
                 session.closed = True
+            if session.programme:
+                session.programme.close()
             if not public and session.picture:
                 session.picture.player.close()
-            server.shutdown()
-            thread.join(timeout=2)
+            if server is not None and thread is not None:
+                server.shutdown()
+                thread.join(timeout=2)
+            if gateway is not None and gateway.failure:
+                report(gateway.failure)
     return None

@@ -1,6 +1,70 @@
 // All actions travel through Mariana's normal command review and playback checks.
 (() => {
   'use strict'
+  // One monochrome set for the watch panel, floating controls and rack editor.
+  const marks = {
+    previous:'M5 5v14M19 5 8 12l11 7Z',next:'M19 5v14M5 5l11 7-11 7Z',
+    play:'M6 4l13 8-13 8Z',pause:'M6 4h4v16H6zM14 4h4v16h-4z',
+    replay:'M3 11a9 9 0 1 1 2 7M3 5v6h6M10 9l5 3-5 3Z',
+    back:'M4 10a8.5 8.5 0 1 0 2-4M4 3v7h6',ahead:'M20 10a8.5 8.5 0 1 1-2-4M20 3v7h-6',
+    sound:'M3 9h4l5-4v14l-5-4H3ZM16 8q4 4 0 8m3-11q6 7 0 14',
+    muted:'M3 9h4l5-4v14l-5-4H3ZM16 9l6 6m0-6-6 6',
+    screen:'M3 9V4h6m6 0h6v5m0 6v5h-6m-6 0H3v-5',
+    shrink:'M9 4v5H3m18 0h-6V4M3 15h6v5m6 0v-5h6',
+    mini:'M4 3h16q2 0 2 2v4M2 6v12q0 2 2 2h5M7 7l5 5m-5 0h5V7M15 13h7v7h-7Z',
+    restore:'M9 4H4v5m0-5 8 8M15 5h5v5m-9 6v4h10v-7h-6M3 14v6h4',
+    pip:'M8 19H4a2 2 0 0 1-2-2V6q0-2 2-2h16q2 0 2 2v3M11 12h11v8H11Z',
+    video:'M4 4h16q2 0 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM10 8l6 4-6 4Z',
+    close:'M6 6l12 12M6 18 18 6',
+    heart:'M12 21 4 13C-2 6 7 0 12 7c5-7 14-1 8 6Z',
+    lyrics:'M4 5h16M4 10h12M4 15h7m-7 5h6m10-10v8a3 2.5 0 1 1-2-2.4L20 16',
+    similar:'M3 10v4m4-8v12m4-15v12m4-8v3m5-3v2M21 21l-3-3m1-3a4 4 0 1 1-8 0 4 4 0 1 1 8 0',
+    cc:'M4 4h16a2 2 0 0 1 2 2v12q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM10 10a3 3 0 1 0 0 4m9-4a3 3 0 1 0 0 4',
+    listen:'M3 13v-2a9 9 0 0 1 18 0v2M3 12h4v8H5q-2 0-2-2ZM21 12h-4v8h2q2 0 2-2Z',
+    stop:'M5 5h14v14H5Z',reset:'M4 11a8.5 8.5 0 1 1 2 7M4 5v6h6',
+    undo:'M10 4 3 11l7 7M4 11h9q8 0 8 9',
+    add:'M12 4v16M4 12h16', earlier:'M14 6l-6 6 6 6M4 5v14',later:'M10 6l6 6-6 6m10-1V5',
+    up:'M5 12l7-7 7 7M12 5v15',down:'M5 12l7 7 7-7M12 4v15',
+    copy:'M8 8h13v13H8ZM4 16H3V3h13v1',
+    delete:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+    edit:'M4 16 17 3l4 4L8 20l-5 1ZM14 6l4 4',
+    swap:'M3 8h17l-4-4M21 16H4l4 4',
+    save:'M4 3h12l5 5v13H3V3ZM8 3v6h8V3M7 21v-8h10v8',
+    load:'M4 16v5h16v-5M12 3v13l-5-5m5 5 5-5',
+    power:'M12 3v9M7 6a8 8 0 1 0 10 0',
+    shuffle:'M3 6h3c5 0 7 12 12 12h3l-3-3m3 3-3 3M3 18h3q2 0 4-3m4-6q2-3 4-3h3l-3-3m3 3-3 3',
+  }
+  function glyph(button,key,label,caption=false) {
+    if(!button || !marks[key])return
+    const doc=button.ownerDocument, ns='http://www.w3.org/2000/svg'
+    if(!doc?.createElementNS){button.textContent=label;return}
+    if(button.dataset.mark===key && button.getAttribute('aria-label')===label &&
+       button.firstElementChild?.localName==='svg')return
+    const svg=doc.createElementNS(ns,'svg'), path=doc.createElementNS(ns,'path')
+    for(const [k,v] of Object.entries({viewBox:'0 0 24 24',width:22,height:22,'aria-hidden':'true',focusable:'false',
+        fill:['play','pause','previous','next','stop'].includes(key)?'currentColor':'none',
+        stroke:'currentColor','stroke-width':1.85,'stroke-linecap':'round','stroke-linejoin':'round'}))svg.setAttribute(k,v)
+    path.setAttribute('d',marks[key]);svg.append(path)
+    if(key==='back'||key==='ahead'){
+      const word=doc.createElementNS(ns,'text')
+      for(const [k,v] of Object.entries({x:12,y:16,'text-anchor':'middle','font-size':9,'font-weight':700,
+          'font-family':'system-ui',fill:'currentColor',stroke:'none'}))word.setAttribute(k,v)
+      word.textContent='10';svg.append(word)
+    }
+    button.dataset.mark=key
+    button.dataset.iconOnly=String(!caption)
+    button.setAttribute('aria-label',label)
+    button.title=label
+    button.replaceChildren(svg)
+    if(caption)button.append(doc.createTextNode(label))
+  }
+  globalThis.MarianaGlyph=glyph
+  const editMarks=new Map(Object.entries({
+    'Load rack':'load','Update rack':'save','Delete rack':'delete','Save as new':'add',
+    'Rename':'edit','Make a copy':'copy','Restore':'undo','Undo edit':'undo','FX off':'power',
+    'Bypass layer':'power','Enable layer':'power','Duplicate':'copy','Move up':'up','Move down':'down',
+    'Remove':'delete','Add layer':'add','Replace layer':'swap','Replace rack':'swap','Apply name':'edit',
+  }))
   function node(parent, tag, text, className) {
     const e = document.createElement(tag)
     if (text != null) e.textContent = text
@@ -12,6 +76,8 @@
     const b = node(parent,'button',label)
     b.type = 'button'
     if (selected != null) b.setAttribute('aria-pressed',String(selected))
+    if(editMarks.has(label))glyph(b,editMarks.get(label),label,
+      ['Add layer','Replace layer','Replace rack','Update rack','Load rack','Save as new','FX off','Apply name'].includes(label))
     b.onclick = fn
     return b
   }
@@ -56,9 +122,80 @@
     }
     ctx.strokeStyle=time?'#86e6cd':'#ffc488';ctx.lineWidth=compact?6:3;ctx.stroke()
   }
+  function rackLibrary(host, catalog, state, send, edit=true) {
+    const valid=value=>/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)
+    const saved=(catalog.saved || []).filter(entry=>valid(entry.name))
+    const removed=(catalog.removed || []).filter(valid)
+    const details=node(host,'details',null,'msd-racks')
+    details.open=!!state.open
+    details.ontoggle=()=>{state.open=details.open}
+    node(details,'summary','Saved racks · '+saved.length)
+    const content=node(details,'div')
+    const draw=()=>{
+      content.replaceChildren()
+      const review=node(content,'div',null,'msd-decision')
+      review.setAttribute('role','status')
+      const note=message=>{review.replaceChildren();node(review,'p',message)}
+      const confirm=(message,title,command,next)=>{
+        note(message)
+        const bar=row(review)
+        button(bar,title,()=>{review.replaceChildren();if(next!=null)state.selected=next;send(command)})
+        button(bar,'Cancel',()=>review.replaceChildren())
+      }
+      const chosen=saved.find(entry=>entry.name===state.selected) || saved[0]
+      if(chosen){
+        state.selected=chosen.name
+        const name=chosen.name
+        select(row(content),'Saved rack',saved.map(entry=>[entry.name,entry.name]),name,value=>{
+          state.selected=value;state.draft='';draw()
+        })
+        node(content,'p',chosen.layers.join(' → ')+(chosen.pulse?' · Pulse':''),'msd-chain')
+        const actions=row(content)
+        button(actions,'Load rack',()=>send('fx load '+name))
+        if(edit) {
+          button(actions,'Update rack',()=>confirm('Replace “'+name+'” with the active rack?','Confirm update','fx update '+name))
+          button(actions,'Delete rack',()=>confirm('Move “'+name+'” to Deleted racks? Your active layers stay in place.',
+            'Confirm delete','fx delete '+name+' confirm','')).className='msd-danger'
+        }
+      }else node(content,'p','No saved racks yet.')
+      if(!edit){node(content,'small','Saving and organizing racks requires Organize permission.');return}
+      const fields=row(content)
+      const input=node(fields,'input')
+      input.type='text';input.placeholder='New rack name';input.maxLength=40;input.value=state.draft||''
+      input.autocomplete='off';input.setAttribute('aria-label','New rack name')
+      input.oninput=()=>{state.draft=input.value;review.replaceChildren()}
+      const write=operation=>{
+        const name=input.value.trim().toLowerCase().replace(/\s+/g,'-')
+        if(!valid(name))return note('Use 1–40 letters, digits or hyphens, starting with a letter or digit.')
+        if(saved.some(s=>s.name===name))return note('Name in use. Select that rack and choose Update rack.')
+        const command='fx '+operation+' '+(operation==='create'?'':chosen.name+' ')+name
+        state.draft='';state.selected=name
+        send(command)
+      }
+      button(fields,'Save as new',()=>write('create'))
+      if(chosen){
+        button(fields,'Rename',()=>write('rename'))
+        button(fields,'Make a copy',()=>write('copy'))
+      }
+      if(removed.length){
+        const bin=node(content,'details')
+        node(bin,'summary','Deleted racks · '+removed.length)
+        const actions=row(bin)
+        const menu=select(actions,'Deleted rack',removed.map(name=>[name,name]),removed[0],()=>{})
+        button(actions,'Restore',()=>{
+          if(saved.some(s=>s.name===menu.value))return note('Rename the active saved copy first to free this name.')
+          state.selected=menu.value
+          send('fx restore '+menu.value)
+        })
+      }
+    }
+    draw()
+  }
+  globalThis.MarianaRackLibrary=rackLibrary
   globalThis.MarianaStudioDesk = function (host, read, send, paired, serviceRead=null, portable=null) {
     let active = 'fx', selected = 0, group, preset, scope = '', lane = 'time'
-    let epoch = 0, timer, alive = true, pending = false, savedName = ''
+    let epoch = 0, timer, alive = true, pending = false
+    const libraryState={}
     let padNumber = 1, presetFamily = 0, presetId = '', tableGroup = '', table = '', pitch = 220
     if (portable) {
       active='pulse'
@@ -175,7 +312,7 @@
       draw('plugin')
     }
     let factoryMode=false
-    let controlSearch='', section='', linked=false
+    let controlSearch='', section='quick', linked=false
     function processor(key) {
       if (/^(multiband$|band_|low_|mid_|high_)/.test(key)) return 'Multiband'
       if (/^(pitch|formant|deess|vocoder|robot|tune|retune|preserve)/.test(key)) return 'Voice'
@@ -221,25 +358,59 @@
       }
     }
     function fx(data) {
-      const bar = row(panel)
+      const presets=node(panel,'section',null,'msd-bank')
+      const activeRack=node(panel,'section',null,'msd-stack')
+      const limit=data.racks?.limit||4, full=data.layers.length>=limit
+      const change=(command,target)=>{
+        if(pending||!alive)return
+        selected=target
+        return run(command)
+      }
+      node(presets,'h3','Choose a sound','msd-heading')
+      const bar = row(presets)
       group = data.groups[group] ? group : Object.keys(data.groups)[0]
       if (!data.groups[group].includes(preset)) preset = data.groups[group][0]
       select(bar,'Preset family',Object.keys(data.groups).map(k=>[k,k]),group,k=>{group=k;panel.replaceChildren();fx(data)})
       select(bar,'Effect preset',data.groups[group].map(n=>[n,label(n)]),preset,n=>{preset=n})
-      button(bar,'Replace rack',()=>id(preset)&&run('fx preset '+preset))
-      button(bar,'Add layer',()=>id(preset)&&run('fx add '+preset))
-      action(bar,'FX off','fx off')
-      const stack = row(panel)
-      selected = Math.min(selected,data.layers.length-1)
+      const compose=row(presets)
+      button(compose,'Add layer',()=>!full&&id(preset)&&change('fx add '+preset,data.layers.length)).disabled=full
+      button(compose,'Replace layer',()=>id(preset)&&run('fx replace '+index+' '+preset))
+      const replace=button(compose,'Replace rack',()=>{
+        if(data.layers.length===1)return change('fx preset '+preset,0)
+        confirm.replaceChildren()
+        node(confirm,'span','Replace all '+data.layers.length+' layers?')
+        button(confirm,'Replace all',()=>id(preset)&&change('fx preset '+preset,0))
+        button(confirm,'Cancel',()=>confirm.replaceChildren())
+      })
+      replace.title='Use this preset alone'
+      const confirm=row(presets)
+      const heading=row(activeRack)
+      node(heading,'strong','Active layers · '+data.layers.length+' / '+limit)
+      button(heading,'Undo edit',()=>run('fx undo')).disabled=!data.racks?.undo
+      action(heading,'FX off','fx off')
+      const stack=row(activeRack)
+      stack.className+=' msd-layers'
+      selected=Math.max(0,Math.min(selected,data.layers.length-1))
       data.layers.forEach((l,i)=>button(stack,(i+1)+' · '+label(l.name)+(l.bypass?' · bypassed':''),()=>{
         selected=i;panel.replaceChildren();fx(data)
       },selected===i))
       const layer=data.layers[selected], index=selected+1
-      const ops=row(panel)
+      const ops=row(activeRack)
       action(ops,layer.bypass?'Enable layer':'Bypass layer','fx bypass '+index)
-      if (selected>0) action(ops,'Move up','fx move '+index+' '+selected)
-      if (index<data.layers.length) action(ops,'Move down','fx move '+index+' '+(index+1))
-      if (data.layers.length>1) action(ops,'Remove','fx remove '+index)
+      button(ops,'Duplicate',()=>!full&&change('fx duplicate '+index,index)).disabled=full
+      if(selected>0)button(ops,'Move up',()=>change('fx move '+index+' '+(index-1),index-2))
+      if(index<data.layers.length)button(ops,'Move down',()=>change('fx move '+index+' '+(index+1),index))
+      button(ops,'Remove',()=>change('fx remove '+index,Math.min(index-1,data.layers.length-2))).className='msd-danger'
+      const editName=node(activeRack,'details')
+      node(editName,'summary','Rename layer')
+      const labelBar=row(editName), field=node(labelBar,'input')
+      field.type='text';field.value=layer.name;field.maxLength=40;field.setAttribute('aria-label','Layer name')
+      button(labelBar,'Apply name',()=>{
+        const name=field.value.trim().toLowerCase().replace(/\s+/g,'-')
+        if(/^[a-z0-9][a-z0-9-]{0,39}$/.test(name))run('fx label '+index+' '+name)
+        else status.textContent='Choose a layer name with letters, numbers or hyphens.'
+      })
+      rackLibrary(panel,data.racks||{},libraryState,run,data.canManageRacks!==false)
       const reading=data.meters?.[index]
       if (reading) {
         const meter=row(panel)
@@ -252,10 +423,11 @@
         }
         button(meter,'Refresh meters',()=>load(true))
       }
+      node(panel,'h3','Fine tuning','msd-heading')
       const filters=row(panel)
       const sections=[...new Set(Object.keys(data.controls).map(processor))]
-      if (!sections.includes(section) && section!=='changed') section=''
-      const picker=select(filters,'Processor',[['','All processors'],['changed','Edited values'],
+      if (!sections.includes(section) && section!=='changed' && section!=='quick') section=''
+      const picker=select(filters,'Processor',[['quick','Quick + edited'],['','All processors'],['changed','Edited values'],
         ...sections.map(name=>[name,name])],section,v=>{section=v;filter()})
       const search=node(filters,'input')
       search.type='text';search.placeholder='Find a control';search.value=controlSearch
@@ -290,7 +462,8 @@
         const query=label(controlSearch.trim().toLowerCase())
         let visible=0
         for(const cell of grid.children){
-          const match=section==='changed' ? cell.dataset.changed==='yes' : !section || cell.dataset.section===section
+          const match=section==='quick' ? query || cell.dataset.changed==='yes' || cell.dataset.quick==='yes'
+            : section==='changed' ? cell.dataset.changed==='yes' : !section || cell.dataset.section===section
           cell.hidden=!match || !cell.dataset.key.includes(query)
           if(!cell.hidden)visible++
         }
@@ -304,6 +477,7 @@
         if (!id(key)) continue
         const cell=node(grid,'div',null,'msd-cell')
         cell.dataset.key=label(key)
+        cell.dataset.quick=['gain','width','bass','reverb','delay','chorus'].includes(key)?'yes':'no'
         const title=node(cell,'div',label(key),'msd-name')
         const value=Number(layer.values[key]??initial)
         cell.dataset.section=processor(key)
@@ -332,14 +506,6 @@
       }
       filter()
       const files=row(panel)
-      const name=node(files,'input')
-      name.type='text'; name.placeholder='Rack name';name.maxLength=40;name.value=savedName
-      name.setAttribute('aria-label','Saved rack name')
-      name.oninput=()=>{savedName=name.value}
-      for(const op of ['save','load'])button(files,op==='save'?'Save rack':'Load rack',()=>{
-        if(!/^[a-z0-9][a-z0-9-]{0,39}$/.test(savedName)){status.textContent='Use a short lowercase name with letters, digits or hyphens.';return}
-        run('fx '+op+' '+savedName)
-      })
       action(files,'Meters','fx meters')
       if(!paired){
         action(files,'List plugins','fx plugins')

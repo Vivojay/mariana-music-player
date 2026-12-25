@@ -145,18 +145,44 @@ class PictureBudget:
         self.behind_since = None
 
     def limits(self):
-        return (1280 >> self.level, 720 >> self.level)
+        return ((1920, 1080), (1280, 720), (640, 360), (320, 180))[self.level]
 
     def needs_recovery(self, delay, now, *, can_rejoin=False):
         if delay <= MAX_FRAME_LAG:
             self.behind_since = None
         elif self.behind_since is None:
             self.behind_since = now
-        elif (self.level < 2 or can_rejoin) and now - self.behind_since >= 1.25:
-            self.level = min(2, self.level + 1)
+        elif (self.level < 3 or can_rejoin) and now - self.behind_since >= 1.25:
+            self.level = min(3, self.level + 1)
             self.behind_since = None
             return True
         return False
+
+
+class PictureRecovery:
+    """Restart only the picture decoder after a sustained absence of usable frames."""
+    def __init__(self):
+        self.last_good = None
+        self.attempts = 0
+        self.stable_since = None
+
+    def due(self, now, visible, advancing, opened):
+        if visible:
+            self.last_good = now
+            if self.stable_since is None:
+                self.stable_since = now
+            elif now - self.stable_since > 2:
+                self.attempts = 0
+            return False
+        self.stable_since = None
+        if not advancing:
+            self.last_good = now
+            return False
+        if self.attempts >= 3 or now - max(opened, self.last_good or opened) < 3 * 2**self.attempts:
+            return False
+        self.attempts += 1
+        self.last_good = now
+        return True
 
 
 class Decoder:
@@ -203,7 +229,7 @@ class Decoder:
                        f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2")
             args = [executable, "-nostdin", "-hide_banner", "-loglevel", "error", "-protocol_whitelist",
                     protocols, "-format_whitelist", "mov,mp4,matroska,webm", "-ss", f"{self.start:.6f}",
-                    "-i", source, "-map", "0:V:0", "-an", "-sn", "-dn", "-filter_threads", "1",
+                    "-threads", "2", "-i", source, "-map", "0:V:0", "-an", "-sn", "-dn", "-filter_threads", "1",
                     "-vf", filters, "-threads", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"]
             # The only network endpoint is Mariana's own range server. Never route its
             # capability through a proxy configured for unrelated Internet traffic.
@@ -282,6 +308,10 @@ def main(argv=None):
 
     root.title("Mariana Video")
     root.geometry("800x450")
+    compact = False
+    if hasattr(root, "attributes"):
+        root.attributes("-topmost", True)
+        root.bind("<Control-Shift-T>", lambda _: root.attributes("-topmost", not root.attributes("-topmost")))
     root.minsize(180, 110)
     canvas = tk.Canvas(root, background="#08090c", highlightthickness=0)
     canvas.pack(expand=True, fill="both")
@@ -298,6 +328,7 @@ def main(argv=None):
     last_size = render_size = None
     resized = 0.
     budget = PictureBudget()
+    recovery = PictureRecovery()
     opened_at = 0.
     startup_delay = None
     warmup_seconds = 0.
@@ -344,6 +375,7 @@ def main(argv=None):
         return Decoder(args.ffmpeg, source, start, size)
 
     def tick():
+        nonlocal compact, recovery
         nonlocal decoder, previous, identity, clock, photo, shown_at, last_size, render_size, resized, timing
         nonlocal reported, announced, budget, last_frame, selection, drawn_filter, startup_delay, warmup_seconds, rejoined
         nonlocal detector, detector_setting, detection_status, overlay_drawn, latest_probe, last_offer, drawn_view
@@ -367,6 +399,9 @@ def main(argv=None):
             reset()
             render_size = size
         if sample is not None:
+            if compact != bool(sample.get("compact")):
+                compact = not compact
+                root.geometry("384x216" if compact else "800x450")
             if sample is not previous:
                 new_clock = Clock.read(sample, now)
                 key = (sample.get("source"), sample.get("media_id"), sample.get("revision"))
@@ -378,6 +413,7 @@ def main(argv=None):
                 if key != identity:
                     warmup_seconds = 0.
                 if key != identity or jumped:
+                    recovery = PictureRecovery()
                     reset(_handoff_shift(previous, sample, clock, new_clock))
                     budget.behind_since = None
                     rejoined = False
@@ -441,6 +477,15 @@ def main(argv=None):
                 visible_frame = last_frame
                 if visible_frame is not None and not -MAX_FRAME_LEAD <= target - visible_frame[0] <= MAX_FRAME_LAG:
                     visible_frame = None
+                advancing = bool(clock.rate and now - clock.sampled_at < .5
+                                 and (not online_end or target < online_end - MAX_FRAME_LAG))
+                if recovery.due(now, visible_frame is not None, advancing, opened_at):
+                    # A wedged FFmpeg pipe may never deliver another late frame.
+                    # Reopen at the live position without touching audio or the paired stream.
+                    reset()
+                    if online_end:
+                        warmup_seconds = min(1.5, max(.25, startup_delay or .35))
+                    decoder = start_decoder(source, target, clock.rate, online_end, render_size or size, now)
                 view = navigation.view
                 if visible_frame is not None and (
                     visible_frame[0] != shown_at or selection != drawn_filter or view != drawn_view
@@ -473,6 +518,8 @@ def main(argv=None):
                     reported = True
                     _event("error", code="decoder", message="FFmpeg could not decode this picture.", fatal=False)
                 notice = "Picture unavailable" if reported else ("" if photo is not None else "Synchronizing…")
+                if photo is None and advancing and recovery.attempts >= 3 and now - opened_at > 6:
+                    notice = "No picture from decoder. Check video status."
             else:
                 if decoder is not None:
                     reset()

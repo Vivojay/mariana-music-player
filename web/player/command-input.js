@@ -4,7 +4,7 @@
   const limit=100;
   const privateInput=/(?:^|\s)(?:--?)?(?:password|passphrase|token|secret|api[_-]?key|key|pin|cookie[s]?|authorization|bearer|login|pair|invite|credential[s]?)(?:\s|[=:]|$)|:\/\/|[?&]\w+=/i;
   const usable=line=>typeof line==='string' && line.length<=4096 && line.trim() &&
-    !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(line) && !privateInput.test(line);
+    !/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/.test(line) && !privateInput.test(line.replace(/["']/g,' '));
   const literalForms=new Set((globalThis.MarianaPortableGrammar || []).flatMap(row=>[row.path,...(row.aliases || [])])
     .filter(name=>typeof name==='string' && !/[<>]/.test(name)).map(name=>name.toLowerCase()));
   // Only fixed command forms and bounded numeric arguments survive a reload.
@@ -14,7 +14,7 @@
     if (/^(?:help|h|\?|p|play|pause|stop|restart|\.\.|\.?next|\.?prev|now\*?|progress|mute|unmute|m|queue|all|ls|clear|console|flow|shuffle|loop|random|rand|history|recent|recents|chapters|lyrics|lyr|volume|speed|favorites|favourites|library|playlists|full|open|status|repeat|sleep)$/i.test(line)) return true;
     if (/^(?:play|queue (?:add|jump|move|remove)|seek|skip|volume|vol|speed|chapter|sleep|rate|history|ls) [+-]?\d{1,8}(?:\.\d{1,3}|(?::\d{2}){1,2})?[smhx%]?(?: \d{1,8})?(?: --(?:audio|video|auto))?$/i.test(line)) return true;
     if (/^(?:play current(?: --(?:audio|video|auto))?|(?:lyrics|lyr|karaoke|queue|sleep|video|dj|tone|theme|speed|tools|loop|shuffle|accounts|library|station|fx|eq|speech|captions|clip|chapters|media|autoplay) (?:help|list|status|on|off|open|close|demo|setup|hide|refresh|show|current|clear|stop|start|next|prev))$/i.test(line)) return true;
-    return searches && line.length<=256 && /^(?:f|find|rfind|lfind|\/ys|artist search|lyrics search) [\p{L}\p{M}\p{N} '’",()-]+$/iu.test(line);
+    return searches && line.length<=256 && /^(?:f|find|rf|rfind|lf|lfind|\/ys|artist search|lyrics search) [\p{L}\p{M}\p{N} '’",()-]+$/iu.test(line);
   }
   function mount({input,list,status,suggest,historyButton,historyKey}) {
     list.classList.add('command-suggestions'); list.setAttribute('role','listbox');
@@ -24,14 +24,45 @@
     // Only this tab's own entries contribute. A paired host's recalled
     // lines never enter the suggestion counts.
     const repeats=new Map();
-    const musicQuery=/^(?:f|find|rfind|lfind|\/ys|artist search|lyrics search) +(.+)$/iu;
-    function parts(line) {
-      if(!safe(line,true)||line.includes('--')||line.includes('"'))return [];
+    const musicQuery=/^(f|find|rf|rfind|lf|lfind|\/ys|artist search|lyrics search) +(.+)$/iu;
+    const sortFields=new Set(['index','title','artist','album','plays','rating','favorite','size','relevance']);
+    // The paired input has no local dispatcher. Recognize only the closed set of
+    // find options with no user-supplied operands such as playlist names.
+    function terms(line) {
+      if(!safe(line,true))return [];
       const match=musicQuery.exec(line);
       if(!match)return [];
-      const words=match[1].trim().split(/ +/);
-      if(words.length>16)return [];
-      if(words.length>1 && /^(f|find|lfind) /i.test(line) && /^\d+$/.test(words.at(-1)))words.pop();
+      const head=match[1].toLowerCase();
+      const find=/^(?:[rl]?f|[rl]?find)$/.test(head);
+      const tokens=match[2].match(/"[^"]*"|'[^']*'|[^ ]+/gu)||[];
+      const words=[];
+      let sort='',order='',mode='';
+      for(let i=0;i<tokens.length;i++){
+        const token=tokens[i], flag=token.toLowerCase();
+        if(flag.startsWith('-')){
+          if(!find)return [];
+          if(flag==='--sort' && !sort){
+            sort=tokens[++i]?.toLowerCase();
+            if(!sortFields.has(sort))return [];
+          }else if(['--asc','--desc','--order'].includes(flag) && !order){
+            order=flag==='--order'?tokens[++i]?.toLowerCase():flag.slice(2);
+            if(order!=='asc' && order!=='desc')return [];
+          }else if((flag==='--exact'||flag==='--fuzzy') && !mode){
+            mode=flag;
+          }else return [];
+          continue;
+        }
+        const text=/^(?:"[^"]*"|'[^']*')$/.test(token)?token.slice(1,-1):token;
+        if(/["']|(?:^| )-/.test(text))return [];
+        words.push(...text.split(/ +/).filter(Boolean));
+      }
+      if(sort==='relevance' && mode!=='--fuzzy' && (mode || !['f','find'].includes(head)))return [];
+      if(words.length>1 && (head==='/ys' || (find && (!head.startsWith('r')||mode))) && /^\d+$/.test(words.at(-1)))words.pop();
+      return words.length<=16?words:[];
+    }
+    function parts(line) {
+      const words=terms(line);
+      if(!words.length)return [];
       const set=new Map();
       for(const width of [1,2,3,words.length]){
         for(let i=0;i+width<=words.length;i++){
@@ -50,27 +81,50 @@
       return left.slice(i+1)===right.slice(i+1) ||
         (left[i]===right[i+1] && left[i+1]===right[i] && left.slice(i+2)===right.slice(i+2));
     }
-    function repeated(line,cursor) {
-      if(cursor!==line.length||!safe(line,true)||line.includes('--')||line.endsWith(' '))return [];
-      const part=musicQuery.exec(line)?.[1];
-      if(!part || part.length<2)return [];
-      const needle=part.toLowerCase(), tally=new Map();
+    let phrases;
+    function frequent() {
+      if(phrases)return phrases;
+      const tally=new Map();
       for(const [entry,count] of repeats){
         for(const [key,value] of parts(entry)){
-          if(key===needle)continue;
-          const rank=key.startsWith(needle)?0:key.includes(needle)?1:
-            key.split(' ').some(w=>similar(needle,w))?2:3;
-          if(rank<3)tally.set(key,{value,rank,uses:(tally.get(key)?.uses||0)+count});
+          tally.set(key,{key,value,uses:(tally.get(key)?.uses||0)+count});
         }
       }
-      return [...tally.values()].filter(row=>row.uses>=2)
-        .sort((a,b)=>a.rank-b.rank||b.uses-a.uses||a.value.length-b.value.length)
-        .slice(0,4).map(({value})=>({value,start:cursor-part.length,end:cursor,description:'Repeated search'}));
+      phrases=[...tally.values()].filter(row=>row.uses>=2);
+      return phrases;
+    }
+    function repeated(line,cursor) {
+      if(cursor!==line.length||/["']| $|--(?:sort|order) +\S+$/i.test(line))return [];
+      const words=terms(line), last=line.slice(line.lastIndexOf(' ')+1);
+      if(!words.length || words.at(-1)!==last)return [];
+      const query=line.includes('--')?last:musicQuery.exec(line)[2];
+      const picks=new Map();
+      for(const part of new Set([query,last])){
+        if(part.length<2)continue;
+        const needle=part.toLowerCase(), start=cursor-part.length;
+        const prev=line.slice(0,start).trim().split(/ +/).at(-1).toLowerCase();
+        for(const {key,value,uses} of frequent()){
+          if(key===needle || (words.length>1 && part===last && key.startsWith(prev+' ')))continue;
+          const rank=key.startsWith(needle)?0:key.includes(needle)?1:
+            key.split(' ').some(w=>similar(needle,w))?2:3;
+          const edit=line.slice(0,start)+value;
+          if(rank<3 && edit.toLowerCase()!==line.toLowerCase() && !picks.has(edit))
+            picks.set(edit,{value,start,uses,rank:rank+(part===query?0:3)});
+        }
+      }
+      return [...picks.values()].sort((a,b)=>a.rank-b.rank||b.uses-a.uses||a.value.length-b.value.length)
+        .slice(0,4).map(({value,start})=>({value,start,end:cursor,description:'Repeated search'}));
     }
     let entries=[], offset=0, draft=null, historySearch=false, snapshot=[];
     let saved=[], mode='on', persistent=Boolean(historyKey), revision=0;
     function resetCursor() { offset=0; draft=null; snapshot=[]; }
     const recent=()=>[...new Set([...entries].reverse().concat([...saved].reverse()))].slice(0,limit).reverse();
+    function trimCounts() {
+      const retained=new Set(recent());
+      for(const line of repeats.keys()){
+        if(!retained.has(line)){ repeats.delete(line); phrases=null; }
+      }
+    }
     function load() {
       if (!historyKey) return;
       try {
@@ -82,18 +136,24 @@
         mode=data.mode || 'on';
         if (data.revision!==undefined && !Number.isSafeInteger(data.revision)) throw Error();
         if ((data.revision || 0)!==revision) {
-          revision=data.revision || 0; repeats.clear(); entries=[]; resetCursor(); dismiss();
+          revision=data.revision || 0; repeats.clear(); phrases=null; entries=[]; resetCursor(); dismiss();
         }
-        saved=mode!=='off' && Array.isArray(data.lines) ?
-          data.lines.slice(-limit).filter(line=>safe(line,mode==='searches')) : [];
-        if(mode==='searches' && Array.isArray(data.counts)){
-          saved.forEach((entry,i)=>{
-            if(musicQuery.test(entry) && Number.isSafeInteger(data.counts[i]) && data.counts[i]>0)
-              repeats.set(entry,Math.max(repeats.get(entry)||0,Math.min(data.counts[i],10000)));
-          });
+        saved=[];
+        if(mode!=='off' && Array.isArray(data.lines)){
+          for(let i=Math.max(0,data.lines.length-limit);i<data.lines.length;i++){
+            const entry=data.lines[i];
+            if(!safe(entry,mode==='searches'))continue;
+            saved.push(entry);
+            const count=Array.isArray(data.counts)?data.counts[i]:0;
+            if(mode==='searches' && musicQuery.test(entry) && Number.isSafeInteger(count) && count>0){
+              repeats.set(entry,Math.max(repeats.get(entry)||0,Math.min(count,10000)));
+              phrases=null;
+            }
+          }
         }
         persistent=true;
       } catch { persistent=false; saved=[]; }
+      trimCounts();
     }
     function write() {
       if (!historyKey) return;
@@ -109,6 +169,7 @@
         if (action==='clear' || action==='off') {
           forget(); revision=Math.max(Date.now(),revision+1);
         } else saved=saved.filter(line=>safe(line,mode==='searches'));
+        trimCounts();
         write();
       } else if (action!=='status') return 'Use recall status, on, searches, off or clear.';
       if (!persistent) return 'Browser storage unavailable. Using session recall. Changes could not be saved.';
@@ -121,9 +182,9 @@
       if (!usable(line) || /^recall(?: |$)/i.test(line)) return;
       load();
       if(musicQuery.test(line) && safe(line,true)){
+        phrases=null;
         const count=repeats.get(line)||0;
         repeats.delete(line); repeats.set(line,count+1);
-        if(repeats.size>limit)repeats.delete(repeats.keys().next().value);
       }
       entries=entries.filter(item=>item!==line);
       entries.push(line);
@@ -132,12 +193,13 @@
         saved=saved.filter(item=>item!==line).concat(line).slice(-limit);
         write();
       }
+      trimCounts();
     }
     function restore(lines) {
       // A paired tab receives only its dedicated approved history from Mariana.
       if (!historyKey && Array.isArray(lines)) saved=lines.slice(-limit).filter(usable);
     }
-    function forget() { repeats.clear(); saved=[]; entries=[]; resetCursor(); dismiss(); }
+    function forget() { repeats.clear(); phrases=null; saved=[]; entries=[]; resetCursor(); dismiss(); }
     function recall(delta) {
       if (offset && input.value!==snapshot[snapshot.length-offset]) resetCursor();
       if (!offset) {

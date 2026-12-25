@@ -21,6 +21,12 @@ Use `fx presets` to list factory racks and your saved racks, then try `fx preset
 | `fx set drive 20`, `fx set tremolo 50`, `fx set robot 70` | Soft saturation, 5 Hz amplitude modulation and ring modulation |
 | `fx set bitcrush 75`, `fx preset bit-sampler` | Reduce bit depth and hold output samples for a lo-fi digital effect |
 | `fx set tapestop 80` | Slows the captured sound to silence over about 0.82 seconds while the source playhead continues. Set the amount to zero to release it |
+| `fx duplicate 1`, `fx label 2 harmony` | Copy a layer with its settings and bypass state, then give the copy a name |
+| `fx replace 2 choir`, `fx undo` | Replace only layer 2, or undo the most recent layer edit. The last 16 layer states are kept in memory. Pulse and saved files are independent |
+| `fx racks`, `fx inspect evening` | List saved sets or inspect their layer order without changing playback |
+| `fx create evening`, `fx update evening` | Create a new rack or replace an existing rack. Create rejects name collisions |
+| `fx copy evening late`, `fx rename late night` | Duplicate or rename a saved set without changing the active rack |
+| `fx delete night confirm`, `fx restore night` | Move the saved rack to Deleted racks or recover its latest removed copy. Rename an existing rack first if it uses the same name |
 | `fx save evening`, `fx load evening` | Save or recall the complete rack in the current profile. Save again to update it |
 | `fx mic on`, `fx mic off` | Start or stop local headphone monitoring with the same rack and an independent DSP instance |
 | `fx status`, `fx off` | Inspect or bypass the rack. A microphone already in use continues monitoring dry until `fx mic off` |

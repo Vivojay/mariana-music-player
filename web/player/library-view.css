@@ -202,3 +202,45 @@ body[data-mode=flow] .top .brand .flow-brand-icon {width:24px;height:24px;object
   body[data-mode=flow] #workspace-navigation {min-width:0;max-width:100%;overflow-x:hidden}
   body[data-mode=flow] .player-feature .player-dock .transport #clip-open{font-size:12px}
 }
+
+/* The paired library uses the same scrolling surface as Now Playing. */
+body[data-mode=flow] #native-library-results {
+  max-height:none; overflow:visible; scrollbar-gutter:auto; padding:0;
+}
+#native-library-form.library-search {
+  position:sticky; top:0; z-index:1; background:var(--background);
+  display:grid; grid-template-columns:minmax(0,1fr) auto 44px; align-items:center;
+  gap:.4rem; padding:.45rem; border:1px solid var(--library-line);
+  border-radius:.85rem; box-shadow:0 5px 14px #0002;
+}
+#native-library-form.library-search label {
+  position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%);
+}
+#native-library-form .library-query { min-height:44px; font-size:1rem; padding-inline:.75rem; }
+#native-library-form button {
+  background:var(--library-accent); color:var(--background); font-weight:700;
+  border:0; border-radius:.6rem; min-height:44px; padding-inline:1rem;
+}
+#native-library-form #native-library-top {
+  padding:0; background:var(--panel); color:var(--text); border:1px solid var(--border); font-size:1.3rem;
+}
+#native-library-results .library-result {
+  scroll-margin-block-start:5rem; content-visibility:auto; contain-intrinsic-block-size:auto 72px;
+}
+#native-library-results .library-result-actions { gap:.45rem; }
+#native-library-results button, #native-library-next { min-height:44px; touch-action:manipulation; }
+@media (max-width:52rem) {
+  #native-library-form.library-search { top:var(--flow-nav-height, 3.65rem); }
+  #native-library-results .library-result {
+    scroll-margin-block-start:calc(var(--flow-nav-height, 3.65rem) + 5rem);
+    contain-intrinsic-block-size:auto 122px;
+  }
+  body[data-mode=flow] #native-library { padding:.85rem .65rem; }
+  #native-library-results .library-result-identity strong { font-size:.96rem; line-height:1.35; }
+  #native-library-results .library-result-identity small { margin-top:.2rem; }
+}
+@media (max-width:39rem) {
+  #native-library-results .library-result-actions button { flex:1 1 0; }
+  #native-library-results .library-result { padding-block:.8rem; }
+  #native-library-form button { padding-inline:.68rem; }
+}

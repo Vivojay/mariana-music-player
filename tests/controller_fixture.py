@@ -3,6 +3,7 @@ import json
 import sys
 import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -15,10 +16,26 @@ from mariana.web_session import make_server  # noqa: E402
 def main():
     from test_public_session import ASSETS, native
 
-    hub = PublicSession(native, "flow")
+    rows = [(f"Recording {index}", "Artist", "", f"/private/{index}.flac") for index in range(1, 481)]
+    cover = (ROOT / "res/mariana-wave.png").read_bytes()
+
+    prefs = {}
+
+    def configure():
+        session = native()
+        session.library = lambda: rows
+        session.listener_delay = {"11223344": 5800}.get
+        session.timing_store = SimpleNamespace(get_state=prefs.get, set_state=prefs.__setitem__)
+        session.current_cover = lambda key: (cover, "image/png") if key == "test-cover" else None
+        return session
+
+    hub = PublicSession(configure, "flow")
+    offset = 0
     hub.publish({"occurrence": "first", "media_id": "recording", "title": "Test recording",
                  "display_state": "Playing", "state": "playing", "duration_seconds": 120,
-                 "position_seconds": 10, "seekable": True})
+                 "listener_target": {"delay": 1.8, "age": 10, "timingRoom": "r" * 22},
+                 "position_seconds": 10, "seekable": True, "source": "url",
+                 "audio_downloadable": True, "cover_state": "disabled"})
     with make_server(None, ASSETS, list(serialize_command_catalog()), gateway=hub) as server:
         hub.origin = f"http://127.0.0.1:{server.server_port}"
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -34,9 +51,13 @@ def main():
                         owner, command = item
                         result = [command, owner.lyrics_target, owner.lyrics_ticket]
                         text = "Alternate line" if command == "lyrics pick 2" else "First line"
-                        owner.lyrics_projection = lambda lyric=text: {
+                        if command.startswith("lyrics offset "):
+                            offset = int(command.split()[-1])
+                        if owner.control_request and owner.control_request.action == "download-art":
+                            hub.publish({**hub.playback, "cover_key": "test-cover", "cover_state": "ready"})
+                        owner.lyrics_projection = lambda lyric=text, ms=offset, follow_listener=False, **clock: {
                             "visible": True, "media_id": "recording", "state": "timed",
-                            "active": {"text": lyric}, "ticket": 19,
+                            "active": {"text": "Delayed cue" if follow_listener else lyric}, "ticket": 19, "offset_ms": ms,
                             "matches": [{"title": "First version"}, {"title": "Second version"}],
                         }
                         owner.finish("OK", ok=True)

@@ -22,6 +22,8 @@ class DockLyrics(unittest.TestCase):
         dispatch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
                         and ast.unparse(n.test) in {"commandslist[0] in {'lyr', 'lyrics'}", "commandslist[0] in {'lyrics', 'lyr'}"})
         block = ast.Module(body=[command, ast.If(test=dispatch.test, body=dispatch.body, orelse=[])], type_ignores=[])
+        view = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "shared_lyrics")
+        cls.view = compile(ast.Module(body=[view], type_ignores=[]), str(main), "exec")
         cls.handler = compile(ast.fix_missing_locations(block), str(main), "exec")
 
     def setUp(self):
@@ -48,6 +50,74 @@ class DockLyrics(unittest.TestCase):
         exec(self.handler, env)
         self.assertTrue(self.service.wait_for_idle(1))
         return self.service.projection()
+
+    def test_listener_delay_selects_the_earlier_cue_without_changing_host_or_recording(self):
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=11, session_id="a")
+        host = self.run_command("lyrics")
+        self.assertEqual(host["active"]["text"], "Second cue")
+        before = len(self.received)
+        delayed = self.service.projection(delay_seconds=1.8)
+        self.assertEqual(delayed["position_ms"], 9200)
+        self.assertEqual(delayed["active"]["text"], "First cue")
+        self.assertEqual(delayed["offset_ms"], host["offset_ms"])
+        self.assertEqual(self.service.projection(), host)
+        self.assertEqual(self.service.projection(delay_seconds=20)["position_ms"], 0)
+        self.assertEqual(len(self.received), before)
+
+    def test_device_clock_applies_delay_once_and_preserves_recording_offset(self):
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=14, session_id="first")
+        self.run_command("lyrics")
+        self.service.set_offset(self.media.stable_id, 150)
+        room = Mock()
+        room.listener_target.return_value = {"age": 12, "delay": 1.8}
+        env = {"LIVE_ROOMS": room, "TIMED_LYRICS": self.service, "vas": SimpleNamespace(controller=self.controller),
+               "_is_media_blocked": Mock(return_value=False)}
+        exec(self.view, env)
+        read = env["shared_lyrics"]
+        delay = {"lagMs": 5800, "trimMs": 200}
+        linked = read(follow_listener=True, device_timing=delay)
+        self.assertEqual(linked["position_ms"], 8000)
+        self.assertEqual(linked["active"]["text"], "First cue")
+        self.assertEqual(linked["offset_ms"], 150)
+        self.assertEqual(read(follow_listener=True)["position_ms"], 12200)
+        self.assertEqual(read()["position_ms"], 14000)
+        self.assertEqual(read()["active"]["text"], "Second cue")
+        self.assertEqual(read(device_timing={"trimMs": -200})["position_ms"], 14200)
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=14, playback_rate=2, session_id="first")
+        self.assertEqual(read(follow_listener=True, device_timing=delay, transit_ms=100)["position_ms"], 2400)
+        room.listener_target.return_value = {"age": 2, "delay": 1.8}
+        self.assertEqual(read(follow_listener=True, device_timing=delay)["state"], "syncing")
+        self.assertEqual(read()["offset_ms"], 150)
+
+    def test_fresh_phone_clock_preserves_desktop_position_and_rejects_a_replayed_session(self):
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=14, session_id="one")
+        host = self.run_command("lyrics")
+        room = Mock()
+        room.listener_target.return_value = {"age": 12, "delay": 1.8, "headMs": 48000, "timingRoom": "r" * 22}
+        env = {"LIVE_ROOMS": room, "TIMED_LYRICS": self.service, "vas": SimpleNamespace(controller=self.controller),
+               "_is_media_blocked": Mock(return_value=False)}
+        exec(self.view, env)
+        read = env["shared_lyrics"]
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=15.75, session_id="one")
+        timing = {"lagMs": 5800, "trimMs": 100, "precise": True}
+        result = read(follow_listener=True, device_timing=timing, transit_ms=50)
+        self.assertEqual(result["position_ms"], 9900)
+        self.assertEqual(result["frameClock"], {"positionMs": 15750, "rate": 1., "room": "r" * 22,
+                                               "headMs": 48000, "delayMs": 5800, "trimMs": 100})
+        self.assertEqual([cue["start_ms"] for cue in result["cueWindow"]], [0, 10000, 20000])
+        self.assertEqual(self.service.projection(), host)
+        self.assertNotIn("cueWindow", read())
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PAUSED, media=self.media, position=16, session_id="one")
+        self.assertEqual(read(follow_listener=True, device_timing=timing)["frameClock"]["rate"], 0.)
+        self.controller.snapshot.return_value = PlaybackSnapshot(
+            PlaybackState.PLAYING, media=self.media, position=1, session_id="two")
+        self.assertIsNone(read(follow_listener=True, device_timing=timing))
 
     def test_immediate_feedback_and_timing(self):
         result = self.run_command("lyrics")

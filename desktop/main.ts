@@ -511,6 +511,11 @@ function handleBackendEvent(event: BackendEvent) {
   }
   if (event.event === 'video-window') {
     const open = (event.payload as { open?: unknown } | null)?.open === true
+    if (event.payload.mini === true) {
+      if (open) void showMiniPlayer().catch(() => setDesktopNotice('Could not open the mini player.'))
+      else if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) miniPlayerWindow.hide()
+      return
+    }
     void setVideoWindowOpen(open, true).catch(() => {
       setDesktopNotice('The video window could not load. Keep the player running and try video open again.')
     })
@@ -1031,6 +1036,15 @@ async function finishStrudelRender(pending: StrudelRenderTask<BrowserWindow>, va
   }
 }
 
+function installPinShortcut(window: BrowserWindow) {
+  window.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && !input.isAutoRepeat && (input.control || input.meta) && input.shift && input.code === 'KeyT') {
+      event.preventDefault()
+      window.setAlwaysOnTop(!window.isAlwaysOnTop())
+    }
+  })
+}
+
 async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
   let created = false
   const window = ensureSingleWindow(miniPlayerWindow, () => {
@@ -1042,7 +1056,7 @@ async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
       show: false,
       frame: false,
       skipTaskbar: false,
-      alwaysOnTop: false,
+      alwaysOnTop: true,
       backgroundColor: '#15151d',
       title: 'Mariana Mini-player',
       webPreferences: {
@@ -1056,6 +1070,7 @@ async function ensureMiniPlayerWindow(): Promise<BrowserWindow> {
   })
   miniPlayerWindow = window
   if (!created) return window
+  installPinShortcut(window)
 
   configureRestrictedNavigation(window)
   window.on('close', (event) => {
@@ -1091,6 +1106,7 @@ async function ensureVideoWindow(inactive = false): Promise<BrowserWindow> {
       resizable: true,
       movable: true,
       fullscreenable: true,
+      alwaysOnTop: true,
       title: 'Mariana Video',
       backgroundColor: '#15151d',
       webPreferences: {
@@ -1104,6 +1120,7 @@ async function ensureVideoWindow(inactive = false): Promise<BrowserWindow> {
   })
   videoWindow = window
   if (created) {
+    installPinShortcut(window)
     configureRestrictedNavigation(window)
     window.on('show', () => sendVideoWindowSnapshot())
     window.on('restore', () => sendVideoWindowSnapshot())

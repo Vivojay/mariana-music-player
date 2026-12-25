@@ -123,6 +123,9 @@ Local media with a moving-picture track opens as video by default. Use `video fi
 Quote paths containing spaces. Selecting `current` changes presentation without
 restarting audio. The same flags work with `/ys`, `/yl`, and `/ml`; for
 example, `/ys "concert" 5 --video` preserves the existing result-choice flow.
+Use `video mini` for pinned playback controls and `video mini close` to dismiss them.
+In an approved browser, use **Mini** or **PiP** in the player.
+
 In the standalone CLI or TUI, `play current --video` or `video open` opens a
 separate picture window for the active recording. Use `p` or `seek +10s` in the
 terminal to control playback, `video status` to check preparation, and `video close`
@@ -372,6 +375,13 @@ Plain `download-ya` means the active track, never the entire album. Complete
 album expansion requires `--album`. Downloads run in the current Mariana
 session and do not start a nested Mariana REPL. The same external-service
 limitations described under online sources apply to extractor-backed downloads.
+
+If Windows reports a file sharing violation, Mariana waits briefly for the lock
+on the download worker. Waits apply to file operations only. Inspect the job
+with `download-ya status JOB-ID`. Leave the partial files in place. For an
+authorized download, close any program holding the file and use
+`download-ya resume JOB-ID` after the lock clears. A provider may require
+another transfer. Never publish a temporary file by renaming it yourself.
 
 ## Library
 
@@ -797,7 +807,7 @@ never affects playback or startup.
 | `accounts verify\|activity\|disconnect <service>` | Recheck identity, show supported listening history or playlists, or remove a local authorization. |
 | `accounts link <service> <username>`, `accounts open\|unlink <service>` | Save, visit or remove a public profile bookmark. |
 | `tui` | Open the [terminal workspace](docs/TUI_CAPABILITIES.md). Press F6 to browse commands, : or F1 to type one, Ctrl+O for output, and Q from a workspace view to return to the prompt. With `python main.py --tui`, Q asks to exit Mariana. |
-| `web session --public` | Open the same Flow and Console over HTTPS. On the host, verify the code and type `web approve CODE transport` or `web approve CODE all`. Tunnelmole can see session traffic. Use `web devices`, `web revoke ID` and `web close`. [Permissions](docs/PUBLIC_WEB_SESSION.md) |
+| `web session --public` | Open the same Flow and Console over HTTPS. On the host, verify the code and type `web approve CODE transport` or `web approve CODE all`. The host can install cloudflared during setup or on first public use. The relay can see session traffic. Paired devices stay approved until disconnected, revoked or closed. Use `web devices`, `web revoke ID` and `web close`. [Permissions](docs/PUBLIC_WEB_SESSION.md) |
 | `web session [flow|console] [--trust [--share-output]]` | Pair native Console or Flow. At the paired terminal, type `web help` for browser controls and `web revoke` to restore per-command review. [Connection and host capabilities](docs/SURFACE_PARITY.md) |
 | `theme PRESET` | Select aurora, windows, kitty, gruvbox, winamp (Classic Amp), napster, dracula, vampire, vamp or redblood |
 | `theme colors` | List editable chrome and terminal color tokens for the selected preset |

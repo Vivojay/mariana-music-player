@@ -33,6 +33,7 @@
   function mount(el, audio, active) {
     let layers=[layerFor('dry')], mic=null, ticket=0, pending=false, enabled=false, meters=[];
     let changes=Promise.resolve();
+    const history=[],libraryState={};
     const pulse=globalThis.MarianaPortablePulse?.create();
     const editor=el('fx-pulse'), desk={};
     let mounted=false;
@@ -122,7 +123,7 @@
         }
       }
     }
-    function apply(change,pulseChange,loaded=false) {
+    function apply(change,pulseChange,loaded=false,undo=false) {
       const result=changes.then(async ()=>{
         const next=change(layers);
         const update=pulseChange?.();
@@ -135,6 +136,10 @@
           throw Error('This browser could not start local-file effects. Audio is playing dry.');
         enabled=wet;
         const changeLayers=next!==layers;
+        if(changeLayers){
+          if(undo)history.pop();
+          else{history.push(layers);if(history.length>16)history.shift();}
+        }
         layers=next;
         if (update) {
           pulse.commit(update,loaded);
@@ -175,6 +180,14 @@
         const rack=next[position].rack;
         next[position]={...next[position],rack:{...rack,tune:rack.tune || 100,
           tune_key:readValue('tune_key',key),tune_scale:readValue('tune_scale',scale)}};
+      } else if(op==='duplicate'&&values.length===1){
+        const pos=index(values[0]);
+        if(next.length>=maxLayers)throw Error('This rack is full.');
+        next.splice(pos+1,0,next[pos]);
+      } else if(['replace','label'].includes(op)&&values.length===2){
+        const pos=index(values[0]),name=values[1];
+        if(!validName(name)||(op==='replace'&&!Object.hasOwn(presets,name)))throw Error('Invalid layer name or preset.');
+        next[pos]={...next[pos],name,...(op==='replace'?{rack:{...presets[name]}}:{})};
       } else if (op==='bypass' && values.length===1) {
         const position=index(values[0]);
         next[position]={...next[position],bypass:!next[position].bypass};
@@ -186,6 +199,81 @@
       } else if (op==='off' && !values.length) return [layerFor('dry')];
       else throw Error('Use fx help.');
       return next.length ? next : [layerFor('dry')];
+    }
+
+    function readSaved(name,key=storageKey(name)) {
+      const raw=localStorage.getItem(key);
+      const value=JSON.parse(raw || 'null');
+      const saved=value?.version===1 ? value.layers : [{name,rack:value,bypass:false}];
+      if (!Array.isArray(saved) || !saved.length || saved.length>maxLayers ||
+          !saved.every(layer=>layer && validName(layer.name) && validRack(layer.rack) && typeof layer.bypass==='boolean'))
+        throw Error('Saved rack unavailable.');
+      return {raw,value,saved};
+    }
+    function rackIndex(){
+      const prefix=storageKey(''),saved=[],removed=new Set();
+      try {
+        for(let i=0;i<localStorage.length;i++){
+          const key=localStorage.key(i);
+          if(!key?.startsWith(prefix))continue;
+          const name=key.slice(prefix.length);
+          const deleted=/^deleted\.([a-z0-9][a-z0-9-]{0,39})\.\d+$/.exec(name);
+          if(deleted){removed.add(deleted[1]);continue;}
+          if(!validName(name))continue;
+          try {
+            const item=readSaved(name);
+            saved.push({name,layers:item.saved.map(layer=>layer.name+(layer.bypass?' (off)':'')),pulse:!!item.value?.pulse});
+          }catch{}
+        }
+      }catch{}
+      return {saved:saved.sort((a,b)=>a.name.localeCompare(b.name)),removed:[...removed].sort()};
+    }
+    function drawRacks(){
+      const box=el('fx-rack-library');
+      if(!box || !globalThis.MarianaRackLibrary)return;
+      box.replaceChildren();
+      globalThis.MarianaRackLibrary(box,rackIndex(),libraryState,cmd=>run(cmd.split(' ').slice(1)));
+    }
+    function manage(op,rest){
+      const [name,target]=rest;
+      if(op==='racks'&&!rest.length){
+        const index=rackIndex();
+        return show(index.saved.map(r=>r.name+' · '+r.layers.join(' / ')).concat(index.removed.map(n=>'Deleted · '+n)).join('\n')||'No saved racks.');
+      }
+      if(!validName(name)||rest.length!==(['delete','rename','copy'].includes(op)?2:1))throw Error('Use fx help.');
+      const key=storageKey(name);
+      const write=(dest,raw)=>{
+        if(localStorage.getItem(dest)!=null)throw Error('That rack name is in use.');
+        localStorage.setItem(dest,raw);
+      };
+      if(['save','create','update'].includes(op)){
+        const json=JSON.stringify({version:1,layers,pulse:pulse?.snapshot()});
+        if(op==='create')write(key,json);
+        else{
+          if(op==='update')readSaved(name);
+          localStorage.setItem(key,json);
+        }
+      }else if(op==='restore'){
+        const prefix=storageKey('deleted.'+name+'.'), matches=[];
+        for(let i=0;i<localStorage.length;i++){
+          const from=localStorage.key(i);
+          if(from?.startsWith(prefix)&&/^\d+$/.test(from.slice(prefix.length)))matches.push(from);
+        }
+        if(!matches.length)throw Error('No deleted rack with this name.');
+        const from=matches.sort().at(-1);
+        write(key,readSaved(name,from).raw);
+        localStorage.removeItem(from);
+      }else{
+        const {raw,saved}=readSaved(name);
+        if(op==='inspect')return show(saved.map((l,i)=>(i+1)+'. '+l.name+(l.bypass?' (off)':'')).join('\n'));
+        if(op==='delete'&&target==='confirm')write(storageKey('deleted.'+name+'.'+Date.now()),raw);
+        else if(['copy','rename'].includes(op)&&validName(target))write(storageKey(target),raw);
+        else throw Error('Use fx delete NAME confirm or fx help.');
+        if(op!=='copy')localStorage.removeItem(key);
+      }
+      drawRacks();
+      return show(({save:'Saved',create:'Saved',update:'Updated',delete:'Moved to Deleted racks',restore:'Restored',
+        copy:'Copied',rename:'Renamed'})[op]+' '+name+(['rename','copy'].includes(op)?' → '+target:''));
     }
 
     async function command(args) {
@@ -210,7 +298,7 @@
         }
         return apply(previous=>previous,()=>pulse.prepare(rest,audio.paused?null:audio.currentTime));
       }
-      if (op==='help') return 'fx pulse help · fx presets [FILTER] · fx preset/add NAME · fx set CONTROL VALUE [LAYER] · fx tune KEY SCALE [LAYER] · fx controls · fx move FROM TO · fx bypass/remove LAYER · fx meters · fx save/load NAME · fx mic on/off · fx off';
+      if (op==='help') return 'fx pulse help · fx presets [FILTER] · fx preset/add NAME · fx set CONTROL VALUE [LAYER] · fx tune KEY SCALE [LAYER] · fx controls · fx move FROM TO · fx bypass/remove LAYER · fx meters · fx duplicate LAYER · fx replace LAYER PRESET · fx label LAYER NAME · fx undo · fx racks · fx save/create/update/load/inspect/restore NAME · fx delete NAME confirm · fx copy/rename OLD NEW · fx mic on/off · fx off';
       if (op==='controls') return Object.entries(controls).map(([key,[lo,hi,value]])=>
         label(key)+': '+(choices[key]?.join(' / ') ?? (lo+'–'+hi+' '+(units[key] || '%')))
           +' (default '+showValue(key,value)+')').join(' · ');
@@ -227,21 +315,20 @@
             label([group,name,...Object.keys(params || {})].join(' ').toLowerCase()).includes(query)).map(([name])=>name)])
           .filter(([,names])=>names.length).map(([group,names])=>group+': '+names.join(', ')).join('\n') || 'No matching presets.';
       }
-      if (['off','preset','add','set','tune','bypass','remove','move'].includes(op))
+      if(op==='undo'&&!rest.length)return apply(()=>{
+        if(!history.length)throw Error('No layer edit to undo.');
+        return history.at(-1);
+      },null,false,true);
+      if (['off','preset','add','set','tune','bypass','remove','move','label','replace','duplicate'].includes(op))
         return apply(previous=>edit(previous,op,rest),op==='off' && pulse ? ()=>pulse.prepare(['off']) : null);
       if (op==='mic' && rest.join(' ')==='on') {await startMic(); return refresh();}
       if (op==='mic' && rest.join(' ')==='off') {stopMic(); return refresh();}
-      if (['load','save'].includes(op) && rest.length===1 && validName(rest[0])) {
-        if (op==='save') {
-          await changes;
-          localStorage.setItem(storageKey(rest[0]),JSON.stringify({version:1,layers,pulse:pulse?.snapshot()}));
-          return show('Saved '+rest[0]);
-        }
-        const value=JSON.parse(localStorage.getItem(storageKey(rest[0])) || 'null');
-        const saved=value?.version===1 ? value.layers : [{name:rest[0],rack:value,bypass:false}];
-        if (!Array.isArray(saved) || !saved.length || saved.length>maxLayers ||
-            !saved.every(layer=>layer && validName(layer.name) && validRack(layer.rack) && typeof layer.bypass==='boolean'))
-          throw Error('Saved rack unavailable.');
+      if(['save','create','update','inspect','racks','restore','delete','copy','rename'].includes(op)){
+        await changes;
+        return manage(op,rest);
+      }
+      if(op==='load'&&rest.length===1&&validName(rest[0])){
+        const {value,saved}=readSaved(rest[0]);
         // Legacy racks contain only layers. An explicit load clears Pulse enablement.
         const restored=pulse && value?.version===1 && Object.hasOwn(value,'pulse') ? pulse.restore(value.pulse) : null;
         return apply(()=>saved,pulse?()=>restored || pulse.prepare(['off']):null,true);
@@ -263,6 +350,7 @@
       const expanded=new Set([...list.querySelectorAll('details[open]')].map(node=>node.dataset.layer));
       list.replaceChildren();
       add.disabled=layers.length>=maxLayers;
+      if(el('fx-undo'))el('fx-undo').disabled=!history.length;
       layers.forEach((layer,index)=>{
         const number=index+1, row=document.createElement('li'), header=document.createElement('div');
         const title=document.createElement('strong');
@@ -271,6 +359,8 @@
         const move=(text,to,disabled)=>button(text,()=>run(['move',String(number),String(to)]),disabled,number+text);
         header.append(title,button(layer.bypass ? 'Enable' : 'Bypass',()=>run(['bypass',String(number)]),false,number+'bypass'),
           move('Up',number-1,index===0),move('Down',number+1,index===layers.length-1),
+          button('Replace layer',()=>run(['replace',String(number),select.value]),false,number+'replace'),
+          button('Duplicate',()=>run(['duplicate',String(number)]),layers.length>=maxLayers,number+'duplicate'),
           button('Remove',()=>run(['remove',String(number)]),false,number+'remove'));
         const details=document.createElement('details'), summary=document.createElement('summary');
         details.dataset.layer=String(number); details.open=expanded.has(String(number));
@@ -288,6 +378,10 @@
           input.onchange=()=>run(['set',key,input.value,String(number)]);
           field.append(input); fields.append(field);
         }
+        const name=document.createElement('input');
+        name.type='text';name.maxLength=40;name.value=layer.name;
+        name.setAttribute('aria-label','Layer '+number+' name');
+        details.append(name,button('Rename layer',()=>run(['label',String(number),name.value.trim().toLowerCase().replace(/\s+/g,'-')])));
         details.append(fields); row.append(header,details); list.append(row);
       });
       if(focusKey) [...list.querySelectorAll('[data-fx-focus]')].find(node=>node.dataset.fxFocus===focusKey)?.focus();
@@ -305,6 +399,11 @@
         const name=el('fx-rack-name');
         el('fx-save').onclick=()=>void run(['save',name.value.trim()]);
         el('fx-load').onclick=()=>void run(['load',name.value.trim()]);
+        if(el('fx-undo'))el('fx-undo').onclick=()=>void run(['undo']);
+        if(el('fx-rack-library')&&globalThis.MarianaRackLibrary){
+          if(el('fx-basic-racks'))el('fx-basic-racks').hidden=true;
+          drawRacks();
+        }
         drawLayers();
       }
       el('fx-mic').onclick=()=>void run(['mic',mic || pending ? 'off':'on']);

@@ -73,3 +73,47 @@ dialog.msd-dialog{inset:0;margin:auto;width:min(1000px,94vw);max-height:90vh;pad
 #fx-pulse .msd-lanes section{padding:0;border:0;background:transparent}
 .msd-pulse-live{padding:10px 12px;margin-bottom:12px;background:#0a121c;border-radius:7px;font:13px/1.5 system-ui,sans-serif;font-variant-numeric:tabular-nums;color:#c7d7e1}
 .msd-pulse-live progress{display:block;width:100%;height:7px;accent-color:#86e6cd;margin-top:6px}
+
+.msd .msd-heading {font-size:14px;letter-spacing:.02em;margin:1rem 0 .6rem;color:var(--festive,#95e3d0);border-top:1px solid #354659;padding-top:1rem}
+.msd .msd-heading + .msd-row {padding:.65rem;background:#142331;border-radius:12px}
+.msd .msd-heading + .msd-row select {flex:1 1 10rem;min-width:0;text-overflow:ellipsis}
+.msd .msd-grid .msd-cell[hidden] {display:none}
+@media(pointer:coarse) {
+  .msd :is(button,select,input[type=text]) {min-height:44px}
+  .msd .msd-cell input[type=range] {height:34px}
+  .msd .msd-row {gap:7px}
+}
+
+/* Keep live edits separate from saved rack management. */
+.msd :is(.msd-bank,.msd-stack,.msd-racks) {
+  padding:clamp(.65rem,2vw,1rem);margin:0 0 .8rem;min-width:0;
+  background:#15222e;border:1px solid #314353;border-radius:14px;
+}
+.msd .msd-stack {background:#10292b;border-color:#24524f}
+.msd .msd-stack strong {margin-right:auto;color:#b8f6e4}
+.msd .msd-bank h3 {margin-top:0}
+.msd .msd-layers {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,8.5rem),1fr))}
+.msd .msd-layers button {min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.msd .msd-layers button[aria-pressed=true] {background:#99ead2;color:#0c2827}
+.msd .msd-danger {color:#ffb8b0;background:#392431}
+.msd :is(.msd-stack,.msd-bank,.msd-racks) .msd-row:empty {display:none}
+.msd :is(.msd-stack,.msd-racks) summary {cursor:pointer;font-weight:600;padding:.35rem 0}
+.msd :is(.msd-stack,.msd-racks) input[type=text] {box-sizing:border-box;width:100%;flex:1 1 12em;min-width:0;font:inherit;
+  color:#f5f8ff;background:#0c1622;border:1px solid #476077;padding:.7em;border-radius:8px}
+.msd .msd-racks[open]>summary {margin-bottom:.6rem}
+.msd .msd-chain {overflow-wrap:anywhere;color:#c7dbe8}
+.msd .msd-racks select {flex:1;min-width:0}
+.msd .msd-decision:not(:empty) {border-left:3px solid #ffc394;padding-left:1rem;margin-bottom:1rem}
+@media(max-width:650px) {
+  .msd :is(.msd-bank,.msd-racks,.msd-stack) :is(button,select,input[type=text]) {min-height:44px;font-size:1rem}
+  .msd .msd-bank select {width:100%}
+  .msd .msd-racks input[type=text] {flex-basis:100%}
+}
+
+/* Shared vector actions keep their accessible names in compact mode. */
+button[data-mark]:not([hidden]) {display:inline-flex;align-items:center;justify-content:center;gap:.45rem}
+[data-mark] svg {display:block;flex:none;pointer-events:none}
+.msd button[data-mark] {min-height:44px}
+.msd button[data-icon-only=true] {min-width:44px;padding:.45rem;border-radius:12px}
+.msd button[data-mark] svg {width:19px;height:19px}
+button[data-mark]:focus-visible {outline:2px solid currentColor;outline-offset:2px}

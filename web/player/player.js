@@ -4,6 +4,26 @@ const browserTerminal = globalThis.MarianaTerminalTranscript?.mount(el('transcri
 const dryAudio = el('audio');
 const localAudio = new Audio();
 const localPicture = el('local-picture');
+if (localPicture && el('local-pip')) {
+  localPicture.autoPictureInPicture = true;
+  el('local-pip').onclick = async () => {
+    try {
+      if (document.pictureInPictureElement === localPicture) return await document.exitPictureInPicture();
+      if (localPicture.requestPictureInPicture && document.pictureInPictureEnabled) return await localPicture.requestPictureInPicture();
+      if (localPicture.webkitSetPresentationMode) {
+        localPicture.webkitSetPresentationMode(localPicture.webkitPresentationMode==='picture-in-picture'?'inline':'picture-in-picture');
+        return;
+      }
+    } catch { /* Native PiP may be disabled by browser policy. */ }
+    localPicture.classList.toggle('phone-mini');
+  };
+  localPicture.addEventListener('click',()=>localPicture.classList.remove('phone-mini'));
+}
+if (document.documentElement?.dataset && !globalThis.MarianaRegion) {
+  const day = new Date(), month = day.getMonth()+1, date = day.getDate();
+  document.documentElement.dataset.occasion = month===12 && date===25 ? 'winter'
+    : (month===1 && date===1 || month===12 && date===31) ? 'lights' : '';
+}
 localAudio.preload = 'metadata';
 localAudio.addEventListener('mariana-speech-bypass', () => {
   if (audio === localAudio) el('voice-note').textContent = 'Voice processing stopped. Playing the original audio.';

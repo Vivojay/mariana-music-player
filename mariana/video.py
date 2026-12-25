@@ -50,6 +50,7 @@ MAX_DURATION_SECONDS = 2 * 60 * 60
 RESOLVE_TIMEOUT = 30.0
 FIRST_WINDOW_SECONDS = 6.0
 WINDOW_SECONDS = 20.0
+RELAY_WINDOW_SECONDS = 8.0
 WINDOW_OVERLAP_SECONDS = 2.0
 WINDOW_HANDOFF_SECONDS = 0.4
 CATCH_UP_TIMEOUT = 18.0
@@ -158,11 +159,17 @@ class LocalVideo:
         youtube_cache_settings: dict[str, object] | None = None,
         caption_preferences: CaptionPreferences | None = None,
         windows_only: bool = False,
+        relay_windows: bool = False,
     ) -> None:
         self.cache = cache
         self.snapshot = snapshot
         self.publish = publish
         self.windows_only = windows_only
+        self.relay_windows = relay_windows and windows_only
+        # One LocalVideo per controller. Never change an existing window or its ticket.
+        self.programme_input: tuple[Path | str, threading.Event, Callable[[], bool]] | None = None
+        self.combined_until = 0.
+        self.viewer_height = 360 if self.relay_windows else 1080
         self.resolve_video = resolve_video
         self.download_folder = download_folder
         self.local_viewer = local_viewer
@@ -332,6 +339,13 @@ class LocalVideo:
             self._condition.notify_all()
         return self.status()
 
+    def programme_caption(self, seconds):
+        with self._condition:
+            if not self._captions or not self._captions_enabled:
+                return ""
+            position = max(0., self._video_position(seconds) - self._caption_offset_ms / 1000)
+            return (self._captions.cue_at(position) or "")[:2048]
+
     def status(self, *, include_clock: bool = False) -> dict[str, object]:
         snapshot = self.snapshot()
         with self._condition:
@@ -385,7 +399,8 @@ class LocalVideo:
 
     def read_window(self, handle: str) -> bytes:
         with self._condition:
-            if self._state.get("handle") != handle or self._resource is not None:
+            ahead = self.windows_only and self._state.get("next_handle") == handle
+            if (self._state.get("handle") != handle and not ahead) or self._resource is not None:
                 raise VideoUnavailable("No current local picture.")
         return self._window_cache.read_window(self.cache / (handle + ".mp4"))
 
@@ -395,6 +410,9 @@ class LocalVideo:
             result = self.status(include_clock=include_clock)
             if result["state"] == "ready" and self._resource and self._resource[0] == self._generation:
                 result["resource"] = self._resource[1]
+                if include_clock and self._picture_duration:
+                    # The native viewer needs the finite end to budget a warm seek.
+                    result["source_duration_seconds"] = self._picture_duration
             return result
 
     def cache_status(self, *, clear: bool = False) -> dict[str, int]:
@@ -824,10 +842,31 @@ class LocalVideo:
     ) -> None:
         """Accurate input seek and a short, zero-based silent picture window."""
         width, height, fps = (640, 360, 18) if lighter else (1280, 720, 30)
+        if self.windows_only:
+            # Each segment has a bounded upload budget. Preserve film cadence
+            # on HD sources instead of padding 24 fps with duplicate frames.
+            cap = self.viewer_height
+            if lighter:
+                cap = 240 if self.relay_windows else 360
+            width, height, fps, quality, limit = {
+                240: (426, 240, 15, "28", "230k"),
+                360: (640, 360, 20, "26", "420k"),
+                720: (1280, 720, 30, "20", "2800k"),
+                1080: (1920, 1080, 30, "18", "6000k"),
+            }[cap]
+            encoding = ["-preset", "veryfast", "-crf", quality, "-maxrate", limit, "-bufsize", limit,
+                        "-g", str(fps), "-keyint_min", str(fps)]
+        else:
+            encoding = ["-preset", "ultrafast", "-crf", "24", "-g", "60", "-keyint_min", "60"]
         filters = (
-            f"setpts=PTS-STARTPTS,scale='min(iw,{width})':'min(ih,{height})':"
-            f"force_original_aspect_ratio=decrease:force_divisible_by=2,fps={fps}"
+            f"scale='min(iw,{width})':'min(ih,{height})':"
+            "force_original_aspect_ratio=decrease:force_divisible_by=2"
         )
+        if self.windows_only and height >= 720:
+            # setpts can clear source_fps, so read it before resetting the timeline.
+            filters = f"fps='if(gt(source_fps,0),min(source_fps,{fps}),{fps})',setpts=PTS-STARTPTS,{filters}"
+        else:
+            filters = f"setpts=PTS-STARTPTS,{filters},fps={fps}"
         command = [
             self._tool("ffmpeg"), "-nostdin", "-hide_banner", "-loglevel", "error",
             "-protocol_whitelist", "file" if isinstance(source, Path) else "http,tcp",
@@ -835,8 +874,8 @@ class LocalVideo:
             "-ss", str(start), "-threads", "2", "-i", str(source),
             "-map", "0:V:0", "-an", "-sn", "-dn", "-map_metadata", "-1",
             "-vf", filters,
-            "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "zerolatency",
-            "-crf", "24", "-g", "60", "-keyint_min", "60", "-sc_threshold", "0",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", *encoding,
+            "-tune", "zerolatency", "-sc_threshold", "0",
             "-threads", "2", "-t", str(length), "-fs", str(MAX_WINDOW_BYTES),
             "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
         ]
@@ -879,6 +918,9 @@ class LocalVideo:
         current: tuple[Path, float, float] | None = None
         following: tuple[Path, float, float] | None = None
         lighter = False
+        # A relay needs time for a state poll and a metadata round trip.
+        # Promote inside the prepared two-second overlap.
+        handoff = 1.25 if self.relay_windows else WINDOW_HANDOFF_SECONDS
         catch_up_deadline: float | None = None
         with self._condition:
             if generation != self._generation:
@@ -902,7 +944,7 @@ class LocalVideo:
 
             def still_needed() -> bool:
                 snapshot = self.snapshot()
-                if not valid(snapshot):
+                if not valid(snapshot) or (self.windows_only and self.combined_until > time.monotonic()):
                     return False
                 point = position(snapshot)
                 needed = start <= point <= end or contains(existing, point)
@@ -922,11 +964,18 @@ class LocalVideo:
                 self._remove(output)
                 raise
 
+        if self.windows_only:
+            self.programme_input = (source, cancel, unchanged)
         try:
             while valid(snapshot := self.snapshot()):
+                if self.windows_only and self.combined_until > time.monotonic():
+                    # Keep the inspected source and caption tracks, without encoding twice.
+                    cancel.wait(.12)
+                    catch_up_deadline = None
+                    continue
                 point = position(snapshot)
                 advancing = snapshot.state in {PlaybackState.PLAYING, PlaybackState.CROSSFADING}
-                near_end = current is not None and advancing and point >= current[2] - WINDOW_HANDOFF_SECONDS
+                near_end = current is not None and advancing and point >= current[2] - handoff
                 if following is not None and contains(following, point) and (near_end or not contains(current, point)):
                     current, following = following, None
                 elif not contains(current, point):
@@ -980,6 +1029,8 @@ class LocalVideo:
                         "revision": generation, "state": "ready", "handle": current[0].stem, "error": None,
                         "window_start_seconds": current[1], "window_end_seconds": current[2],
                     }
+                    if self.windows_only and following is not None:
+                        self._state["next_handle"] = following[0].stem
                 if changed:
                     self._emit()
                 keep = {current[0]} | ({following[0]} if following else set())
@@ -989,11 +1040,13 @@ class LocalVideo:
                     raise VideoUnavailable("Video cache files remain in use; reopen video to retry")
                 if following is None and current[2] < duration:
                     try:
-                        following = prepare(max(current[1], current[2] - WINDOW_OVERLAP_SECONDS), WINDOW_SECONDS, current)
+                        length = RELAY_WINDOW_SECONDS if self.windows_only else WINDOW_SECONDS
+                        following = prepare(max(current[1], current[2] - WINDOW_OVERLAP_SECONDS), length, current)
                     except WindowSuperseded:
                         continue
                 cancel.wait(0.05)
         finally:
+            self.programme_input = None
             self._cleanup()
 
     def _local_original(self, source: Path, media: MediaRef, duration: float, codec: str, generation: int,

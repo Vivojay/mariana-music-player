@@ -107,6 +107,16 @@ def prepare(data, playback):
         return BrowserControl(action, "m", value=value, direct=True)
     if not isinstance(target, str) or target != playback.get("occurrence") or not playback.get("media_id"):
         raise ValueError("Current recording changed. Try again on the current item.")
+    if action in {"download-art", "download-audio"}:
+        if set(data) != {"action", "occurrence"} or not target:
+            raise ValueError("Select the current recording only.")
+        if action == "download-art":
+            if playback.get("cover_key") or playback.get("cover_state") not in {"unavailable", "disabled", "error"}:
+                raise ValueError("Wait for the current artwork or save the existing image.")
+            return BrowserControl(action, "Download current artwork on host (may update cover tags)", target)
+        if playback.get("audio_downloadable") is not True or playback.get("live"):
+            raise ValueError("The current audio is unavailable for download.")
+        return BrowserControl(action, "Download current audio on host (MP3)", target)
     if action in {"chapter-like", "chapter-unlike"}:
         if type(value) not in (int, float) or not 0 <= value <= 1e9:
             raise ValueError("Select a current chapter.")
@@ -153,6 +163,10 @@ def apply(intent, *, snap, dispatch, control):
     if snapshot.media is None or snapshot.session_id != intent.occurrence:
         return {"ok": False, "error": "Current recording changed. Try again on the current item."}
     target = {"media_id": snapshot.media.stable_id}
+    if action == "download-art":
+        return control("artwork.download", target)
+    if action == "download-audio":
+        return control("download.current", {**target, "format": "mp3"})
     if action == "speed":
         dispatch(intent.label)
         return {"ok": True}

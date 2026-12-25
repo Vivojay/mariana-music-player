@@ -113,6 +113,10 @@ class ProgramRing:
         self.frames_per_block = frames_per_block
         self._data = np.zeros((blocks, frames_per_block, CHANNELS), dtype=np.float32)
         self._sizes = np.zeros(blocks, dtype=np.int32)
+        # Keep a sample clock across overwritten blocks and skipped callbacks.
+        # The sole producer updates _head even when the consumer holds the lock.
+        self._starts = [0] * blocks
+        self._head = self._tail = 0
         self._read = 0
         self._write = 0
         self._count = 0
@@ -121,6 +125,8 @@ class ProgramRing:
         self.dropped = 0
 
     def write(self, samples: object, frames: int) -> None:
+        head = self._head
+        self._head += max(0, frames)
         if frames <= 0 or not self._lock.acquire(blocking=False):
             self.dropped += 1
             return
@@ -138,6 +144,7 @@ class ProgramRing:
                     self._count -= 1
                     self.dropped += 1
                 np.copyto(self._data[self._write, :count], source[offset : offset + count], casting="unsafe")
+                self._starts[self._write] = head + offset
                 self._sizes[self._write] = count
                 self._write = (self._write + 1) % len(self._data)
                 self._count += 1
@@ -148,20 +155,27 @@ class ProgramRing:
             self._lock.release()
 
     def read(self, timeout: float = 0.25) -> bytes | None:
+        return self.read_timed(timeout)[1]
+
+    def read_timed(self, timeout: float = 0.25) -> tuple[int, bytes | None]:
+        """Return the number of missing frames immediately before this block."""
         with self._ready:
             if not self._count:
                 self._ready.wait(timeout)
             if not self._count:
-                return None
+                return 0, None
             index = self._read
             size = int(self._sizes[index])
             self._read = (self._read + 1) % len(self._data)
             self._count -= 1
-            return self._data[index, :size].tobytes()
+            gap = max(0, self._starts[index] - self._tail)
+            self._tail = self._starts[index] + size
+            return gap, self._data[index, :size].tobytes()
 
     def clear(self) -> None:
         with self._ready:
             self._read = self._write = self._count = 0
+            self._tail = self._head
             self._ready.notify_all()
 
 

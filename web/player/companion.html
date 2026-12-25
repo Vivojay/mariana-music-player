@@ -19,6 +19,8 @@
   <script src="/terminal-xterm.js" defer></script><script src="/terminal-transcript.js" defer></script>
   <script src="/publisher-viewer.js" defer></script><script src="/editorial-flow.js" defer></script>
   <script src="/video-filters.js" defer></script>
+  <link rel="stylesheet" href="/device.css"><script src="/region.js" defer></script>
+  <script src="/programme.js" defer></script>
   <script src="/companion-flow.js" defer></script>
   <script src="/companion-console.js" defer></script>
   <script src="/companion-home.js" defer></script>
@@ -39,6 +41,7 @@
       <button type="button" data-mode="flow" aria-pressed="false">Flow</button>
       <button type="button" data-mode="console" aria-pressed="true">Console</button>
     </nav>
+    <button id="watch-mini" type="button" hidden title="Float the player">Mini</button>
   </header>
   <main id="native-workspace">
     <section id="pairing" aria-labelledby="pair-title">
@@ -46,7 +49,7 @@
         <h1 id="pair-title">Connect to<br>Mariana<span aria-hidden="true">.</span></h1>
         <p>Control the player from this tab. Your Mariana terminal handles playback and command approval.</p>
         <label class="native-library-optin">
-          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. With session and output approval, share lyrics, Studio controls, XP and paired history. Requested video and available captions appear here. Audio stays on the host.
+          <input id="share-native-library" type="checkbox" checked> Show my library, history, collections and followed artists. With session and output approval, share lyrics, Studio controls, XP and paired history. Requested video and available captions appear here. With approval, Listen here plays audio on this device.
         </label>
         <label id="public-name" hidden>Device name
           <input id="public-device" type="text" maxlength="24" autocomplete="off" placeholder="My phone">
@@ -61,22 +64,57 @@
     </section>
 
     <div id="native-controls" hidden>
+      <div class="device-strip"><section id="device-output" hidden aria-label="Device output"></section>
+        <div id="regional-theme"></div></div>
+      <div id="watch-slot">
       <div id="picture-output" hidden>
         <svg width="0" height="0" aria-hidden="true" id="picture-frames">
           <defs><filter id="picture-transform"></filter></defs>
         </svg>
-        <div id="picture-viewport"><video id="controller-picture" playsinline muted></video></div>
-        <div id="picture-caption" dir="auto" hidden></div>
+        <div id="picture-viewport" tabindex="0" role="button" aria-label="Show or hide video controls"><video id="controller-picture" playsinline muted></video>
+          <div id="picture-caption" dir="auto" hidden></div>
+        </div>
+        <div id="watch-bar" aria-label="Host playback">
+          <div class="watch-line"><output id="watch-time"></output>
+            <input type="range" id="watch-seek" aria-label="Seek on host" min="0" step="0.1">
+            <output id="watch-length"></output></div>
+          <div class="watch-row" role="group" aria-label="Transport">
+            <button id="watch-prev" aria-label="Previous track">⏮</button>
+            <button id="watch-back" aria-label="Back ten seconds">−10</button>
+            <button id="watch-play" class="primary">Play</button>
+            <button id="watch-ahead" aria-label="Forward ten seconds">+10</button>
+            <button id="watch-next" aria-label="Next track">⏭</button>
+          </div>
+          <div class="watch-row watch-sound">
+            <button id="watch-mute">Mute</button>
+            <input type="range" min="0" max="100" id="watch-volume" aria-label="Host volume">
+            <select id="watch-speed" aria-label="Playback speed"><option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+          </div>
+        </div>
         <div id="picture-tools">
-          <label><input type="checkbox" id="picture-cc" checked> Show available captions</label>
-          <span id="picture-status" role="status"></span>
+          <label class="cc-toggle" title="Show captions"><input type="checkbox" id="picture-cc" aria-label="Show captions" checked><span id="cc-symbol" aria-hidden="true">CC</span></label>
+          <select id="picture-quality" aria-label="Video quality on this device" title="Quality limit for upcoming segments">
+            <option value="auto">Auto</option><option value="360">360p</option>
+            <option value="720">720p</option><option value="1080">1080p</option>
+          </select>
+          <button id="watch-dock" type="button">Mini</button>
+          <button id="watch-pip" type="button" title="Picture in picture above other windows">PiP</button>
           <button type="button" id="picture-expand" hidden>Full screen</button>
           <button type="button" id="picture-close">Close video</button>
         </div>
+        <div id="picture-readout"><span id="picture-resolution"></span><span id="picture-status" role="status"></span></div>
         <details id="picture-options" hidden>
-          <summary>Captions, picture and timing</summary>
+          <summary>Picture, captions &amp; sync</summary>
+          <p id="picture-health" hidden></p>
+          <section class="watch-card"><h3>Match picture to</h3>
+            <select id="picture-source" aria-label="Video clock">
+              <option value="auto">Auto · detect Tune-in</option><option value="host">PC speakers</option>
+              <option value="listener">Tune-in on this device</option>
+            </select>
+            <p>Only the picture and captions move. Use the same browser as Tune-in or link its code in Lyrics.</p>
+          </section>
           <fieldset>
-            <legend>Framing in this tab</legend>
+            <legend>Frame</legend>
             <label>Zoom <input type="range" id="picture-zoom" min="100" max="300" step="5" value="100">
               <output id="picture-zoom-value" for="picture-zoom">100%</output></label>
             <label>Horizontal focus <input type="range" id="picture-x" min="0" max="100" value="50" disabled></label>
@@ -84,15 +122,21 @@
             <button type="button" id="picture-center">Reset framing</button>
           </fieldset>
           <fieldset id="picture-actions">
-            <legend>Only in this tab</legend>
+            <legend>Adjust this screen</legend>
+            <div class="watch-card"><h3>Subtitles</h3>
             <label>Caption track <select id="picture-track"></select></label>
             <button type="button" id="picture-enable">Enable captions</button>
             <span id="picture-track-info" role="status"></span>
+            </div>
+            <div class="watch-card"><h3>Appearance</h3>
+            <p>Quality applies to newly prepared segments. A lower-resolution file stays at its own size. Auto adapts to your connection.</p>
             <label>Filter <select id="picture-filter"></select></label>
             <label id="picture-threshold-row" hidden>Threshold
               <input type="range" min="0" max="100" value="50" id="picture-threshold">
               <output for="picture-threshold" id="picture-threshold-value"></output>
             </label>
+            </div>
+            <div class="watch-card"><h3>Fine tuning</h3>
             <div role="group" aria-label="Caption timing" id="picture-caption-group">
               <span>Captions <output id="picture-caption-delay"></output></span>
               <button type="button" data-picture-action="captions shift -250">Earlier</button>
@@ -105,9 +149,17 @@
               <button type="button" data-picture-action="avsync shift -100">Delay</button>
               <button type="button" data-picture-action="avsync reset">Reset</button>
             </div>
+            </div>
           </fieldset>
         </details>
       </div>
+      </div>
+      <aside id="audio-dock" hidden aria-label="Mini player">
+        <strong id="dock-title"></strong>
+        <div class="watch-row"><button id="dock-prev" aria-label="Previous">⏮</button>
+        <button id="dock-play" class="primary">Play</button>
+        <button id="dock-next" aria-label="Next">⏭</button><button id="dock-back">Restore</button></div>
+      </aside>
       <div id="native-transport" class="transport" role="group" aria-label="Playback">
         <button type="button" data-command=".prev" data-glyph="previous" aria-label="Previous" title="Previous track">Previous</button>
         <button type="button" data-command="seek -10s" aria-label="Back 10 seconds">−10 s</button>
@@ -144,17 +196,27 @@
               <p id="native-artist"></p>
               <p id="native-position"></p>
             </div>
+            <button type="button" id="native-artwork" aria-label="Open artwork" hidden></button>
             <div class="sleeve-art" aria-hidden="true">
               <div class="sleeve-print"><span class="vinyl-disc"></span><span class="vinyl-jacket"></span></div>
             </div>
           </div>
           <div class="playback-tools">
+            <div class="native-saves">
+              <button type="button" id="native-cover-request" hidden>Download artwork</button>
+              <a id="native-cover-save" download hidden>Save artwork</a>
+              <button type="button" id="native-audio-request" hidden>Download audio</button>
+              <button type="button" id="native-cover-retry" hidden>Retry image</button>
+              <span id="native-save-status" role="status"></span>
+            </div>
             <div id="native-scrubber">
               <input id="native-progress" type="range" min="0" max="0" step=".01" value="0" aria-label="Seek playback" disabled>
               <time id="native-clock"></time>
             </div>
+            <p id="native-listener-clock" hidden></p>
             <div id="native-preferences">
               <div class="quick-controls">
+                <button id="watch-open" type="button" hidden>Video</button>
                 <button type="button" id="native-like" aria-pressed="false">♡ Like</button>
                 <button type="button" id="listening-lyrics" aria-expanded="false" hidden>Lyrics</button>
                 <button type="button" id="native-find-similar" hidden>Find similar</button>
@@ -198,7 +260,8 @@
           <div id="paired-listening-history"></div>
           <form id="native-library-form" class="library-search">
             <label for="native-library-query">Search title, artist, or album</label>
-            <input class="library-query" type="search" id="native-library-query" maxlength="160"><button type="submit">Search</button>
+            <input class="library-query" type="search" id="native-library-query" maxlength="160" placeholder="Title, artist or album" enterkeyhint="search"><button type="submit">Search</button>
+            <button type="button" id="native-library-top" aria-label="Back to now playing" title="Back to now playing">↑</button>
           </form>
           <ul class="library-results" id="native-library-results" tabindex="0" aria-label="Matching recordings"></ul>
           <button id="native-library-next" type="button" hidden>Show more</button>

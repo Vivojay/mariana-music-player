@@ -337,9 +337,13 @@ class LyricsPresentationService:
             self._condition.notify_all()
             return self._emit_locked()
 
-    def projection(self) -> dict[str, object]:
+    def projection(self, *, delay_seconds: float = 0., sample: PlaybackSnapshot | None = None) -> dict[str, object]:
+        """An optional per-view delay never changes the host cursor or recording offset."""
         with self._condition:
-            return deepcopy(self._project_locked())
+            delay = float(delay_seconds) if math.isfinite(delay_seconds) else 0.
+            if sample is not None and sample.session_id != self._session_id:
+                return {}
+            return deepcopy(self._project_locked(max(-60., min(240., delay)), sample))
 
     def wait_for_idle(self, timeout: float = 1.0) -> bool:
         """Bounded synchronization for tests and non-UI callers, never polling."""
@@ -519,10 +523,15 @@ class LyricsPresentationService:
                 self.update_playback(sampled)
             self._condition.notify_all()
 
-    def _project_locked(self) -> dict[str, object]:
+    def _project_locked(self, delay_seconds: float = 0., sample: PlaybackSnapshot | None = None) -> dict[str, object]:
+        source = self._position
+        if sample is not None:
+            # The last desktop notification may be older than the programme clock.
+            source = max(0., _position(sample.position) - (self._track.start if self._track else 0.))
+        position = max(0., source - delay_seconds)
         media_id = self._media.stable_id if self._media and _MEDIA_ID.fullmatch(self._media.stable_id) else None
-        cursor = self._timeline.cursor(self._position, user_offset_ms=self._offset) if self._timeline else None
-        return {
+        cursor = self._timeline.cursor(position, user_offset_ms=self._offset) if self._timeline else None
+        result: dict[str, object] = {
             "schema_version": 1,
             "revision": self._revision,
             "session_revision": self._session_revision,
@@ -530,7 +539,7 @@ class LyricsPresentationService:
             "state": self._state,
             "visible": self._visible,
             "available": self._state in {"timed", "plain"},
-            "position_ms": round(self._position * 1_000),
+            "position_ms": round(position * 1_000),
             "offset_ms": self._offset,
             "source_offset_ms": self._timeline.source_offset_ms if self._timeline else 0,
             "extras": self._extras,
@@ -553,6 +562,22 @@ class LyricsPresentationService:
             "attribution": self._attribution,
             "unavailable_reason": self._reason,
         }
+
+        if sample is not None and self._visible and self._timeline and cursor and self._state == "timed":
+            # Permit a local boundary crossing in either direction between state reads.
+            # Do not change the desktop projection or share the full timeline.
+            index = cursor.active_index
+            start = -1 if index is None else index
+            lines = self._timeline.lines[max(0, start - 1):start + 4]
+            if index is None and cursor.following is None:
+                lines = ()
+            result["cueWindow"] = [
+                {"start_ms": line.start_ms, "text": _text(line.text, MAX_LINE_CHARACTERS) or "",
+                 "lanes": line.lanes, "voices": line.voice_slots}
+                for line in lines
+            ]
+            result["sampleMs"] = round(source * 1000)
+        return result
 
     def _emit_locked(self) -> dict[str, object]:
         projection = self._project_locked()

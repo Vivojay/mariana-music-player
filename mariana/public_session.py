@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import re
 import secrets
-import shutil
 import threading
 import time
 from dataclasses import dataclass
@@ -15,30 +14,33 @@ if TYPE_CHECKING:
     from .web_session import NativeSession
 
 TRANSPORT = frozenset({"playback", "seek", "skip", "volume"})
-ALL = TRANSPORT | {"library", "queue", "favorites", "studio", "video", "console", "clips", "organize", "online"}
-HELP = """web devices                       List pending and approved tabs
+ALL = TRANSPORT | {"library", "queue", "favorites", "studio", "video", "console", "clips", "organize", "online", "downloads", "listen"}
+HELP = """web status | web devices          Check the public route, invite and device contact
 web approve CODE view             Now playing only
+web approve CODE listen           Hear programme audio in this tab
 web approve CODE transport        Play, pause, skip, seek and volume
 web approve CODE all              All supported player controls, library and output
+web approve CODE transport library --timing phone   Remember timing under a host-chosen name
 web approve CODE playback volume  Choose individual permissions
 web permissions ID RIGHTS         Replace permissions and refresh this tab
 web revoke ID | web revoke all    Disconnect selected devices
 web to ID view flow|console       Target a browser (also focus, notice, library, draft, clear, services)
 web invite                        Replace the 10-minute link and cancel pending requests
-web close                         End all connections and the tunnel
-Rights: playback seek skip volume library queue favorites video studio console clips organize online.
+web close                         End the controller and disconnect its devices
+Rights: listen playback seek skip volume library queue favorites video studio console clips organize online downloads.
 Library includes history and lyrics. Video, clips and Studio require library. Clips can write media on the host.
 Organize edits playlists, saved racks and schedules. Online allows YouTube searches.
+Downloads requires library and allows saving current audio and artwork on the host, including cover tags.
 Console adds player queries and output. Host administration stays local."""
-_RELAY = re.compile(rb"https://[a-zA-Z0-9-]+\.tunnelmole\.(?:net|com)(?=[\s/\x1b]|$)")
 _CONTROLS = {
     "play": "playback", "pause": "playback", "next": "skip", "previous": "skip",
     "volume": "volume", "mute": "volume", "seek": "seek", "replay": "seek", "speed": "seek",
     "shuffle": "queue", "repeat": "queue", "favorite": "favorites", "rating": "favorites",
+    "download-art": "downloads", "download-audio": "downloads",
     "chapter-like": "favorites", "chapter-unlike": "favorites",
 }
 _LIBRARY = frozenset({"library", "history", "current-image", "homepage", "homepage-media", "homepage-image",
-                      "similarity", "explore", "collections", "stream-times"})
+                      "similarity", "explore", "collections", "stream-times", "lyric-timing"})
 # Match whole, canonical player commands. Never hand an unknown string to the native dispatcher.
 _RULES = (
     ("clips", r"clip (?:help|status|link|clear|(?:start|end|snap)(?: [0-9]{1,5}(?:\.[0-9]{1,3})?)?|range [0-9]{1,5}(?:\.[0-9]{1,3})? [0-9]{1,5}(?:\.[0-9]{1,3})?|(?:last(?: [1-9][0-9]{0,2})?|save)(?: (?:mp3|mp4|m4a|wav|auto))?)"),
@@ -47,8 +49,11 @@ _RULES = (
     ("library console", r"count|library status|recent|history|home sources|artist (?:list|news|discover)|schedule (?:help|status)|recommend(?:ations)? (?:daily|weekly|trending)|similar scan --limit (?:[1-9]|[1-4][0-9]|50)"),
     ("organize", r"schedule (?:on|off|run(?: (?:home|daily|weekly|trending))?)"),
     ("organize online", r"home online (?:enable|disable)"),
-    ("organize studio", r"fx save [a-z0-9][a-z0-9-]{0,39}"),
-    ("studio", r"fx load [a-z0-9][a-z0-9-]{0,39}"),
+    ("organize studio", r"fx (?:save|create|update|restore) [a-z0-9][a-z0-9-]{0,39}"),
+    ("organize studio", r"fx (?:rename|copy) [a-z0-9][a-z0-9-]{0,39} [a-z0-9][a-z0-9-]{0,39}"),
+    ("organize studio", r"fx delete [a-z0-9][a-z0-9-]{0,39} confirm"),
+    ("studio", r"fx (?:load|inspect) [a-z0-9][a-z0-9-]{0,39}"),
+    ("studio", r"fx (?:racks|undo|duplicate [1-4]|(?:label|replace) [1-4] [a-z0-9][a-z0-9-]{0,39})"),
     ("library console", r"home (?:current|choices|details [a-z0-9_-]{1,80}|(?:search|picks)(?: [\w .,\x27\"&()@:-]{1,128})?)|artist inbox"),
     ("online console", r"artist (?:search [\w .,\x27\"&()@-]{1,128}|emerging(?: [\w .-]{1,80})?|(?:releases|tracks)(?: (?:apple:[0-9]{1,16}|[0-9a-f-]{36}))?)"),
     ("organize online", r"artist refresh(?: (?:apple:[0-9]{1,16}|[0-9a-f-]{36}))?"),
@@ -97,8 +102,8 @@ def permissions(words):
         rights.update(TRANSPORT)
     if not rights or not rights <= ALL:
         raise ValueError("Specify permissions. See web help.")
-    if {"video", "studio", "clips", "online", "organize"} & rights and "library" not in rights:
-        raise ValueError("Include library to enable video, clips, studio, online or organize.")
+    if {"video", "studio", "clips", "online", "organize", "downloads"} & rights and "library" not in rights:
+        raise ValueError("Include library to enable video, clips, studio, online, downloads or organize.")
     return frozenset(rights)
 
 
@@ -236,6 +241,8 @@ def allowed(route, data, rights):
         return bool(needed and set(needed.split()) <= rights)
     if route in _LIBRARY:
         return "library" in rights
+    if route == "programme":
+        return "listen" in rights
     if route == "video-window":
         return "video" in rights
     return route in STUDIO_ROUTES and "studio" in rights
@@ -253,10 +260,22 @@ class Device:
     previous: str | None = None
     last_submit: float = -1.
     last_export: float = -10.
+    last_audio: float = -10.
+    last_art: float = -10.
+    timing_name: str = ""
+
+    def contact_age(self):
+        session = self.session
+        return max(0, int(session.clock() - session.last_contact)) if session else 0
+
+    def quiet(self):
+        return self.contact_age() >= 15
 
     def label(self):
         grants = "waiting for code" if self.rights is None else " ".join(sorted(self.rights)) or "view"
-        return f"{self.number} · {self.name} · {grants}"
+        timing = f" · timing {self.timing_name}" if self.timing_name else ""
+        contact = f" · no contact for {self.contact_age()}s" if self.quiet() else ""
+        return f"{self.number} · {self.name} · {grants}{timing}{contact}"
 
     def retire(self):
         session, self.session = self.session, None
@@ -278,10 +297,12 @@ class PublicSession:
         self.lock = threading.RLock()
         self.devices: dict[int, Device] = {}
         self.counter = self.cursor = 0
-        self.deadline = clock() + 4 * 3600
         self.origin = ""
+        self.health = live_rooms.RelayHealth()
+        self.failure = ""
         self.tunnel: Any = None
-        self.ready, self.done = threading.Event(), threading.Event()
+        self.done = threading.Event()
+        self.handle: Any = None
         self.playback: dict[str, Any] = {}
         self.rotate()
 
@@ -296,29 +317,13 @@ class PublicSession:
     def link(self):
         return f"{self.origin}/?view={self.view}&public=1#pair={self.invite}"
 
-    def _watch(self, pipe):
-        try:
-            for line in pipe:
-                match = _RELAY.search(re.sub(rb"\x1b\[[0-9;]*m", b"", line))
-                if match and not self.origin:
-                    self.origin = match[0].decode().lower()
-                    self.ready.set()
-        finally:
-            self.done.set()
-            self.ready.set()
-
-    def start(self, port):
-        tmole = shutil.which("tmole")
-        if not tmole:
-            raise ValueError("Install Tunnelmole on the host with npm install -g tunnelmole and restart Mariana.")
-        self.tunnel = live_rooms._spawn([tmole, str(port)], reader=True)
-        threading.Thread(target=self._watch, args=(self.tunnel.stdout,), daemon=True).start()
-        if not self.ready.wait(25) or not self.active() or not self.origin:
-            raise ValueError("Tunnelmole did not supply a working HTTPS invitation. Check the host connection.")
+    def start(self, handle):
+        self.handle = handle
+        live_rooms.PUBLIC_ROUTES.attach("web", self)
         return self.rotate()
 
     def active(self):
-        return not self.done.is_set() and self.clock() < self.deadline
+        return not self.done.is_set()
 
     def close(self):
         self.done.set()
@@ -326,7 +331,8 @@ class PublicSession:
             for device in self.devices.values():
                 device.retire()
             self.devices.clear()
-        live_rooms._kill(self.tunnel)
+        if self.tunnel is not None:
+            live_rooms.PUBLIC_ROUTES.detach("web", self)
 
     def _prune(self):
         for key, device in list(self.devices.items()):
@@ -336,8 +342,21 @@ class PublicSession:
 
     def badge(self):
         with self.lock:
-            paired = sum(d.session is not None for d in self.devices.values())
-            return f"WS public · {paired} connected · {len(self.devices) - paired} pending"
+            self._prune()
+            paired = [d for d in self.devices.values() if d.session is not None]
+            quiet = sum(d.quiet() for d in paired)
+            waiting = f" · {quiet} silent" if quiet else ""
+            warning = " · CHECK WEB LINK" if self.health.warning else ""
+            return f"WS public · {len(paired) - quiet} connected{waiting} · {len(self.devices) - len(paired)} pending{warning}"
+
+    def status(self):
+        remaining = int(self.expires - self.clock()) if self.invite else 0
+        invite = f"Invitation · {remaining}s left." if remaining > 0 else "Invitation inactive. Use web invite."
+        lines = [self.badge(), self.health.describe(), invite, "Approved devices keep access until disconnected, revoked or closed."]
+        if self.health.warning:
+            lines.append("Check live status if a room is open. If both links fail, stop both before restarting.")
+        lines.extend(device.label() for device in self.devices.values())
+        return "\n".join(lines)
 
     def terminal(self, line, write):
         from .web_session import terminal_control
@@ -351,9 +370,12 @@ class PublicSession:
                 self._prune()
                 if words in (["close"], ["stop"]):
                     self.done.set()
+                    write("Web session closed.")
                 elif words in (["status"], ["devices"]):
-                    write("\n".join([self.badge(), *(d.label() for d in self.devices.values())]))
+                    write(self.status())
                 elif words == ["invite"]:
+                    if self.tunnel:
+                        self.health.verify(self.origin, self.tunnel.ended, self.done)
                     write(self.rotate())
                 elif words == ["revoke", "all"]:
                     for device in self.devices.values():
@@ -362,10 +384,22 @@ class PublicSession:
                     self.invite = ""
                     write("Disconnected all devices. Use web invite for a new link.")
                 elif words and words[0] == "approve" and len(words) >= 2:
-                    rights = permissions(words[2:])
+                    fields = words[2:]
+                    timing_name = ""
+                    if len(fields) >= 2 and fields[-2] == "--timing":
+                        timing_name = fields[-1]
+                        fields = fields[:-2]
+                        if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,23}", timing_name):
+                            raise ValueError("Use a short timing name like phone or tablet.")
+                        if any(d.timing_name == timing_name for d in self.devices.values()):
+                            raise ValueError("Timing name is already in use. Pick another or revoke the old device.")
+                    rights = permissions(fields)
+                    if timing_name and "library" not in rights:
+                        raise ValueError("A saved timing profile requires library access.")
                     device = next((d for d in self.devices.values() if d.code and d.code == words[1]), None)
                     if device is None:
                         raise ValueError("No pending browser matches that code. Check web devices.")
+                    device.timing_name = timing_name
                     device.code, device.rights = "", rights
                     device.deadline = self.clock() + 60
                     write("Approved " + device.label())
@@ -422,14 +456,26 @@ class PublicSession:
 
     def _join(self, bearer, data, catalog):
         now = self.clock()
-        if data == {"waiting": True}:
+        reload_tab = data == {"reload": True}
+        if reload_tab or data == {"waiting": True}:
             for device in self.devices.values():
-                if not device.ticket or not secrets.compare_digest(device.ticket, bearer):
+                active = device.session
+                ticket = (active.reload_ticket if active else None) if reload_tab else device.ticket
+                if not ticket or not secrets.compare_digest(ticket, bearer):
                     continue
                 if device.rights is None:
                     return 200, {"pending": True}
-                session = self.configure()
-                status, response = session.request("pair", session.invite, {"library": "library" in device.rights}, catalog)
+                if reload_tab and active:
+                    session = active
+                    status, response = session.request("pair", bearer, data, catalog)
+                else:
+                    session = self.configure()
+                    session.host_managed = True
+                    session.output_granted = "listen" in device.rights
+                    session.picture_granted = "video" in device.rights
+                    if device.timing_name and "library" in device.rights:
+                        session.timing_name = device.timing_name
+                    status, response = session.request("pair", session.invite, {"library": "library" in device.rights}, catalog)
                 if status != 200:
                     return status, response
                 session.publish_playback(self.playback.copy())
@@ -484,7 +530,7 @@ class PublicSession:
                     missing = ", ".join(sorted(set(needed.split()) - rights))
                     return 403, {"error": f"Device {device.number} needs {missing}. Ask the host to update web permissions."}
                 return 403, {"error": "Outside this device’s permissions. Manage host-only actions on the computer."}
-            if route in {"control", "command"}:
+            if route in {"control", "command", "lyric-timing"}:
                 now = self.clock()
                 if now - device.last_submit < .08:
                     return 429, {"error": "Wait a moment before the next command."}
@@ -492,6 +538,14 @@ class PublicSession:
                     if now - device.last_export < 5:
                         return 429, {"error": "Wait five seconds between clip exports."}
                     device.last_export = now
+                if route == "control" and data.get("action") in {"download-art", "download-audio"}:
+                    last = device.last_audio if data["action"] == "download-audio" else device.last_art
+                    if now - last < 5:
+                        return 429, {"error": "Wait five seconds before repeating this download."}
+                    if data["action"] == "download-audio":
+                        device.last_audio = now
+                    else:
+                        device.last_art = now
                 device.last_submit = now
             if route == "command":
                 data = {**data, "remember": False}
@@ -514,10 +568,9 @@ class PublicSession:
             state = reply[1]
             if "studio" not in rights:
                 state["studio"] = False
-            state["session"]["expirySeconds"] = max(0, int(self.deadline - self.clock()))
             if "library" not in rights:
                 state["playback"] = {k: v for k, v in state["playback"].items()
-                                     if k not in {"chapter_markers", "library_index", "cover_key", "advisories", "region"}}
+                                     if k not in {"chapter_markers", "library_index", "cover_key", "cover_state", "audio_downloadable", "advisories", "region"}}
             if "favorites" not in rights:
                 state["playback"] = {k: v for k, v in state["playback"].items() if k != "favorite"}
             if state.get("job"):

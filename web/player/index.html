@@ -69,6 +69,7 @@
 <div class="picture-controls">
 <label>Picture filter <select id="local-picture-filter"></select></label>
 <label hidden>Threshold <input id="local-picture-threshold" type="range" min="0" max="100" step="1" value="50"></label>
+<button id="local-pip" type="button">PiP</button>
 <button id="local-picture-fullscreen" type="button">Fullscreen</button>
 </div>
 <p id="local-picture-notice" role="status"></p>
@@ -204,11 +205,13 @@
 <div class="controls"><label>Effect preset <select id="fx-preset"></select></label>
 <button type="button" id="fx-replace">Apply preset</button><button type="button" id="fx-add">Add layer</button>
 <button type="button" id="fx-mic">Toggle headphone mic monitor</button></div>
+<button type="button" id="fx-undo" disabled>Undo layer edit</button>
 <ol id="fx-layers" aria-label="Effect layers in playback order"></ol>
 <details id="fx-pulse"><summary>Pulse · Time and volume banks</summary>
 <p>Pulse runs after the effects rack for local files. Choose pads, then enable Pulse to hear them.</p>
 <div id="fx-pulse-panel"></div></details>
-<div class="controls"><label>Rack name <input id="fx-rack-name" maxlength="40" autocomplete="off"></label>
+<div class="msd" id="fx-rack-library"></div>
+<div class="controls" id="fx-basic-racks"><label>Rack name <input id="fx-rack-name" maxlength="40" autocomplete="off"></label>
 <button type="button" id="fx-save">Save rack</button><button type="button" id="fx-load">Load rack</button></div>
 <p id="fx-note" role="status">Local file FX: dry · microphone: off</p>
 <p>FX meter (1.00 = full scale) · <span id="fx-level">No active local signal</span></p>
@@ -325,7 +328,7 @@
 <a id="voice-external" class="button" target="_blank" rel="noopener noreferrer" hidden>Join in browser</a>
 <button id="voice-leave" type="button" hidden>Leave embedded call</button>
 <p id="voice-status" role="status"></p><div id="voice-frame"></div></details></section>
-<section data-flow-area="settings" class="appearance"><h2 id="appearance-title">Appearance</h2><label>Theme <select id="theme"></select></label><details><summary>Customize colors</summary><div id="colors" class="colors"></div><button id="reset">Restore preset colors</button></details></section>
+<section data-flow-area="settings" class="appearance"><h2 id="appearance-title">Appearance</h2><div id="regional-theme"></div><label>Theme <select id="theme"></select></label><details><summary>Customize colors</summary><div id="colors" class="colors"></div><button id="reset">Restore preset colors</button></details></section>
 <section data-flow-area="settings" aria-labelledby="native-link-title"><details><summary id="native-link-title">Connect to the native Mariana player</summary>
 <p>For the full command catalog and your computer’s audio output, type <code>web session flow</code> in the Mariana terminal on this computer. Open its invitation or paste it here.</p>
 <form id="native-invitation"><label>Private invitation <input id="native-invitation-url" type="password" required maxlength="200" autocomplete="off"></label>

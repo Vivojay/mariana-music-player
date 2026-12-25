@@ -1341,3 +1341,69 @@ test('Firefox-only hosts require explicit consent and hide unsupported Edge',asy
     assert.equal(consent.checked,false)
   } finally {close()}
 })
+
+test('rack management in both desks protects deletes and targets the selected layer',async()=>{
+  const box=vm.createContext({document:{createElement:tag=>new Element(tag)},setTimeout,clearTimeout})
+  vm.runInContext(source,box)
+  const fx={groups:{Effects:['choir']},layers:[{name:'dry',values:{}},{name:'choir',values:{}}],
+    controls:{},choices:{},units:{},racks:{saved:[{name:'night',layers:['room','choir']}],removed:['old'],undo:true}}
+  for(const paired of [false,true]){
+    const root=new Element('section'), sent=[]
+    const dispose=box.MarianaStudioDesk(root,async()=>fx,cmd=>sent.push(cmd),paired)
+    const click=async name=>{root.get(name).onclick();await next()}
+    await next()
+    await click('2 · choir')
+    await click('Replace layer')
+    await click('Duplicate')
+    await click('Undo edit')
+    assert.deepEqual(sent,['fx replace 2 choir','fx duplicate 2','fx undo'])
+    assert.ok(root.get('room → choir'))
+    await click('Delete rack')
+    assert.equal(sent.length,3)
+    await click('Cancel')
+    await click('Delete rack')
+    await click('Confirm delete')
+    assert.equal(sent.at(-1),'fx delete night confirm')
+    await click('Update rack')
+    await click('Confirm update')
+    assert.equal(sent.at(-1),'fx update night')
+    await click('Restore')
+    assert.equal(sent.at(-1),'fx restore old')
+    const input=root.get('New rack name')
+    input.value='Train Ride'
+    await click('Save as new')
+    await click('Rename')
+    await click('Make a copy')
+    assert.deepEqual(sent.slice(-3),['fx create train-ride','fx rename night train-ride','fx copy night train-ride'])
+    dispose()
+  }
+  const root=new Element('section')
+  const dispose=box.MarianaStudioDesk(root,async()=>({...fx,canManageRacks:false}),()=>{},true)
+  await next()
+  assert.ok(root.get('Load rack'))
+  assert.equal(root.get('Delete rack'),undefined)
+  assert.equal(root.get('Save as new'),undefined)
+  dispose()
+})
+
+test('playback and rack icons expose labels and change shape without rebuilding on each poll',()=>{
+  const box=vm.createContext({})
+  vm.runInContext(source,box)
+  const doc={createElementNS:(_,name)=>({...new Element(name),localName:name,
+    append:Element.prototype.append,setAttribute:Element.prototype.setAttribute})}
+  const target=new Element('button')
+  target.ownerDocument=doc
+  target.getAttribute=k=>target.attrs[k]
+  target.replaceChildren=svg=>{target.firstElementChild=svg}
+  for(const [key,label] of [['play','Play'],['pause','Pause'],['screen','Full screen'],
+      ['muted','Unmute'],['copy','Duplicate'],['delete','Delete rack'],['back','Back ten seconds']]){
+    box.MarianaGlyph(target,key,label)
+    const svg=target.firstElementChild
+    assert.equal(svg.localName,'svg')
+    assert.ok(svg.children[0].attrs.d.length>6)
+    assert.equal(target.getAttribute('aria-label'),label)
+    assert.equal(target.title,label)
+    box.MarianaGlyph(target,key,label)
+    assert.equal(target.firstElementChild,svg)
+  }
+})

@@ -139,6 +139,54 @@ class Discovery(unittest.TestCase):
         self.assertTrue(history.clear())
         self.assertFalse(second.suggestions("f aft", 5))
 
+    def test_repeated_queries_with_flags_and_quotes(self):
+        history = SessionHistory(self.root / "recall.db")
+
+        def offered(line):
+            return [item.apply(line)[0] for item in history.suggestions(line, len(line))]
+
+        history.append_string('find "Simar Drive" --sort rating --desc 5')
+        self.assertFalse(offered("f ima"))
+        history.append_string("f Simar --sort rating --order asc 15")
+        history.append_string("lf --fuzzy Simar --sort artist")
+        self.assertEqual(offered("f ima"), ["f Simar"])
+        self.assertEqual(offered("f simra"), ["f Simar"])
+        self.assertEqual(offered("find --sort rating --desc ima"), ["find --sort rating --desc Simar"])
+        self.assertEqual(offered("f radio simra"), ["f radio Simar"])
+        for query in ("f rat", "f sor", "f des", "f 15", "f --sort art", "f --in queue ima",
+                      "f --regex ima", "f --private ima", "f --exact --fuzzy ima"):
+            self.assertFalse(offered(query), query)
+        for _ in range(2):
+            for line in ('f "token Hollow"', "f --in playlist Hollow other", "f --regex Hollow",
+                         "f --other Hollow", 'f "Hollow', "f --sort Hollow track", "f foo@Hollow",
+                         'f "Hollow --sort rating"', "artist search --sort Hollow"):
+                history.append_string(line)
+            history.append_string('/ys "Night Drive" 15')
+        self.assertFalse(offered("f hol"))
+        self.assertIn("f Night Drive", offered("f nig"))
+        self.assertNotIn("f Night Drive 15", offered("f nig"))
+        self.assertNotIn("f Night Night Drive", offered("f Night dri"))
+        self.assertFalse(SessionHistory(history.path).suggestions("f ima", 5))
+
+    def test_local_completion_requires_explicit_saved_search_access(self):
+        with patch("mariana.paths._runtime_paths", self.paths):
+            history = SessionHistory()
+            history.manage("searches")
+            history.append_string("f Simar --desc")
+            history.append_string("find --exact Simar")
+            history.append_string('f "secret Hidden"')
+            self.assertNotIn('f "secret Hidden"', SessionHistory().get_strings())
+            self.assertFalse(api.complete("f ima"))
+            self.assertEqual([row["line"] for row in api.complete("f ima", history=True)], ["f Simar"])
+            self.assertEqual(Worker().execute("complete --history f simra")["output"], "f Simar")
+            with patch("mariana.focus_mode.FocusStateStore.load", return_value=SimpleNamespace(active=True)):
+                self.assertFalse(_respond(Worker(), "complete --history f ima")["ok"])
+            with patch.dict(os.environ, {"MARIANA_DATA_DIR": str(self.root), "MARIANA_PROFILE": ""}):
+                os.environ.pop("MARIANA_WORKSPACE", None)
+                self.assertEqual(api.execute("complete --history f ima")["output"], "f Simar")
+            self.assertTrue(history.clear())
+            self.assertFalse(api.complete("f ima", history=True))
+
     def test_periods_and_consent(self):
         before = datetime(2026, 12, 21, 5, 59).timestamp()
         for job in ("daily", "weekly"):

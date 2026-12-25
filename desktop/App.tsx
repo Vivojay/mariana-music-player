@@ -135,6 +135,16 @@ function formatRemaining(value: unknown): string {
 export default function App() {
   const [palette, setPalette] = useState(readSelection)
   const themeName = palette.name
+  const [holiday, setHoliday] = useState(() => localStorage.getItem('mariana.decorations') || 'auto')
+  const [occasion, setOccasion] = useState('')
+  useEffect(() => {
+    const value = holiday === 'off' ? '' : holiday === 'vacation' ? 'vacation' : occasion
+    document.documentElement.dataset.occasion = value
+    try {
+      localStorage.setItem('mariana.occasion', value)
+      localStorage.setItem('mariana.decorations', holiday)
+    } catch { /* Theme remains local to this window. */ }
+  }, [holiday, occasion])
   const [fontSize, setFontSize] = useState(() => {
     const stored = Number(localStorage.getItem('mariana.fontSize') || 14)
     return Number.isFinite(stored) ? Math.max(10, Math.min(24, stored)) : 14
@@ -303,6 +313,9 @@ export default function App() {
       if (!artworkEventReceived) setHomeArtwork(projectArtworkStatus(snapshot.artwork))
     })
     const backend = window.mariana.backend.onEvent((event: BackendEvent) => {
+      if ((event.event === 'ready' || event.event === 'theme') && typeof event.payload.occasion === 'string') {
+        setOccasion(event.payload.occasion)
+      }
       if (event.event === 'starting') {
         lifecycleEventReceived = true
         homepageEventReceived = true
@@ -972,6 +985,11 @@ export default function App() {
           }}>
             {Object.entries(themes).map(([id, value]) => <option key={id} value={id}>{value.name}</option>)}
           </select></label>
+          <label className="theme-select"><select aria-label="Occasion decorations" value={holiday}
+            onChange={event => setHoliday(event.target.value)}>
+            <option value="auto">Local holidays</option><option value="vacation">Vacation</option>
+            <option value="off">No decorations</option>
+          </select></label>
           <PaletteEditor key={themeName} theme={theme} onSave={(key, color) => void applyTheme(['color', key, color])}
             onReset={() => void applyTheme(['reset'])} />
           <button aria-expanded={strudelOpen} onClick={() => {
@@ -1134,13 +1152,16 @@ export default function App() {
               </button>
             )}
           </div>
-          <div className="dock-readings" role="group" aria-label="Player status">
+          <details className="player-diagnostics">
+            <summary>Player status{broadcastStatus.error ? ' · Check cast' : ''}</summary>
+            <div className="dock-readings" role="group" aria-label="Player status">
             <span title="Terminal connection"><i data-state={backendState} aria-hidden="true" />PTY {backendState} · {window.mariana.platform}</span>
             <span title="Program loudness normalization">RG {Number(loudnessStatus.replaygain_db || 0).toFixed(1)} dB{loudnessStatus.live_leveling ? ' · live' : ''}</span>
             <span title={String(broadcastStatus.error || 'Icecast source status')}>Cast {String(broadcastStatus.state || 'idle')}{broadcastStatus.codec ? ' · ' + String(broadcastStatus.codec) : ''}{broadcastStatus.reconnects ? ' · ↻' + String(broadcastStatus.reconnects) : ''}</span>
             <span>Station {String(stationStatus.state || 'stopped')}</span>
             <span aria-live="polite">Update {update.state === 'downloading' ? Math.round(update.percent || 0) + '%' : update.state}</span>
-          </div>
+            </div>
+          </details>
           {chapterLabel && <span className="chapter-status" title={chapterLabel}>{trimDisplayCells(chapterLabel, 64)}</span>}
           {desktopNotice && <span role="status" className="dock-notice" title={desktopNotice}>{desktopNotice}</span>}
         </div>

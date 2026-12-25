@@ -34,3 +34,74 @@ body .listening-lyrics p:first-of-type { color:inherit; font-size:clamp(19px, 3.
   .listening-lyrics p span span { color:CanvasText; background:none; }
   .listening-lyrics .lyric-now { text-decoration-color:Highlight; }
 }
+
+body:has(#native-workspace) .listening-lyrics {
+  bottom:min(22dvh, calc(var(--paired-dock, 4rem) + .75rem)); max-height:min(72dvh,calc(100dvh - 6rem));
+  background:linear-gradient(var(--panel),var(--panel)),var(--background);
+  overscroll-behavior:contain; padding:0 1rem 1rem; margin:0;
+}
+body:has(#native-workspace) .listening-lyrics header {
+  position:sticky; top:0; padding-block:.6rem;
+  background:linear-gradient(var(--panel),var(--panel)),var(--background); z-index:1;
+}
+.listening-lyrics .lyric-timing {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); align-items:center;
+  gap:.45rem; margin-top:.7rem; padding:.65rem; background:var(--background); border-radius:.8rem;
+}
+.listening-lyrics .lyric-timing output { grid-column:1/-1; text-align:center; font-variant-numeric:tabular-nums; }
+.listening-lyrics .lyric-timing .lyric-follow { grid-column:1/-1; }
+.listening-lyrics .lyric-timing button { margin:0; padding:.25rem; min-height:44px; touch-action:manipulation; }
+body:has(#native-workspace) .listening-lyrics button { min-height:44px; overflow-wrap:anywhere; max-width:100%; }
+
+@media (max-width:39rem) {
+  body:has(#native-workspace) .listening-lyrics { right:8px; width:calc(100vw - 16px); }
+}
+
+.listening-lyrics .lyric-timing output { white-space:pre-line; line-height:1.55; font-size:.92rem; }
+.listening-lyrics .lyric-timing > :is(small,details) { grid-column:1/-1; min-width:0; margin:0; }
+.listening-lyrics .lyric-timing > small:empty { display:none; }
+.listening-lyrics .lyric-timing summary { cursor:pointer; padding:.65rem .2rem; font-weight:650; }
+.listening-lyrics .lyric-timing details[open] {
+  display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:.35rem; align-items:center;
+}
+.listening-lyrics .lyric-timing :is(summary,details small) { grid-column:1/-1; }
+.listening-lyrics .lyric-timing details button { padding-inline:.55rem; }
+.listening-lyrics .lyric-timing details input {
+  box-sizing:border-box; min-height:44px; width:100%; min-width:0; padding:.35rem; margin:0;
+  font-size:16px; color:inherit; border:1px solid var(--border,#83818a); border-radius:.5rem; background:var(--panel,#292735);
+}
+
+/* Keep the current line and the close button visible without opening the tools. */
+.listening-lyrics > p:first-of-type { margin:.85rem 0 .45rem; line-height:1.24; letter-spacing:-.015em; }
+.listening-lyrics > p + p { margin:.35rem 0 .85rem; line-height:1.4; }
+.listening-lyrics > :is(p,small):empty { display:none; }
+.listening-lyrics > small { font-size:.82rem; overflow-wrap:anywhere; }
+.listening-lyrics .lyric-modes:not([hidden]) { display:flex; gap:.25rem; flex-wrap:wrap; margin-block:.65rem; }
+.listening-lyrics .lyric-modes button { flex:1 1 auto; margin:0; }
+.listening-lyrics > details {
+  border:0; border-top:1px solid var(--border,#454f65); padding:0; margin:0;
+  border-radius:0; color:inherit; background:none; min-width:0;
+}
+.listening-lyrics > details > summary {
+  cursor:pointer; padding:.85rem .1rem; min-height:44px; box-sizing:border-box;
+  font-size:.91rem; font-weight:600; line-height:1.4; overflow-wrap:anywhere; font-variant-numeric:tabular-nums;
+}
+.listening-lyrics summary:focus-visible { outline:2px solid var(--accent,#74daff); outline-offset:-2px; }
+.listening-lyrics .lyric-options { display:grid; gap:.45rem; padding-bottom:.7rem; }
+.listening-lyrics .lyric-options button { text-align:start; margin:0; }
+.listening-lyrics .lyric-timing { margin:0 0 .7rem; }
+.listening-lyrics .lyric-timing details[open] > small { margin:.5rem 0 .15rem; }
+.listening-lyrics .lyric-timing details[open] > input { grid-column:1/-1; }
+.listening-lyrics .lyric-timing details[open] { grid-template-columns:repeat(2,minmax(0,1fr)); }
+body:has(#native-workspace) .listening-lyrics header {
+  background:var(--background,#151822); margin-inline:-1rem; padding-inline:1rem;
+}
+@media (max-width:39rem),(max-height:32rem) {
+  body:has(#native-workspace) .listening-lyrics {
+    max-height:calc(100dvh - env(safe-area-inset-top,0px) - env(safe-area-inset-bottom,0px) - 2rem);
+    bottom:calc(.75rem + env(safe-area-inset-bottom,0px)); padding-bottom:.55rem;
+    border-radius:18px; scrollbar-gutter:stable;
+  }
+  .listening-lyrics .lyric-timing { font-size:.88rem; padding:.45rem; gap:.35rem; }
+  .listening-lyrics .lyric-timing button { font-size:.9rem; }
+}

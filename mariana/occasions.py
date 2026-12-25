@@ -80,6 +80,14 @@ class Occasion:
 
 
 INTERNATIONAL_OCCASIONS = (
+    Occasion("New Year's Eve", "Counting down together", 12, 31, priority=100),
+    Occasion("International Day of Education", "Celebrating lifelong learning", 1, 24),
+    Occasion("World Poetry Day", "Celebrating poets and lyricists", 3, 21),
+    Occasion("Earth Day", "Celebrating our shared planet", 4, 22),
+    Occasion("World Book Day", "Celebrating authors and listeners", 4, 23),
+    Occasion("World Environment Day", "Caring for our environment", 6, 5, priority=65),
+    Occasion("International Youth Day", "Celebrating young voices", 8, 12),
+    Occasion("World Teachers' Day", "Celebrating teachers", 10, 5),
     Occasion("New Year", "Wishing you a joyful year of listening and discovery", 1, 1, priority=100),
     Occasion("World Radio Day", "Celebrating radio's power to connect cultures", 2, 13),
     Occasion("International Women's Day", "Celebrating women shaping music, art, and culture", 3, 8),
@@ -308,3 +316,117 @@ def occasion_greeting(
         for item in matches
     )
     return greeting, matches, country
+
+
+def visual_occasion(settings, *, current=None) -> str:
+    """Share a palette family only, never a location or the regional holiday name."""
+    config = settings.get("banner")
+    options = config if isinstance(config, dict) else {}
+    if not options.get("occasion greetings", True):
+        return ""
+    try:
+        _, matches, country = occasion_greeting(current=current, country_setting=options.get("country", "auto"),
+                                           subdivision=options.get("subdivision"))
+    except (ValueError, ImportError):
+        return ""
+    if not matches:
+        return ""
+    return palette_name(visual_names(matches, country))
+
+
+def visual_names(matches, country):
+    # A CLI reference-calendar greeting need not decorate an unrelated viewer.
+    regions = {
+        "Western Christian": {"US", "CA", "GB", "IE", "AU", "NZ", "DE", "FR", "ES", "IT", "PT", "BR",
+                              "ZA", "PH", "MX", "AR", "AT", "BE", "CH", "NL", "SE", "DK", "FI", "NO", "PL"},
+        "IN": {"IN", "NP", "MU", "FJ", "TT", "GY", "SG", "MY"},
+        "CN": {"CN", "SG", "HK", "MO", "TW"},
+        "SA": {"SA", "AE", "BH", "OM", "QA", "KW"},
+    }
+    return list(dict.fromkeys(item.name for item in matches
+                              if not item.international or not item.calendar or country in regions.get(item.calendar, set())))
+
+
+def palette_name(labels):
+    if not labels:
+        return ""
+    names = " ".join(labels).casefold()
+    if "christmas" in names:
+        return "winter"
+    if "diwali" in names or "new year" in names or "deepavali" in names:
+        return "lights"
+    if re.search(r"\bholi\b", names) or "pride" in names:
+        return "colour"
+    if "eid" in names or "easter" in names:
+        return "spring"
+    return "festival"
+
+
+@lru_cache(maxsize=256)
+def _visual_day(today, country, subdivision):
+    matches = current_occasions(today, country=country, subdivision=subdivision)
+    labels = visual_names(matches, country)
+    return palette_name(labels), labels[:3]
+
+
+def device_calendar(query, headers):
+    """Use a relay's coarse country hint for decoration only. Ignore forwarded addresses."""
+    match = re.fullmatch(r"day=([0-9-]{10})&auto=([01])&region=([A-Z]{0,2})(?:-([A-Z0-9]{1,4}))?", query)
+    if not match:
+        return {}
+    try:
+        day = date.fromisoformat(match[1])
+    except ValueError:
+        return {}
+    if abs((day - date.today()).days) > 2:
+        return {}
+    code, area = match[3] or None, match[4]
+    origin = "device" if match[2] == "1" else "chosen"
+    if origin == "device":
+        for key in ("CF-IPCountry", "CloudFront-Viewer-Country", "X-Vercel-IP-Country"):
+            value = str(headers.get(key, "")).strip().upper()
+            if COUNTRY_CODE.fullmatch(value) and value not in {"XX", "ZZ"}:
+                code, area, origin = value, None, "network"
+                break
+    full = False
+    if code:
+        try:
+            validate_region(code, area)
+            full = True
+        except (ImportError, ValueError, KeyError, NotImplementedError):
+            area = None
+    theme, names = _visual_day(day, code, area)
+    return {"theme": theme, "names": names, "region": code or "", "origin": origin, "calendar": full}
+
+
+def portable_calendar(start_year: int) -> dict:
+    """Bundle two years of observances for builds that run without the host."""
+    available = {key for item in COUNTRY_OCCASIONS for key in item.countries}
+    with suppress(ImportError):
+        import holidays
+
+        available.update(holidays.list_supported_countries())
+    entries = {}
+    for year in (start_year, start_year + 1):
+        movable = ()
+        with suppress(ImportError, ValueError, KeyError, NotImplementedError):
+            movable = _international_movable(year)
+        for code in ["", *sorted(available)]:
+            events = [item for item in (*INTERNATIONAL_OCCASIONS, *COUNTRY_OCCASIONS)
+                      if (item.international and not code) or code in item.countries]
+            if code:
+                with suppress(ImportError, ValueError, KeyError, NotImplementedError):
+                    events.extend(_calendar(code, None, year))
+                for item in movable:
+                    if (visual_names([item], code)
+                            and not any(event.name.startswith(item.name.split(" (")[0]) for event in events)):
+                        events.append(item)
+            region = entries.setdefault(code, {})
+            for item in events:
+                start = date(item.year or year, item.month, item.day)
+                for offset in range(item.duration_days):
+                    names = region.setdefault((start + timedelta(days=offset)).isoformat(), [])
+                    if item.name not in names:
+                        names.append(item.name)
+    return {code: {day: [palette_name(names), names[:3]] for day, names in days.items()}
+            for code, days in entries.items()}

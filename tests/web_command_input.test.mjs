@@ -120,3 +120,72 @@ test('approved paired recall is held in memory and can be revoked',async()=>{
   assert(!(await input.emit('keydown',{key:'ArrowUp'})).prevented);
   assert.equal(db.getItem(undefined),undefined);
 });
+
+test('flagged and quoted searches contribute terms, preserving the current switches',async()=>{
+  const db=storage(), first=setup(()=>[],db,'reader');
+  first.api.manage('searches');
+  first.api.remember('f "Simar Drive" --sort rating --desc 5');
+  first.input.value='f ima';
+  assert.equal((await first.api.refresh()).length,0);
+  first.api.remember('find --sort rating --order asc Simar 15');
+  assert.equal((await first.api.refresh())[0].value,'Simar');
+  const {input,api}=setup(()=>[],db,'reader');
+  input.value='f --sort rating --desc simra';
+  const edits=await api.refresh();
+  assert.equal(edits.length,1);
+  await input.emit('keydown',{key:'Tab'});
+  assert.equal(input.value,'f --sort rating --desc Simar');
+  input.value='f radio ima';
+  input.selectionStart=input.value.length;
+  await input.emit('input');
+  await api.refresh();
+  await input.emit('keydown',{key:'Tab'});
+  assert.equal(input.value,'f radio Simar');
+  for(const line of ['f --sort art','f sor','f rat','f desc','f 15','f --in queue ima','f --exact --fuzzy ima']){
+    input.value=line;input.selectionStart=line.length;
+    assert.equal((await api.refresh()).length,0,line);
+  }
+  api.manage('clear');
+  input.value='f ima';input.selectionStart=input.value.length;
+  assert.equal((await api.refresh()).length,0);
+  const fresh=setup(()=>[],db,'reader');
+  fresh.input.value='f ima';
+  assert.equal((await fresh.api.refresh()).length,0);
+});
+
+test('search history ignores sensitive, scoped, malformed and unknown inputs',async()=>{
+  const {input,api}=setup(()=>[]);
+  for(let i=0;i<2;i++){
+    for(const line of ['f "token Hollow"','f --in playlist Hollow track','f --other Hollow','f "Hollow',
+      'f --regex Hollow','f --sort Hollow track','f foo@Hollow','f "Hollow --sort rating"','artist search --sort Hollow']){
+      api.remember(line);
+    }
+    api.remember('/ys "Night Drive" 15');
+  }
+  input.value='f hol';
+  assert.equal((await api.refresh()).length,0);
+  input.value='f nig';
+  const rows=await api.refresh();
+  assert.ok(rows.some(row=>row.value==='Night Drive'));
+  assert.ok(!rows.some(row=>row.value.includes('15')));
+  input.value='f Night dri';
+  const choices=await api.refresh();
+  assert.ok(choices.every(row=>input.value.slice(0,row.start)+row.value!=='f Night Night Drive'));
+});
+
+test('search counts follow the retained entry across filtering and eviction',async()=>{
+  const db=storage();
+  db.setItem('reader', JSON.stringify({mode:'searches', lines:['f --token private','f Echo --desc'],counts:[9,1]}));
+  const {input,api}=setup(()=>[],db,'reader');
+  input.value='f ech';
+  assert.equal((await api.refresh()).length,0);
+  api.remember('f Echo --desc');
+  assert.equal((await api.refresh())[0].value,'Echo');
+  const second=setup(()=>[],db,'reader');
+  second.input.value='f ech';
+  assert.equal((await second.api.refresh())[0].value,'Echo');
+  second.api.manage('on');
+  assert.equal((await second.api.refresh()).length,0);
+  for(let i=0;i<100;i++)api.remember('play '+(i+1));
+  assert.equal((await api.refresh()).length,0);
+});

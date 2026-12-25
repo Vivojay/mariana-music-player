@@ -11,6 +11,7 @@ import uuid
 from pathlib import Path
 
 from mariana.paths import runtime_paths
+from mariana.relay_setup import offer as offer_relay
 from mariana.setup import SetupStateError, SetupStateStore
 from mariana.tool_setup import ToolSetupError, setup_media_tools
 
@@ -177,6 +178,7 @@ def fbs(about, store: SetupStateStore | None = None):
                         if not _answer("Return to media tool choices now? (y/n): "):
                             store.fail("tools", error)
                             return True
+                offer_relay(onboarding=True, ask=input)
                 state = store.complete_step("tools")
 
             state = store.begin("library")

@@ -66,7 +66,7 @@ def _picture_sample(status, cache, sampled_at):
         if not match or int(match.group(1)) > 65535:
             sample["message"] = _UNAVAILABLE
             return sample
-        duration = status.get("online_duration_seconds")
+        duration = status.get("source_duration_seconds") or status.get("online_duration_seconds")
         if isinstance(duration, (float, int)) and math.isfinite(duration) and duration > 0:
             sample["online_duration_seconds"] = duration
     else:
@@ -113,6 +113,7 @@ class CliVideoWindow:
         self._lock = threading.Lock()
         self._window = None
         self._last_error = None
+        self.compact = False
         self._detector = (0, None)
         self._detector_state = "off"
 
@@ -239,6 +240,8 @@ class CliVideoWindow:
                     sample = _picture_sample(status, self.cache, time.monotonic())
                     with self._lock:
                         version, model = self._detector
+                    if self.compact:
+                        sample["compact"] = True
                     sample["detector"] = {"version": version, "path": model}
                     if window.stop.is_set() or not self.allowed():
                         break
