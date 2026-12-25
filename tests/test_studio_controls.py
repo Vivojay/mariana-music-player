@@ -5,7 +5,7 @@ import sqlite3
 import threading
 from contextlib import closing
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -58,16 +58,18 @@ def test_video_window_owned_and_bound(tmp_path):
             cache.read_window(tmp_path / "other")
         media = object()
         current = SimpleNamespace(media=media, session_id="first")
-        picture = object.__new__(paired_picture.Presentation)
-        picture.occurrence = "first"
-        picture.media = media
-        picture.busy = threading.Lock()
-        picture.player = SimpleNamespace(
-            snapshot=lambda: current, close=lambda: None, read_window=lambda _: cache.read_window(file),
-            status=lambda: {"handle": file.stem, "position_seconds": 25, "window_start_seconds": 20,
-                            "playing": True, "playback_rate": 1.0, "resource": "private", "state": "ready"})
-        session.picture = picture
-        view = session.request("video-window", token, {}, [])[1]
+        with patch.object(paired_picture, "LocalVideo") as local:
+            session.picture = paired_picture.Presentation(tmp_path / "picture", lambda: current, None, media)
+        player = local.return_value
+        player.snapshot.return_value = current
+        player.read_window.side_effect = lambda _: cache.read_window(file)
+        player.status.return_value = {
+            "handle": file.stem, "position_seconds": 25, "window_start_seconds": 20,
+            "playing": True, "playback_rate": 1.0, "resource": "private", "state": "ready",
+        }
+        code, view = session.request("video-window", token, {}, [])
+        assert code == 200 and view["state"] == "ready"
+        assert (view["sync"], view["delayMs"]) == ("host", 0)
         assert "private" not in str(view) and file.stem not in str(view)
         query = {"ticket": view["ticket"]}
         assert session.request("video-window", token, query, []) == (200, b"silent-test", "video/mp4")
@@ -76,6 +78,7 @@ def test_video_window_owned_and_bound(tmp_path):
         assert session.request("video-window", token, query, [])[0] == 409
         session.review()
         assert session.picture is None and session.request("video-window", token, {}, [])[0] == 403
+        player.read_window.assert_called_once_with(file.stem)
     finally:
         cache.close()
 

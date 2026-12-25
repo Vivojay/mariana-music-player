@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,7 +8,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 import main
-from mariana import output_devices
+from mariana import occasions, output_devices
 from mariana.media_removal import RemovalTarget
 from mariana.models import (
     MediaChapter,
@@ -906,6 +907,10 @@ def test_banner_version_and_audio_initialization(monkeypatch, tmp_path, capsys):
 def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_path):
     safety = {}
     events = []
+    day = date(2026, 12, 25)
+    monkeypatch.setattr(main, "visual_occasion", lambda settings: occasions.visual_occasion(settings, current=day))
+    monkeypatch.setattr(main, "desktop_verse", lambda settings: occasions.desktop_verse(settings, current=day))
+    monkeypatch.setattr(main, "SCHEDULE", SimpleNamespace(start=lambda: None, enabled=lambda: True))
     startup_sound = tmp_path / "startup.mp3"
     startup_sound.write_bytes(b"audio")
     desktop = SimpleNamespace(
@@ -918,7 +923,7 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
     monkeypatch.setattr(
         main,
         "SETTINGS",
-        {"appearance": {"terminal theme": "aurora"}, "desktop": {"close button": "quit"}},
+        {"appearance": {"terminal theme": "aurora"}, "desktop": {"close button": "quit"}, "banner": {"country": "IN"}},
     )
     monkeypatch.setattr(main, "initialize_audio_output", lambda: events.append("audio"))
     monkeypatch.setattr(main, "LIBRARY_SERVICE", SimpleNamespace(
@@ -970,6 +975,12 @@ def test_run_reports_every_update_safety_reason_and_first_boot(monkeypatch, tmp_
             "version": main.__version__,
             "theme": "aurora",
             "theme_colors": {},
+            "occasion": "winter",
+            "verse": {
+                "label": "Christmas",
+                "line": "The minstrels played their Christmas tune",
+                "poet": "William Wordsworth",
+            },
             "close_button_behavior": "quit",
         },
     ) in events

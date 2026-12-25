@@ -73,6 +73,22 @@ class MonitorAndRenderer(StudioFixture):
         with self.assertRaisesRegex(ValueError, "Invalid rack"):
             self.fx.command(["load", "rack"])
 
+    def test_rack_size_boundary_and_missing_file_preserve_active_effects(self):
+        self.fx.directory.mkdir()
+        path = self.fx.directory / "rack.json"
+        payload = b'{"gain": -9}'.ljust(512 * 1024, b" ")
+        path.write_bytes(payload)
+        self.assertIn("gain -9", self.fx.command(["load", "rack"]))
+        active = self.audio.monitor_effect
+        self.assertIsNotNone(active)
+        path.write_bytes(payload + b" ")
+        with self.assertRaisesRegex(ValueError, "Invalid rack.*512 KiB"):
+            self.fx.command(["load", "rack"])
+        self.assertEqual(self.fx.rack_index()["saved"], [])
+        with self.assertRaisesRegex(ValueError, "Rack unavailable"):
+            self.fx.command(["load", "missing"])
+        self.assertIs(self.audio.monitor_effect, active)
+
     def test_failed_microphone_start_closes_only_an_opened_stream(self):
         stream = Mock()
         stream.start.side_effect = OSError()

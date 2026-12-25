@@ -22,6 +22,8 @@ from .effects import LIMITS, MAX_LAYERS, PRESETS, EffectChain, EffectLayer, Rack
 from .fx_presets import CONTROLS, NOTES, PRESET_GROUPS, control_description, control_value
 from .pulse_rack import PulseRack
 
+MAX_RACK_BYTES = 512 * 1024
+
 
 def _make(layers, rate):
     chain = EffectChain(layers, rate)
@@ -157,9 +159,13 @@ class EffectStudio:
         return name
 
     def _read_rack(self, path, name):
-        if path.is_symlink() or not path.is_file() or path.stat().st_size > 524288:
+        if path.is_symlink() or not path.is_file():
             raise ValueError("Rack unavailable.")
-        saved = json.loads(path.read_text(encoding="utf-8"))
+        with path.open("rb") as stream:
+            payload = stream.read(MAX_RACK_BYTES + 1)
+        if len(payload) > MAX_RACK_BYTES:
+            raise ValueError("Invalid rack file. Maximum size is 512 KiB.")
+        saved = json.loads(payload.decode("utf-8"))
         if not isinstance(saved, dict):
             raise ValueError("Invalid rack file.")
         if "version" not in saved:
