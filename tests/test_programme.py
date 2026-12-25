@@ -14,7 +14,7 @@ from datetime import date
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from mariana import paired_picture
+from mariana import occasions, paired_picture
 from mariana.broadcast import ProgramRing
 from mariana.cli_video import _picture_sample
 from mariana.models import MediaRef, MediaSource, PlaybackSnapshot, PlaybackState
@@ -24,6 +24,66 @@ from mariana.public_session import allowed, permissions
 from mariana.video import LocalVideo
 from mariana.video_window import Decoder
 from mariana.web_session import NativeSession
+
+
+class BannerTests(unittest.TestCase):
+    def test_compact_and_full_greetings_keep_credit_and_reset_styles(self):
+        import re
+
+        day = date(2026, 12, 25)
+        message, matches, code = occasions.occasion_greeting(day, country_setting="IN")
+        for compact in (True, False):
+            raw = occasions.banner_line(message, matches, code, compact=compact, styled=True)
+            plain = occasions.banner_line(message, matches, code, compact=compact, styled=False)
+            self.assertIn("\x1b[1;4mChristmas\x1b[0m", raw)
+            self.assertIn("\x1b[3m", raw)
+            self.assertTrue(raw.endswith("\x1b[0m"))
+            self.assertEqual(re.sub(r"\x1b\[[0-9;]+m", "", raw), plain)
+            self.assertEqual(plain.count("William Wordsworth"), 1)
+            self.assertEqual(plain.count("\n"), int(not compact))
+        self.assertIn("Wishing you a peaceful Christmas", plain)
+
+    def test_themed_lines_and_reference_dates(self):
+        lines = {item.name: occasions.occasion_verse(item.name)[0]
+                 for item in (*occasions.INTERNATIONAL_OCCASIONS, *occasions.COUNTRY_OCCASIONS)}
+        self.assertEqual(len(set(lines.values())), len(lines))
+        self.assertNotIn(occasions.occasion_verse("Local Observance")[0], lines.values())
+        self.assertEqual(occasions.occasion_verse("Deepavali"), occasions.occasion_verse("Diwali"))
+        self.assertNotEqual(occasions.occasion_verse("Independence Day", "IN"),
+                            occasions.occasion_verse("Independence Day", "US"))
+        self.assertIn("quiet", occasions.occasion_verse("Memorial Day")[0])
+        self.assertEqual(occasions.occasion_verse("New Year’s Day")[1], "Alfred Tennyson")
+        items = (Occasion("Diwali", "Light", 11, 8, calendar="IN"), Occasion("Deepavali", "Light", 11, 8))
+        text = occasions.banner_line("Diwali", items, "JP", compact=True, styled=False)
+        self.assertIn("IN calendar", text)
+        self.assertNotIn("Deepavali", text)
+        self.assertIn("local dates may differ", text)
+
+    def test_desktop_and_browser_have_independent_calendars(self):
+        day = date(2026, 12, 25)
+        host = occasions.desktop_verse({"banner": {"country": "JP"}}, current=day)
+        self.assertEqual(set(host), {"label", "line", "poet"})
+        self.assertEqual(host["poet"], "William Wordsworth")
+        self.assertFalse(occasions.desktop_verse({"banner": {"occasion greetings": False}}, current=day))
+        self.assertFalse(occasions.desktop_verse({"banner": {"country": "wrong"}}, current=day))
+        query = f"day={date.today().isoformat()}&auto=0&region=IN"
+        with patch.object(occasions, "_visual_day", return_value=("festival", ["Independence Day"])):
+            result = device_calendar(query, {})
+            self.assertEqual(result["verse"][1], "Rabindranath Tagore")
+
+    def test_transcript_restyles_plain_text_without_control_codes(self):
+        from prompt_toolkit.document import Document
+
+        from mariana.terminal_player import _BannerLexer
+
+        lines = ["ordinary", "♫ Christmas  Greeting ♫", "  Verse — author", "  ordinary"]
+        render = _BannerLexer().lex_document(Document("\n".join(lines)))
+        self.assertIn("underline", render(1)[0][0])
+        self.assertIn("italic", render(2)[0][0])
+        self.assertEqual(render(3), [("", "  ordinary")])
+        self.assertEqual(render(4), [])
+        for index, line in enumerate(lines):
+            self.assertEqual("".join(part[1] for part in render(index)), line)
 
 
 class ProgrammeTests(unittest.TestCase):

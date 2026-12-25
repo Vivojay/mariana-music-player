@@ -132,6 +132,143 @@ def normalize_country(value: object) -> str | None:
     return text.upper()
 
 
+# Keep quotations short enough for a terminal. See help.md for the source poems.
+# All uncredited lines are original invitations to listen.
+_QUOTES = {
+    "christmas": ("The minstrels played their Christmas tune", "William Wordsworth"),
+    "new year's eve": ("Ring out, wild bells, to the wild sky", "Alfred Tennyson"),
+    "new year": ("Ring out the old, ring in the new", "Alfred Tennyson"),
+}
+_LINES = {
+    "international day of education": "A question opens a window in the wall.",
+    "world poetry day": "A line ends. Its echo has other plans.",
+    "earth day": "A blackbird counts the morning in clear notes.",
+    "world book day": "A page turns softly. A whole sea moves.",
+    "world environment day": "Rain plays every leaf a different way.",
+    "international youth day": "The back row has a rhythm of its own.",
+    "world teachers' day": "The hand that kept the beat lets go.",
+    "world radio day": "A kitchen glows with voices from the coast.",
+    "international women's day": "Her name belongs in every line of credit.",
+    "international jazz day": "The bass walks home by a different street.",
+    "pride month": "Two hands meet in the light of the stage.",
+    "world music day": "One open window, and the street sings along.",
+    "international day of the world's indigenous peoples": "Listen to the keepers of the oldest songs.",
+    "international peace day": "May the loudest sound tonight be rain.",
+    "world audiovisual heritage day": "The reel turns. A vanished street comes back.",
+    "republic day": "Many tongues, one promise read aloud.",
+    "independence day": "Let every voice find room in the square.",
+    "gandhi jayanti": "The quiet tread of feet along the coast.",
+    "australia day": "Take time to hear the stories of this land.",
+    "canada day": "A song crosses the water before the ferry.",
+    "bastille day": "The street fills up with dancing shoes.",
+    "german unity day": "Two streets meet where the wall once stood.",
+    "juneteenth": "Say the names. Let freedom ring in every voice.",
+    "mexico independence day": "A bell at midnight, voices in the square.",
+    "brazil independence day": "From balcony to street the rhythm travels.",
+    "freedom day": "Each voice counts, even the quietest.",
+    "nigeria independence day": "A hundred rhythms meet beneath one sky.",
+    "culture day": "A brush, a breath, a string set humming.",
+    "holi": "The drum begins. The sky forgets its colour.",
+    "diwali": "One lamp becomes a street of little stars.",
+    "eid al-fitr": "The door swings wide. Another place is set.",
+    "eid al-adha": "A table grows each time a plate is shared.",
+    "easter": "Daybreak slips a gold thread through the bells.",
+    "lunar new year": "A lantern sways. A doorway fills with voices.",
+    "thanksgiving": "A chair pulled close, a story told again.",
+    "boxing day": "One last bright ribbon trailing down the stairs.",
+    "hanukkah": "Another flame joins the window choir.",
+    "nowruz": "Green shoots lean towards the morning.",
+    "vesak": "A floating lamp, a ripple, then the stars.",
+    "good friday": "Leave a little room for silence.",
+    "baisakhi": "The wheat bows low. The drums answer.",
+    "pongal": "The pot brims over in the morning sun.",
+    "onam": "Petal by petal, a welcome at the door.",
+    "navratri": "Nine nights turn in a circle of hands.",
+    "dussehra": "The last spark climbs into the night.",
+    "makar sankranti": "A string hums softly between earth and kite.",
+    "labour day": "Let the hands that built the city rest.",
+}
+_ALIASES = {
+    "christmas day": "christmas", "new year's day": "new year", "easter sunday": "easter",
+    "deepavali": "diwali", "chinese new year": "lunar new year", "spring festival": "lunar new year",
+    "id-ul-fitr": "eid al-fitr", "eid ul-fitr": "eid al-fitr", "eid ul-adha": "eid al-adha",
+    "labor day": "labour day", "vaisakhi": "baisakhi", "vijaya dashami": "dussehra",
+}
+_INDEPENDENCE = ("Where the mind is without fear", "Rabindranath Tagore")
+
+
+def _key(label: str) -> str:
+    name = label.split(" (", 1)[0].casefold().replace("’", "'")
+    return _ALIASES.get(name, name)
+
+
+def occasion_verse(label: str, country: str | None = None) -> tuple[str, str]:
+    """Return a line and optional attribution. Never infer a region from a title."""
+    name = _key(label)
+    if name == "independence day" and country == "IN":
+        return _INDEPENDENCE
+    if name in _QUOTES:
+        return _QUOTES[name]
+    if name in _LINES:
+        return _LINES[name], ""
+    if re.search(r"\b(memorial|remembrance|mourning|martyrs?|commemoration|armistice|fallen)\b", name):
+        return "In the quiet, a familiar voice returns.", ""
+    return "A moment to listen, a day to remember.", ""
+
+
+def banner_line(greeting: str, matches: tuple[Occasion, ...], country: str | None, *,
+                compact: bool, styled: bool) -> str:
+    """Keep the compact banner to one verse. Full previews retain every calendar note."""
+    if not matches:
+        return f"♫ {greeting}" if compact else f"♫ {greeting} ♫"
+    first = matches[0]
+    line, poet = occasion_verse(first.name, country)
+    title, body, credit, reset = "", "", "", ""
+    if styled:
+        from .theme_palette import ansi_foreground
+
+        accent, ink = {
+            "winter": ("#78e5b5", "#ffd29a"), "lights": ("#ffd472", "#ffb696"),
+            "colour": ("#f4a6ff", "#8aeded"), "spring": ("#b6ecc0", "#ffbbdf"),
+            "festival": ("#95d7ff", "#e4c1ff"),
+        }[palette_name([first.name])]
+        title = ansi_foreground(accent) + "\x1b[1;4m"
+        body = ansi_foreground(ink) + "\x1b[3m"
+        credit = ansi_foreground(accent)
+        reset = "\x1b[0m"
+    quote = f"“{line}”" if poet else line
+    byline = f" {credit}— {poet}{reset}" if poet else ""
+    verse = f"{body}{quote}{reset}{byline}"
+    if compact:
+        # Keep distinct celebrations and the caveat for reference-calendar dates.
+        names = {_key(first.name): first.name}
+        for item in matches[1:]:
+            names.setdefault(_key(item.name), item.name)
+        references = [m.calendar for m in matches if m.calendar and m.international]
+        suffix = f" [{', '.join(references)} calendar · local dates may differ]" if references else ""
+        return f"♫ {title}{' · '.join(names.values())}{reset}  {verse}{suffix}"
+    label, _, message = greeting.partition(": ")
+    return f"♫ {title}{label}{reset}  {credit}{message}{reset} ♫\n  {verse}"
+
+
+def desktop_verse(settings: Mapping[str, object], *, current: date | None = None) -> dict[str, str]:
+    """Local desktop event only. Remote devices get their own local selection."""
+    section = settings.get("banner")
+    opts = section if isinstance(section, Mapping) else {}
+    if not opts.get("occasion greetings", True):
+        return {}
+    try:
+        _, matches, code = occasion_greeting(current, country_setting=opts.get("country", "auto"),
+                                              subdivision=opts.get("subdivision"))
+    except (ValueError, ImportError):
+        return {}
+    names = visual_names(matches, code)
+    if not names:
+        return {}
+    line, poet = occasion_verse(names[0], code)
+    return {"label": names[0], "line": line, "poet": poet}
+
+
 def _system_locale_name() -> str | None:
     """Read the local OS region without sending an address or identifier online."""
     if sys.platform == "win32":
@@ -396,7 +533,8 @@ def device_calendar(query, headers):
         except (ImportError, ValueError, KeyError, NotImplementedError):
             area = None
     theme, names = _visual_day(day, code, area)
-    return {"theme": theme, "names": names, "region": code or "", "origin": origin, "calendar": full}
+    verse = occasion_verse(names[0], code) if names else None
+    return {"theme": theme, "names": names, "region": code or "", "origin": origin, "calendar": full, "verse": verse}
 
 
 def portable_calendar(start_year: int) -> dict:
@@ -428,5 +566,7 @@ def portable_calendar(start_year: int) -> dict:
                     names = region.setdefault((start + timedelta(days=offset)).isoformat(), [])
                     if item.name not in names:
                         names.append(item.name)
-    return {code: {day: [palette_name(names), names[:3]] for day, names in days.items()}
-            for code, days in entries.items()}
+    return {
+        code: {day: [palette_name(names), names[:3], occasion_verse(names[0], code)] for day, names in days.items()}
+        for code, days in entries.items()
+    }

@@ -111,24 +111,38 @@ test('each device chooses its own holiday, vacation dates and off switch',async(
       Date:class extends Date {constructor(){super(day+'T12:00:00');}},
       fetch:async url=>{
         calls.push(url);
-        return {ok:true,json:async()=>({theme:'spring',names:['Easter'],origin:'network',region:'US',calendar:true})};
+        return {ok:true,json:async()=>({theme:'spring',names:['Easter'],verse:['Daybreak','A poet'],origin:'network',region:'US',calendar:true})};
       },
     };
     runInNewContext(calendar,scope);await flush();
-    return {theme:html.dataset.occasion,label:root.children[0].textContent,calls};
+    const verse=root.children[2];
+    return {theme:html.dataset.occasion,label:root.children[0].textContent,calls,hidden:verse.hidden,
+      line:verse.children[0].textContent,credit:verse.children[1].textContent};
   };
   const auto=await view({},'2026-04-05');
   assert.match(auto.calls[0],/auto=1/);
   assert.equal(auto.label,'Easter');
+  assert.equal(auto.line,'“Daybreak”');
+  assert.equal(auto.credit,' — A poet');
+  assert.equal(auto.hidden,false);
   const away=await view({region:'IN-MH',from:'2026-07-04',to:'2026-07-05'},'2026-07-04');
   assert.match(away.calls[0],/auto=0&region=IN-MH/);
   assert.equal(away.theme,'vacation');
+  assert.match(away.line,/long way home/);
+  assert.equal(away.credit,'');
   const offline={US:{'2026-07-04':['festival',['Independence Day']]}};
   assert.equal((await view({region:'JP'},'2026-07-04',offline)).theme,'');
   assert.equal((await view({region:'US'},'2026-07-04',offline)).label,'Independence Day');
   assert.equal((await view({region:'JP'},'2026-12-25',offline)).theme,'winter');
   assert.equal((await view({region:'JP'},'2026-01-01',offline)).theme,'lights');
-  assert.deepEqual((await view({on:false},'2026-12-25')).calls,[]);
+  const disabled=await view({on:false},'2026-12-25');
+  assert.deepEqual(disabled.calls,[]);
+  assert.equal(disabled.hidden,true);
+  const local={'':{'2026-12-25':['winter',['Christmas'],['A tune','Wordsworth']]}};
+  const christmas=await view({region:'JP'},'2026-12-25',local);
+  assert.equal(christmas.credit,' — Wordsworth');
+  assert.equal(christmas.line,'“A tune”');
+  assert.equal((await view({},'2026-12-26',local)).hidden,true);
 });
 
 test('buffer measurement stops at a gap and ignores played ranges',()=>{

@@ -137,6 +137,10 @@ export default function App() {
   const themeName = palette.name
   const [holiday, setHoliday] = useState(() => localStorage.getItem('mariana.decorations') || 'auto')
   const [occasion, setOccasion] = useState('')
+  const [verse, setVerse] = useState<{ label: string; line: string; poet: string } | null>(null)
+  const greeting = holiday === 'vacation'
+    ? { label: 'On vacation', line: 'The long way home has room for one more song.', poet: '' }
+    : holiday === 'off' || !occasion ? null : verse
   useEffect(() => {
     const value = holiday === 'off' ? '' : holiday === 'vacation' ? 'vacation' : occasion
     document.documentElement.dataset.occasion = value
@@ -315,9 +319,15 @@ export default function App() {
     const backend = window.mariana.backend.onEvent((event: BackendEvent) => {
       if ((event.event === 'ready' || event.event === 'theme') && typeof event.payload.occasion === 'string') {
         setOccasion(event.payload.occasion)
+        const value = event.payload.verse
+        const parts: Record<string, unknown> = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+        const { label, line, poet } = parts
+        setVerse(typeof label === 'string' && typeof line === 'string' && typeof poet === 'string'
+          ? { label, line, poet } : null)
       }
       if (event.event === 'starting') {
         lifecycleEventReceived = true
+        setVerse(null)
         homepageEventReceived = true
         homepageInitialized = false
         setHomepage(null)
@@ -1045,7 +1055,12 @@ export default function App() {
         )}
         {!backendFailed && libraryOpen && <LibraryWorkspace ready={backendState === 'ready'} search={librarySearch} />}
         {!backendFailed && homeOpen && !libraryOpen && (
-          <div className="desktop-flow-view">
+          <div className={greeting ? 'desktop-flow-view with-verse' : 'desktop-flow-view'}>
+            {greeting && <div className="occasion-verse">
+              <strong>{greeting.label}</strong>
+              <em>{greeting.poet ? '“' + greeting.line + '”' : greeting.line}</em>
+              {greeting.poet && <span>— {greeting.poet}</span>}
+            </div>}
             <HomepagePanel homepage={homepage} error={homeError} refreshing={homeRefreshing}
               onClose={closeHomepage} onRefresh={() => void refreshHomepage()}
               onOpenSettings={() => setHomeSettingsOpen((open) => !open)}

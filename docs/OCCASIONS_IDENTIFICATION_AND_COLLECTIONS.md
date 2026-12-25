@@ -15,6 +15,25 @@
    results. Exercise queue/playlist persistence and album download selection
    without contacting providers or writing to the user's media library.
 
+## A line for the day
+
+The compact startup banner pairs the occasion with one short verse. The full
+`banner show` and `banner preview YYYY-MM-DD` keep the greeting and calendar
+notes. Try `banner preview 2026-12-25` and `banner preview 2027-01-01`.
+The terminal underlines the name and italicizes the verse where supported.
+Redirected greetings, dumb terminals and `NO_COLOR` use plain text.
+`banner occasions off` hides the greeting. An ordinary day adds no line.
+
+The Electron Home view uses the local calendar. Paired browsers and Tune-in use
+their own regional theme settings. Turn decorations off on that device to hide
+the verse. A vacation set on a device stays private. No poem service is used.
+
+The Christmas line comes from [William Wordsworth's Christmas verse](https://en.wikisource.org/wiki/Page%3AOur_American_Holidays_-_Christmas.djvu/180).
+The year-end and New Year excerpts come from [Alfred Tennyson's *In Memoriam A.H.H.*, CVI](https://poets.org/poem/memoriam-ring-out-wild-bells/print).
+India's Independence Day draws on [Rabindranath Tagore's *Gitanjali*, 35](https://www.poetryfoundation.org/poems/45668/gitanjali-35).
+Uncredited lines were written for Mariana. A quiet line is used for dates
+outside the curated collection.
+
 ## Acceptance
 
 Use deterministic calendar, concurrency, lifecycle, PCM, and persistence tests;

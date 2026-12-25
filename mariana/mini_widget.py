@@ -38,7 +38,9 @@ def dispatch(message, current, control):
     args = {"origin": "mini-player", "media_id": current.media.stable_id}
     if action == "seek":
         target = message.get("seconds")
-        if type(target) not in (int, float) or not current.duration or not 0 <= target <= current.duration:
+        if isinstance(target, bool) or not isinstance(target, int | float):
+            return False
+        if not current.duration or not 0 <= target <= current.duration:
             return False
         args["target_seconds"] = target
     return control("playback." + action, args).get("ok") is True
@@ -53,6 +55,16 @@ def show(snapshot, control, allowed, blocked, theme):
         child = subprocess.Popen([sys.executable, *args], cwd=Path(__file__).resolve().parents[1],
                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        reader, writer = child.stdout, child.stdin
+        if reader is None or writer is None:
+            for pipe in (reader, writer):
+                if pipe is not None:
+                    with contextlib.suppress(OSError):
+                        pipe.close()
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                child.kill()
+                child.wait(timeout=1)
+            raise ValueError("Mini player could not open its control connection.")
         _child = child
     started = threading.Event()
     error = ""
@@ -60,7 +72,7 @@ def show(snapshot, control, allowed, blocked, theme):
     def receive():
         nonlocal error
         try:
-            for line in child.stdout:
+            for line in reader:
                 if line.strip() == "ready":
                     started.set()
                 elif child is _child and allowed():
@@ -71,7 +83,7 @@ def show(snapshot, control, allowed, blocked, theme):
         except (OSError, ValueError):
             error = "Control unavailable"
         finally:
-            child.stdout.close()
+            reader.close()
 
     def send():
         try:
@@ -83,14 +95,14 @@ def show(snapshot, control, allowed, blocked, theme):
                 state = {"session": snap.session_id, "title": (media.title if media else "") or "Mariana",
                          "playing": snap.state in ("playing", "crossfading"), "time": snap.position,
                          "duration": snap.duration or 0, "error": error, "occasion": theme()}
-                child.stdin.write(json.dumps(state) + "\n")
-                child.stdin.flush()
+                writer.write(json.dumps(state) + "\n")
+                writer.flush()
                 time.sleep(.35)
         except OSError:
             return
         finally:
             with contextlib.suppress(OSError):
-                child.stdin.close()
+                writer.close()
 
     threading.Thread(target=receive, daemon=True).start()
     threading.Thread(target=send, daemon=True).start()

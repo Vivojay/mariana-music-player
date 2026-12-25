@@ -1,5 +1,6 @@
 """Keyboard-operated terminal view of the running Mariana playback session."""
 
+import os
 import re
 import sys
 import threading
@@ -12,7 +13,7 @@ from prompt_toolkit import Application
 from prompt_toolkit.application.current import get_app
 from prompt_toolkit.document import Document
 from prompt_toolkit.filters import Condition
-from prompt_toolkit.formatted_text.base import OneStyleAndTextTuple
+from prompt_toolkit.formatted_text.base import OneStyleAndTextTuple, StyleAndTextTuples
 from prompt_toolkit.key_binding import KeyBindings, merge_key_bindings
 from prompt_toolkit.key_binding.bindings.named_commands import get_by_name
 from prompt_toolkit.key_binding.bindings.scroll import scroll_page_down, scroll_page_up
@@ -28,6 +29,7 @@ from prompt_toolkit.layout.containers import (
 )
 from prompt_toolkit.layout.controls import BufferControl, FormattedTextControl
 from prompt_toolkit.layout.menus import CompletionsMenu
+from prompt_toolkit.lexers import Lexer
 from prompt_toolkit.styles import DynamicStyle, Style, merge_styles
 from prompt_toolkit.widgets import TextArea
 
@@ -125,6 +127,27 @@ class _OutputTail:
         return "".join(self.parts)[self.head_offset:]
 
 
+class _BannerLexer(Lexer):
+    """Style banner previews after the transcript has removed terminal escapes."""
+
+    def lex_document(self, document: Document):
+        lines = document.lines
+
+        def render(index: int) -> StyleAndTextTuples:
+            if not 0 <= index < len(lines):
+                return []
+            text = lines[index]
+            if text.startswith("♫ ") and text.endswith(" ♫") and "  " in text:
+                title, gap, greeting = text.partition("  ")
+                return [("class:accent underline", title), ("", gap + greeting)]
+            if index and lines[index - 1].startswith("♫ ") and lines[index - 1].endswith(" ♫") and text.startswith("  "):
+                line, dash, author = text.partition(" — ")
+                return [("italic", line), ("class:accent", dash + author)]
+            return [("", text)]
+
+        return render
+
+
 def _append_command(previous, command, captured, limit=_TRANSCRIPT_LIMIT):
     response = _TERMINAL_CODES.sub("", captured.text()).replace("\r\n", "\n").replace("\r", "\n").rstrip("\n")
     if captured.trimmed:
@@ -217,7 +240,8 @@ def run_player(project, appearance, dispatch, *, history_rows=None, archive_rows
     """Keep one screen and serial native dispatcher for the lifetime of a workspace."""
     bindings = KeyBindings()
     log = _Transcript()
-    transcript = TextArea(read_only=True, scrollbar=True, focus_on_click=True, wrap_lines=True)
+    lexer = None if "NO_COLOR" in os.environ or os.environ.get("TERM") == "dumb" else _BannerLexer()
+    transcript = TextArea(read_only=True, scrollbar=True, focus_on_click=True, wrap_lines=True, lexer=lexer)
     history = SessionHistory()
     completer = CommandCompleter(value_provider, history=history)
     navigation = CommandRecall()

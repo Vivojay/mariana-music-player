@@ -1183,3 +1183,16 @@ html[data-occasion]:not([data-occasion=""]) input[type=range] {accent-color:var(
 .mini-player .mini-player-titlebar {border-bottom:1px solid var(--border)}
 .mini-player .mini-player-controls {padding-block:4px}
 html[data-occasion]:not([data-occasion=""]) .tabbar .desktop-home-button[aria-pressed=true] {background:var(--festive);color:#121a20}
+
+.desktop-flow-view.with-verse { grid-template-rows: auto minmax(0, 1fr); }
+.desktop-flow-view > .occasion-verse {
+  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center;
+  padding: .38rem .85rem; gap: .2rem .75rem; color: var(--festive, #b4e3ff);
+  background: var(--evergreen, #252442); font: 500 .8rem/1.4 system-ui;
+}
+.desktop-flow-view > .occasion-verse strong {
+  text-decoration: underline var(--foil, #fad493); text-underline-offset: .23em;
+}
+.desktop-flow-view > .occasion-verse em {
+  font: italic 1rem/1.4 Georgia, serif; color: var(--foil, #fad493); overflow-wrap: anywhere;
+}

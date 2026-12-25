@@ -806,10 +806,13 @@ class _RouteHandler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
-        tunnel = getattr(self.server, "relay", None)
+        server = self.server
+        if not isinstance(server, _Server):
+            return self.send_error(503)
+        tunnel = server.relay
         if not tunnel or tunnel.ended.is_set() or not tunnel.origin:
             return self.send_error(503)
-        port = self.server.server_address[1]
+        port = server.server_port
         hosts = self.headers.get_all("Host", [])
         if len(hosts) != 1 or hosts[0].lower() not in {
             tunnel.origin[8:], f"127.0.0.1:{port}", f"localhost:{port}",

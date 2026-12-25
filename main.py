@@ -229,7 +229,7 @@ from mariana.models import (
     truncate_display_cells,
 )
 from mariana.navigation import NavigationContext, NavigationEntry, NavigationScope, parse_navigation, parse_relative_reference
-from mariana.occasions import configured_country, detect_country, occasion_greeting, occasion_palette, prewarm_occasion_calendars, validate_region, visual_occasion
+from mariana.occasions import banner_line, configured_country, desktop_verse, detect_country, occasion_greeting, occasion_palette, prewarm_occasion_calendars, validate_region, visual_occasion
 from mariana.output_devices import OutputDeviceError, default_output_device
 from mariana.output_targets import OutputTargetError, bind_output_target
 from mariana.artist_watch import following, run_artist_command
@@ -14913,7 +14913,7 @@ def banner_command(arguments):
                 SETTINGS['banner'] = previous
             raise
     if DESKTOP_CONTROL.enabled:
-        DESKTOP_CONTROL.emit('theme', {'occasion': visual_occasion(SETTINGS)})
+        DESKTOP_CONTROL.emit('theme', {'occasion': visual_occasion(SETTINGS), 'verse': desktop_verse(SETTINGS)})
     return banner_command(['status'])
 
 
@@ -14926,6 +14926,8 @@ def showbanner(*, current=None, compact=False):
         banner_settings = banner_settings if isinstance(banner_settings, dict) else {}
         greeting = None
         palette = None
+        occasions = ()
+        _country = None
         if bool(banner_settings.get('occasion greetings', True)):
             try:
                 greeting, occasions, _country = occasion_greeting(
@@ -14936,10 +14938,14 @@ def showbanner(*, current=None, compact=False):
                 palette = occasion_palette(occasions)
             except ValueError:
                 pass
+        if greeting:
+            styled = bool(sys.stdout and sys.stdout.isatty() and 'NO_COLOR' not in os.environ
+                          and os.environ.get('TERM') != 'dumb')
+            greeting = banner_line(greeting, occasions, _country, compact=compact, styled=styled)
         if compact:
             IPrint(f'Mariana {__version__} · help · tui', visible=visible)
             if greeting:
-                IPrint(f'♫ {greeting}', visible=visible)
+                IPrint(greeting, visible=visible)
             return
         try:
             with RUNTIME_PATHS.resource('res', 'banner.banner').open(encoding='utf-8') as file:
@@ -14951,13 +14957,13 @@ def showbanner(*, current=None, compact=False):
                                                      # So lines will be printed with full olor range
                                                      # and would be more visually pleasing...
                 banner_lines = [(x + ' ' * (maxlen - len(x))) for x in banner_lines]
-                for banner_line in banner_lines:
-                    blue_gradient_print(banner_line, palette or cols+cols[::-1])
+                for logo_line in banner_lines:
+                    blue_gradient_print(logo_line, palette or cols+cols[::-1])
         except OSError:
             pass
 
         if greeting:
-            IPrint(f'♫ {greeting} ♫', visible=visible)
+            IPrint(greeting, visible=visible)
 
     if visible: showversion()
 
@@ -15012,6 +15018,7 @@ def run():
         'theme': active_theme(SETTINGS.get('appearance', {})),
         'theme_colors': saved_colors(SETTINGS.get('appearance', {}), active_theme(SETTINGS.get('appearance', {}))),
         'occasion': visual_occasion(SETTINGS),
+        'verse': desktop_verse(SETTINGS),
         'close_button_behavior': _configured_desktop_close_behavior(SETTINGS),
     })
     homepage_projection = HOMEPAGE.snapshot()

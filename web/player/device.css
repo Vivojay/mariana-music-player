@@ -18,3 +18,15 @@ html[data-occasion="spring"] #regional-theme>button:before{content:"\273F  "}
 html[data-occasion="winter"] #regional-theme>button:before{content:"\2744  "}
 html[data-occasion="lights"] #regional-theme>button:before{content:"\2726  "}
 html[data-occasion="vacation"] #regional-theme>button:before{content:"\2600  "}
+
+#regional-theme .occasion-verse[hidden]{display:none}
+#regional-theme .occasion-verse{
+  display:block;max-inline-size:48ch;margin:.4rem 0 .1rem;padding-inline-start:.75rem;
+  border-inline-start:2px solid var(--foil);color:var(--text,#f6eee3);
+  font:italic 1rem/1.45 Georgia,serif;overflow-wrap:anywhere;
+}
+#regional-theme .occasion-verse span{font:500 .78rem/1.4 system-ui;color:inherit;white-space:normal}
+#regional-theme .occasion-verse em{font:inherit}
+html[data-occasion]:not([data-occasion=""]) #regional-theme>button{
+  text-decoration:underline;text-underline-offset:.24em;text-decoration-color:var(--foil);
+}

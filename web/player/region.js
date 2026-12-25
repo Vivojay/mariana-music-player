@@ -30,6 +30,15 @@
   const from=option('Vacation starts','date',prefs.from);
   const to=option('Vacation ends','date',prefs.to);
   const submit=add(form,'button','Apply');submit.type='submit';
+  const verse=add(root,'span');
+  verse.className='occasion-verse';
+  const line=add(verse,'em'),credit=add(verse,'span');
+  function showVerse(pair){
+    const [text,author]=Array.isArray(pair)?pair:[];
+    verse.hidden=typeof text!=='string'||!text;
+    line.textContent=verse.hidden?'':author?'“'+text+'”':text;
+    credit.textContent=author?' — '+author:'';
+  }
   const iso=now=>[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
   function guess(){
     const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -44,6 +53,7 @@
     const version=++revision,day=lastDay=iso(new Date());
     html.dataset.occasion='';
     trigger.textContent='Local themes';
+    showVerse(null);
     if(prefs.on===false){description.textContent='Themes off on this device';return;}
     const vacation=prefs.from && prefs.to && day>=prefs.from && day<=prefs.to;
     const code=prefs.region||guess();
@@ -54,7 +64,9 @@
       if(offline){
         const country=code.split('-')[0], globalDay=offline['']?.[day], here=offline[country]?.[day];
         local={theme:fallback || here?.[0] || globalDay?.[0],region:country,origin:prefs.region?'chosen':'device',
-          names:[...new Set([...(globalDay?.[1]||[]),...(here?.[1]||[])])].slice(0,3),calendar:!!offline[country]};
+          verse:(fallback?globalDay:here||globalDay)?.[2],
+          names:[...new Set((fallback?[globalDay,here]:[here,globalDay]).flatMap(entry=>entry?.[1]||[]))].slice(0,3),
+          calendar:!!offline[country]};
       }else{
         const url='./occasion?day='+day+'&auto='+(prefs.region?'0':'1')+'&region='+encodeURIComponent(code);
         const response=await fetch(url,{credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'});
@@ -67,9 +79,12 @@
       (local.calendar?'':' · Basic calendar');
     if(vacation && !fallback){
       html.dataset.occasion='vacation';trigger.textContent='On vacation';
+      showVerse(['The long way home has room for one more song.']);
     }else{
       html.dataset.occasion=local.theme||fallback;
       if(local.names?.length)trigger.textContent=local.names.join(' · ');
+      else if(fallback)trigger.textContent=fallback==='winter'?'Christmas':day.endsWith('-01-01')?'New Year':"New Year's Eve";
+      if(html.dataset.occasion)showVerse(local.verse);
     }
     trigger.title='Change regional decorations';
   }

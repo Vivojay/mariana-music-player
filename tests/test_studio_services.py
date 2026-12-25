@@ -435,12 +435,26 @@ class StudioServices(unittest.TestCase):
         now = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="abc", duration=50)
         handle = Mock(return_value={"ok": True})
         action = {"session": "abc", "action": "seek", "seconds": 21}
-        for fields in ({"session": "expired"}, {"seconds": True}, {"seconds": 75}, {"action": "exit"}):
+        for fields in ({"session": "expired"}, {"seconds": True}, {"seconds": 75}, {"action": "exit"},
+                       {"seconds": None}, {"seconds": "4"}, {"seconds": -1}, {"seconds": float("nan")}):
             self.assertFalse(mini_widget.dispatch(action | fields, now, handle))
         handle.assert_not_called()
         self.assertTrue(mini_widget.dispatch(action, now, handle))
         handle.assert_called_once_with("playback.seek", {"origin": "mini-player", "media_id": media.stable_id,
                                                         "target_seconds": 21})
+
+    def test_mini_unavailable_pipes_leave_no_active_child(self):
+        from mariana import mini_widget
+
+        for name in ("stdin", "stdout"):
+            process = Mock()
+            setattr(process, name, None)
+            with patch.object(mini_widget, "_child", None), patch.object(
+                mini_widget.subprocess, "Popen", return_value=process,
+            ), self.assertRaisesRegex(ValueError, "control connection"):
+                mini_widget.show(Mock(), Mock(), Mock(), Mock(), Mock())
+            process.kill.assert_called_once_with()
+            process.wait.assert_called_once_with(timeout=1)
 
     def test_occasion_is_optional_and_has_no_location(self):
         from datetime import date

@@ -819,7 +819,7 @@ never affects playback or startup.
 | `banner country auto|<ISO>` | Use the operating-system region or an explicit two-letter country code |
 | `banner subdivision <code|none>` | Select a supported state/province calendar; an invalid code lists available choices |
 | `banner country detect [--yes]` | Confirm a country-only network lookup, then save that country; never runs automatically |
-| `banner preview YYYY-MM-DD`, `banner help` | Preview an occasion palette/greeting or explain calendar controls |
+| `banner preview YYYY-MM-DD`, `banner help` | Preview the greeting, verse and colors for a date or explain calendar controls |
 | `desktop open <panel>` | Open mini, queue, playlists, albums, downloads, sleep, or station from inside the desktop terminal |
 | `desktop close [tray|quit|status]` | Hide to the system tray on window close (default), quit on close, or show the current policy |
 | `autonext [on|off|status]` | Configure automatic queue progression |
