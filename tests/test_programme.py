@@ -24,6 +24,7 @@ from mariana.public_session import allowed, permissions
 from mariana.video import LocalVideo
 from mariana.video_window import Decoder
 from mariana.web_session import NativeSession
+from tests.test_cli_video_picture import remove_local_video_fixture
 
 
 class BannerTests(unittest.TestCase):
@@ -196,19 +197,40 @@ class ProgrammeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             folder = Path(base).resolve(strict=True)
             path = folder / "fixture.mp4"
-            subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24:duration=20",
-                            "-c:v", "mpeg4", "-threads", "2", str(path)], check=True, timeout=20)
-            media = MediaRef(MediaSource.LOCAL, str(path), duration=20)
+            # An interactive FFmpeg can exit successfully with a short file.
+            # Verify the input independently before starting either viewer.
+            seconds, fps = 20, 24
+            subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", f"testsrc2=size=320x180:rate={fps}",
+                 "-frames:v", str(seconds * fps), "-c:v", "mpeg4", "-threads", "2", str(path)],
+                stdin=subprocess.DEVNULL, check=True, timeout=20,
+            )
+            source_probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                 "stream=nb_read_packets,avg_frame_rate,duration:format=duration", "-of", "json", str(path)],
+                stdin=subprocess.DEVNULL, capture_output=True, check=True, timeout=10,
+            )
+            source_info = json.loads(source_probe.stdout)
+            track = source_info["streams"][0]
+            self.assertEqual(int(track["nb_read_packets"]), seconds * fps, source_info)
+            self.assertEqual(track["avg_frame_rate"], f"{fps}/1", source_info)
+            self.assertAlmostEqual(float(track["duration"]), seconds, delta=1 / fps, msg=source_info)
+            source_duration = float(source_info["format"]["duration"])
+            self.assertAlmostEqual(source_duration, seconds, delta=1 / fps, msg=source_info)
+            media = MediaRef(MediaSource.LOCAL, str(path), duration=seconds)
             snapshot = PlaybackSnapshot(PlaybackState.PLAYING, media=media, session_id="track", position=2)
             self.engine.snapshot.return_value = snapshot
             halted = threading.Event()
+            feeders = []
 
             def register(callback):
                 def feed():
                     while not halted.wait(.02):
                         callback(bytes(480 * 8 * 4), 1920)
 
-                threading.Thread(target=feed, daemon=True).start()
+                worker = threading.Thread(target=feed, daemon=True)
+                worker.start()
+                feeders.append(worker)
                 return halted.set
 
             self.engine.add_program_sink.side_effect = register
@@ -224,7 +246,7 @@ class ProgrammeTests(unittest.TestCase):
                     self.assertLess(time.monotonic(), end)
                     time.sleep(.05)
                 sample = _picture_sample(host.host_status(include_clock=True), folder / "host", time.monotonic())
-                self.assertGreater(sample["online_duration_seconds"], 19)
+                self.assertAlmostEqual(sample["online_duration_seconds"], source_duration, delta=1 / fps)
                 decoder = Decoder("ffmpeg", sample["source"], 2, (160, 90), online=True)
                 chunks = []
                 key = ""
@@ -279,3 +301,9 @@ class ProgrammeTests(unittest.TestCase):
                     decoder.thread.join(3)
                 host.close()
                 player.close()
+                for worker in feeders:
+                    worker.join(3)
+                    self.assertFalse(worker.is_alive(), "Synthetic audio feeder did not stop")
+                if decoder:
+                    self.assertFalse(decoder.thread.is_alive(), "FFmpeg picture decoder did not stop")
+                remove_local_video_fixture(path)

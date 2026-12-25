@@ -1,3 +1,4 @@
+import { EventEmitter } from 'node:events'
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { runInNewContext } from 'node:vm'
@@ -10,9 +11,11 @@ const source = ts.createSourceFile(
   'main.ts', readFileSync(path.join(process.cwd(), 'desktop/main.ts'), 'utf8'),
   ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS,
 )
-const declarations = source.statements.filter((node) =>
-  ts.isFunctionDeclaration(node) && ['ensureVideoWindow', 'setVideoWindowOpen', 'sendVideoWindowSnapshot'].includes(node.name?.text ?? ''))
-if (declarations.length !== 3) throw new Error('Missing host video window functions')
+const declarations = ['installPinShortcut', 'ensureVideoWindow', 'setVideoWindowOpen', 'sendVideoWindowSnapshot'].map(name => {
+  const declaration = source.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
+  if (!declaration) throw new Error(`Missing host video window function: ${name}`)
+  return declaration
+})
 const hostCode = ts.transpileModule(`${declarations.map(node => node.getText(source)).join('\n')}
 module.exports = {ensureVideoWindow, setVideoWindowOpen, sendVideoWindowSnapshot}`, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
@@ -24,6 +27,7 @@ function factory(options: { usesVite?: boolean, loading?: Promise<void> } = {}) 
   const events = new Map<string, (...args: unknown[]) => void>()
   let visible = true
   let minimized = false
+  let pinned = false
   const snapshot = { video: { state: 'preparing' } }
   const fakeWindow = {
     on: (event: string, handler: (...args: unknown[]) => void) => { events.set(event, handler) },
@@ -31,7 +35,9 @@ function factory(options: { usesVite?: boolean, loading?: Promise<void> } = {}) 
     isMinimized: () => minimized,
     isVisible: () => visible,
     restore: vi.fn(),
-    webContents: { send: vi.fn() },
+    webContents: Object.assign(new EventEmitter(), { send: vi.fn() }),
+    isAlwaysOnTop: () => pinned,
+    setAlwaysOnTop: vi.fn((value: boolean) => { pinned = value }),
     isDestroyed: () => false,
     hide: vi.fn(),
     loadURL: vi.fn(async () => options.loading),
@@ -48,7 +54,10 @@ function factory(options: { usesVite?: boolean, loading?: Promise<void> } = {}) 
       return window
     },
     BrowserWindow: class {
-      constructor(browserOptions: unknown) { createdOptions.push(browserOptions as Record<string, unknown>) }
+      constructor(browserOptions: Record<string, unknown>) {
+        createdOptions.push(browserOptions)
+        pinned = browserOptions.alwaysOnTop === true
+      }
     },
     path: { join: (...parts: string[]) => parts.join('/') },
     __dirname: '/app',
@@ -82,9 +91,34 @@ describe('separate video window', () => {
     const options = createdOptions[0] as Record<string, unknown> & { webPreferences: Record<string, unknown> }
     expect(options.resizable).toBe(true)
     expect(options.movable).toBe(true)
+    expect(options.alwaysOnTop).toBe(true)
     expect(options.minWidth).toBeLessThanOrEqual(options.width as number)
     expect(options.minHeight).toBeLessThanOrEqual(options.height as number)
     expect(options.title).toBe('Mariana Video')
+  })
+
+  it('registers one pin shortcut per window and toggles once per Ctrl or Command + Shift + T press', async () => {
+    const { ensureVideoWindow, fakeWindow } = factory()
+    await ensureVideoWindow()
+    await ensureVideoWindow()
+    expect(fakeWindow.webContents.listenerCount('before-input-event')).toBe(1)
+    const event = { preventDefault: vi.fn() }
+    const key = { type: 'keyDown', code: 'KeyT', control: true, shift: true, meta: false, isAutoRepeat: false }
+    const send = (changes: Partial<typeof key>) =>
+      fakeWindow.webContents.emit('before-input-event', event, { ...key, ...changes })
+    send({ type: 'keyUp' })
+    send({ isAutoRepeat: true })
+    send({ code: 'KeyS' })
+    send({ control: false })
+    send({ shift: false })
+    expect(fakeWindow.setAlwaysOnTop).not.toHaveBeenCalled()
+    expect(event.preventDefault).not.toHaveBeenCalled()
+    send({})
+    expect(fakeWindow.isAlwaysOnTop()).toBe(false)
+    send({ control: false, meta: true })
+    expect(fakeWindow.isAlwaysOnTop()).toBe(true)
+    expect(fakeWindow.setAlwaysOnTop).toHaveBeenCalledTimes(2)
+    expect(event.preventDefault).toHaveBeenCalledTimes(2)
   })
 
   it('shows the terminal picture before renderer loading finishes, and a close wins over late loading', async () => {
@@ -128,5 +162,9 @@ describe('separate video window', () => {
     await dev.ensureVideoWindow()
     const devWindow = dev.created[0] as { loadURL: { mock: { calls: unknown[][] } } }
     expect(devWindow.loadURL.mock.calls[0][0]).toContain('surface=video')
+    const packaged = factory()
+    await packaged.ensureVideoWindow()
+    expect(packaged.fakeWindow.loadFile).toHaveBeenCalledWith('/app/../dist/index.html', { query: { surface: 'video' } })
+    expect(packaged.fakeWindow.loadURL).not.toHaveBeenCalled()
   })
 })

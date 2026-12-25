@@ -18,6 +18,46 @@ from mariana import video_window
 from mariana.video_window import Clock, Decoder, PictureBudget, _input_protocols, _size
 
 
+def remove_local_video_fixture(path: Path) -> None:
+    """After FFmpeg joins, allow for a brief Windows sharing violation on the test input."""
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
+                raise
+            time.sleep(.05)
+
+
+class VideoFixtureCleanupTests(unittest.TestCase):
+    def test_retries_sharing_violation_only(self):
+        path = Mock(spec=Path)
+        locked = PermissionError("in use")
+        locked.winerror = 32
+        path.unlink.side_effect = [locked, None]
+        with patch(f"{__name__}.time") as clock:
+            clock.monotonic.return_value = 10.0
+            remove_local_video_fixture(path)
+        clock.sleep.assert_called_once_with(.05)
+        self.assertEqual(path.unlink.call_count, 2)
+        path.unlink.side_effect = PermissionError("access denied")
+        with self.assertRaisesRegex(PermissionError, "access denied"):
+            remove_local_video_fixture(path)
+        self.assertEqual(path.unlink.call_count, 3)
+
+    def test_persistent_lock_is_reported(self):
+        path = Mock(spec=Path)
+        locked = PermissionError("still locked")
+        locked.winerror = 32
+        path.unlink.side_effect = locked
+        with patch(f"{__name__}.time") as clock, self.assertRaisesRegex(PermissionError, "still locked"):
+            clock.monotonic.side_effect = [10.0, 12.0]
+            remove_local_video_fixture(path)
+        path.unlink.assert_called_once_with(missing_ok=True)
+
+
 class VideoClockTests(unittest.TestCase):
     def test_coalesced_audio_blocks_and_seek_after_a_heartbeat_gap(self):
         block = 1024 / 48_000  # DecoderSession.position advances on the output callback.
@@ -246,20 +286,8 @@ class PictureDecoderTests(unittest.TestCase):
             child.stdin.close()
 
     def test_clock_controls_local_frames(self):
-        # FFmpeg is joined by exercise(); Windows can still briefly deny deletion.
-        self.addCleanup(self._remove_local_video_fixture)
+        self.addCleanup(remove_local_video_fixture, self.video)
         self.exercise(str(self.video))
-
-    def _remove_local_video_fixture(self):
-        deadline = time.monotonic() + 2
-        while True:
-            try:
-                self.video.unlink(missing_ok=True)
-                return
-            except PermissionError as error:
-                if getattr(error, "winerror", None) != 32 or time.monotonic() >= deadline:
-                    raise
-                time.sleep(.05)
 
     def test_clock_controls_loopback_picture(self):
         token = "b" * 32

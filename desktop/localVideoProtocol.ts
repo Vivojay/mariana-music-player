@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import { validVideoHandle, type LocalVideoStatus } from './localVideo.js'
@@ -73,6 +74,32 @@ export function videoByteRange(range: string | null, size: number): [number, num
     ? [start, end] : null
 }
 
+const readFlags = fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0)
+
+function matchesLocalVideo(file: string, expected: fs.BigIntStats, opened: fs.BigIntStats): boolean {
+  if (!opened.isFile() || opened.ino !== expected.ino) return false
+  if (opened.dev === expected.dev) return true
+
+  // On Windows the path lookup can omit the volume serial or return all 64 bits
+  // while a handle reports 32. Never compare truncated file IDs.
+  if (os.platform() !== 'win32' || opened.ino === 0n || opened.dev === 0n
+    || (expected.dev !== 0n && BigInt.asUintN(32, expected.dev) !== opened.dev)
+    || expected.birthtimeNs !== opened.birthtimeNs || expected.size !== opened.size) return false
+
+  // Recheck the path, then compare two live handles using the same API. Only
+  // the original descriptor may supply bytes to the renderer.
+  const current = fs.lstatSync(file, { bigint: true })
+  if (!current.isFile() || current.isSymbolicLink() || current.ino !== expected.ino
+    || current.dev !== expected.dev || path.dirname(fs.realpathSync(file)) !== path.dirname(file)) return false
+  const check = fs.openSync(file, readFlags)
+  try {
+    const confirmed = fs.fstatSync(check, { bigint: true })
+    return confirmed.isFile() && confirmed.dev === opened.dev && confirmed.ino === opened.ino
+  } finally {
+    fs.closeSync(check)
+  }
+}
+
 export function serveLocalVideo(request: Request, cache: string, status: LocalVideoStatus | null, mediaId: string | null): Response {
   let fd: number | undefined
   let stream: fs.ReadStream | undefined
@@ -90,11 +117,11 @@ export function serveLocalVideo(request: Request, cache: string, status: LocalVi
     if (!expected.isFile() || expected.isSymbolicLink() || path.dirname(fs.realpathSync(candidate)) !== root) {
       return new Response(null, { status: 404 })
     }
-    fd = fs.openSync(candidate, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0))
+    fd = fs.openSync(candidate, readFlags)
     const stat = fs.fstatSync(fd, { bigint: true })
     // Windows does not expose O_NOFOLLOW; bind the opened descriptor to the checked file too.
-    if (!stat.isFile() || stat.dev !== expected.dev || stat.ino !== expected.ino
-      || stat.size < 1 || stat.size >= 256 * 1024 * 1024) return new Response(null, { status: 404 })
+    if (stat.size < 1 || stat.size >= 256 * 1024 * 1024
+      || !matchesLocalVideo(candidate, expected, stat)) return new Response(null, { status: 404 })
     const range = request.headers.get('range')
     const bounds = videoByteRange(range, Number(stat.size))
     if (!bounds) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${stat.size}` } })

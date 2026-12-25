@@ -159,6 +159,41 @@ it('does not confuse distinct file IDs above the safe integer range', async () =
   }
 })
 
+it.each([
+  { label: 'missing path serial', platform: 'win32', dev: 0n, status: 200, opens: 2 },
+  { label: 'wide path serial', platform: 'win32', dev: (1n << 32n) + 31n, status: 200, opens: 2 },
+  { label: 'different volume', platform: 'win32', dev: 32n, status: 404, opens: 1 },
+  { label: 'missing serial on Linux', platform: 'linux', dev: 0n, status: 404, opens: 1 },
+  { label: 'replaced file', platform: 'win32', dev: 0n, status: 404, opens: 1 },
+  { label: 'second handle changed', platform: 'win32', dev: 0n, status: 404, opens: 2 },
+  { label: 'second stat failed', platform: 'win32', dev: 0n, status: 404, opens: 2 },
+] as const)('checks local file identity and closes every descriptor for $label', ({ label, platform, dev, status, opens }) => {
+  const local = localFixture()
+  try {
+    const ino = 2n ** 53n
+    const stats = (dev: bigint, id = ino) => Object.assign(fs.lstatSync(local.file, { bigint: true }), { dev, ino: id })
+    const expected = stats(dev)
+    const first = stats(31n, label === 'replaced file' ? ino + 1n : ino)
+    const second = stats(label === 'second handle changed' ? 32n : 31n)
+    vi.spyOn(os, 'platform').mockReturnValue(platform)
+    vi.spyOn(fs, 'lstatSync').mockReturnValue(expected)
+    vi.spyOn(fs, 'fstatSync').mockReturnValueOnce(first).mockImplementationOnce(() => {
+      if (label === 'second stat failed') throw new Error('stat failed')
+      return second
+    })
+    const opened = vi.spyOn(fs, 'openSync')
+    const closed = vi.spyOn(fs, 'closeSync')
+    const response = serveLocalVideo(new Request(local.url, { method: 'HEAD' }), local.directory, local.status, 'one')
+    expect(response.status).toBe(status)
+    expect(opened).toHaveBeenCalledTimes(opens)
+    expect(closed).toHaveBeenCalledTimes(opens)
+    for (const result of opened.mock.results) expect(closed).toHaveBeenCalledWith(result.value)
+  } finally {
+    vi.restoreAllMocks()
+    fs.rmSync(local.directory, { recursive: true, force: true })
+  }
+})
+
 it('closes a cancelled local stream and detaches its abort listener', async () => {
   const local = localFixture()
   const abort = new AbortController()
